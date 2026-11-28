@@ -80,6 +80,12 @@ public sealed partial class EnemyBalanceWindow
             case "missileDamageInfo.damage": return "유도탄 직격 피해";
             case "missileExplosionDamageInfo.damage": return "유도탄 폭발 피해";
             case "drillDamageInfo.damage": return "드릴 피해";
+            case "spikeDamageInfo.damage": return "드릴 가시 피해";
+            case "thrustDamageInfo.damage": return "드릴 찌르기 피해";
+            case "fragmentDamageInfo.damage": return "광석 파편 폭발 피해";
+            case "landDamageInfo.damage": return "구조물 낙하 피해";
+            case "shellDamageInfo.damage": return "슬래그 탄 폭발 피해";
+            case "impactDamageInfo.damage": return "착지 충격파 피해";
             case "explosionDamageInfo.damage": case "explosionDamage": return "폭발 피해";
             case "damage.damage": case "damageInfo.damage": return "공격 · 투사체 피해";
             default: return ObjectNames.NicifyVariableName(path.Replace(".damage", "")) + " 피해";

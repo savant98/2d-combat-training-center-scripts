@@ -50,9 +50,13 @@ public static class EnemyBalanceVisuals
         string kind = key.ToLowerInvariant();
         canvas.Circle(new Vector2(32, 33), 26f, 1.25f, new Color(color.r, color.g, color.b, .20f));
 
+        // Pioneer: 드릴 분출은 충격파, 슬래그 포격은 폭탄, 땅속 습격은 땅파기, 드릴 찌르기는 드릴 발사 그림을 쓴다(돌진은 기본 돌진 그림).
+        if (kind.Contains("eruption")) DrawWave(canvas, color);
+        else if (kind.Contains("mortar") || kind.Contains("barrage")) DrawBomb(canvas, color);
+        else if (kind.Contains("breach")) DrawBurrow(canvas, color);
         // Driller: 땅파기는 'jump'·'patrol'보다, 드릴 발사는 'shot'보다 먼저 판정한다.
-        if (kind.Contains("burrow")) DrawBurrow(canvas, color);
-        else if (kind.Contains("drillshot")) DrawDrillShot(canvas, color);
+        else if (kind.Contains("burrow")) DrawBurrow(canvas, color);
+        else if (kind.Contains("drillshot") || kind.Contains("drillthrust")) DrawDrillShot(canvas, color);
         else if (kind.Contains("minepreparation"))
         {
             DrawJump(canvas, color);
