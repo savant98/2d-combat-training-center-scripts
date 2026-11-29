@@ -752,6 +752,7 @@ public static class DungeonCranePaths
     public static string PointYKey(int index) => "cranePath" + index + "Y";
 
     public static bool IsPathCrane(GameObject prefab) => WavePrefabVisuals.DungeonFacilityName(prefab) == PathComponent;
+    public static bool IsOpticalCrane(GameObject prefab) => prefab != null && prefab.TryGetComponent<PropCraneHook>(out var hook) && hook.OpticalTransit;
     public static bool IsFixedCrane(GameObject prefab) => WavePrefabVisuals.DungeonFacilityName(prefab) == AnchorComponent;
     public static bool IsCrane(GameObject prefab)
     {
@@ -837,6 +838,8 @@ public static class DungeonCranePaths
         var home = HomeFeet(prefab, root);
         return Offsets(prefab, settings).Select(o => home + o).ToList();
     }
+    public static List<Vector2> Route(GameObject prefab, List<Vector2> points)
+        => IsOpticalCrane(prefab) ? new List<Vector2>(PropCraneHook.SmoothOpticalPath(points)) : points;
     public static Vector2 HangCenter(Vector2 feet) => feet + new Vector2(0f, BodyLift);
     public static Rect SweepRect(Vector2 feet) => new Rect(feet.x - SweepWidth * .5f, feet.y, SweepWidth, SweepHeight);
     public static float Length(IReadOnlyList<Vector2> points)
@@ -919,16 +922,17 @@ public static class DungeonCranePaths
             if (path)
             {
                 var feet = Offsets(prefab, settings).Select(o => home + o).ToList();
+                var route = Route(prefab, feet);
                 Handles.color = A(.10f);
-                for (int i = 0; i + 1 < feet.Count; i++)
+                for (int i = 0; i + 1 < route.Count; i++)
                 {
-                    var hull = SegmentHull(feet[i], feet[i + 1]).Select(p => (Vector3)S(p)).ToArray();
+                    var hull = SegmentHull(route[i], route[i + 1]).Select(p => (Vector3)S(p)).ToArray();
                     if (hull.Length >= 3) Handles.DrawAAConvexPolygon(hull);
                 }
                 Handles.color = A(.55f);
-                Handles.DrawAAPolyLine(1.5f, feet.Select(f => (Vector3)S(f + new Vector2(0f, SweepHeight))).ToArray());
+                Handles.DrawAAPolyLine(1.5f, route.Select(f => (Vector3)S(f + new Vector2(0f, SweepHeight))).ToArray());
                 Handles.color = A(.95f);
-                Handles.DrawAAPolyLine(2.5f, feet.Select(f => (Vector3)S(f)).ToArray());
+                Handles.DrawAAPolyLine(2.5f, route.Select(f => (Vector3)S(f)).ToArray());
                 float joint = Mathf.Max(2.5f, zoom * .14f);
                 for (int i = 0; i < feet.Count; i++)
                 {

@@ -21,6 +21,7 @@ public sealed class DungeonObjectiveTracker
         public bool known;
     }
 
+    private const int RoomClearSlot = -1;
     private readonly List<Entry> entries = new();
     private readonly List<DungeonObjectiveMarker> markers = new();
     private DungeonObjectiveSO objective;
@@ -101,7 +102,14 @@ public sealed class DungeonObjectiveTracker
         {
             foreach (var room in floor.rooms)
             {
-                if (room == null || room.objectives == null) continue;
+                if (room == null) continue;
+                if (objective.TracksRoomClears)
+                {
+                    if (room.HasFight && room.Id != floor.layout?.startRoom)
+                        entries.Add(new Entry { room = room.Id, slot = RoomClearSlot, index = entries.Count });
+                    continue;
+                }
+                if (room.objectives == null) continue;
                 foreach (var slot in room.objectives)
                     if (slot != null && slot.Assigned) entries.Add(new Entry { room = room.Id, slot = slot.slot, index = slot.index });
             }
@@ -170,6 +178,14 @@ public sealed class DungeonObjectiveTracker
         return -1;
     }
 
+    /// <summary>전투 목표에서 이 방의 첫 클리어를 기록한다.</summary>
+    public void RecordRoomClear(int room)
+    {
+        if (objective == null || !objective.TracksRoomClears) return;
+        int index = IndexAt(room, RoomClearSlot);
+        if (index >= 0) TryComplete(room, RoomClearSlot, index);
+    }
+
     public bool IsDone(int index)
     {
         foreach (var entry in entries) if (entry.index == index) return entry.done;
@@ -182,7 +198,7 @@ public sealed class DungeonObjectiveTracker
     /// </summary>
     public bool PendingIn(int room)
     {
-        if (!HasObjective || IsComplete) return false;
+        if (!HasObjective || IsComplete || objective.TracksRoomClears) return false;
         foreach (var entry in entries) if (entry.room == room && !entry.done) return true;
         return false;
     }
@@ -240,7 +256,9 @@ public sealed class DungeonObjectiveTracker
     private void Rebuild()
     {
         markers.Clear();
-        foreach (var entry in entries) markers.Add(new DungeonObjectiveMarker(entry.room, entry.index, entry.done, entry.known));
+        foreach (var entry in entries)
+            if (entry.slot != RoomClearSlot)
+                markers.Add(new DungeonObjectiveMarker(entry.room, entry.index, entry.done, entry.known));
     }
 
     private void Raise()

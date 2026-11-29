@@ -103,7 +103,8 @@ public sealed class TeleportPassageEffectSO : DungeonPassageEffectSO
             context.SwapRoom?.Invoke();
             var arrival = context.Arrival != null ? context.Arrival() : null;
             if (arrival == null) yield break;   // 도착 패드가 없으면 DungeonManager가 즉시 교체·순간이동으로 마무리한다.
-            Warp(player, arrival.RecessPoint);
+            // 문은 입구 감지 구간을 벗어난 자리에서 풀어야 바로 반대 방으로 돌아가지 않는다.
+            Warp(player, context.IsTeleport ? arrival.RecessPoint : arrival.StandPoint);
             for (float time = 0f; time < holdCovered; time += Time.deltaTime) yield return null;
 
             // 5) 화면 걷기 + 도착 착지(Warp false → Player_WarpEnd → SplashWarp 도착 폭발) + 도착 패드 폭발.

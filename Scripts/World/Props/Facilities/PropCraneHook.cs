@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections;
 using UnityEngine;
 
@@ -25,6 +26,13 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class PropCraneHook : ZipCraneBase
 {
+    [SerializeField, Tooltip("빛으로 변환해 곡선 경로로 이동하고 도크에서 하차합니다.")]
+    private bool opticalTransit;
+    [SerializeField] private GameObject opticalPulse;
+    private readonly List<Renderer> hiddenRiderRenderers = new();
+    public bool OpticalTransit => opticalTransit;
+    protected override bool ProtectsRiderInTransit => opticalTransit;
+
     public const string PathCountKey = "cranePathCount";
     public const string SpeedKey = "craneSpeed";
     public const int MinPoints = 2, MaxPoints = 8;
@@ -227,8 +235,8 @@ public sealed class PropCraneHook : ZipCraneBase
 
     // ── 설정 ─────────────────────────────
 
-    private WaveDeviceParameter CountParameter => new WaveDeviceParameter(PathCountKey, "경로 점 수", "집(점 0)을 포함한 경로 점 수입니다. 2면 집에서 점 1까지 곧게 갑니다. 양 끝이 도크(승강장)입니다.", "개", MinPoints, MaxPoints, 1f, pathCount, true);
-    private WaveDeviceParameter SpeedParameter => new WaveDeviceParameter(SpeedKey, "이동 속도", "Player를 태우고 1초 가속 뒤 유지하는 최고 속도입니다. 이동 중 반대 방향키로 멈췄다 반전할 수 있고, 도중 하차 시 천천히(6칸/초) 원래 도크로 복귀하며 복귀 중에도 다시 탈 수 있습니다.", "칸/초", 10f, 40f, 1f, travelSpeed);
+    private WaveDeviceParameter CountParameter => new WaveDeviceParameter(PathCountKey, "경로 점 수", opticalTransit ? "양 끝이 도크이고 중간 경로점을 둥글게 이어 이동합니다." : "집(점 0)을 포함한 경로 점 수입니다. 2면 집에서 점 1까지 곧게 갑니다. 양 끝이 도크(승강장)입니다.", "개", MinPoints, MaxPoints, 1f, pathCount, true);
+    private WaveDeviceParameter SpeedParameter => new WaveDeviceParameter(SpeedKey, "이동 속도", opticalTransit ? "탑승자를 빛으로 바꿔 반대편 도크로 옮기는 최고 속도입니다." : "Player를 태우고 1초 가속 뒤 유지하는 최고 속도입니다. 이동 중 반대 방향키로 멈췄다 반전할 수 있고, 도중 하차 시 천천히(6칸/초) 원래 도크로 복귀하며 복귀 중에도 다시 탈 수 있습니다.", "칸/초", 10f, 40f, 1f, travelSpeed);
 
     private WaveDeviceParameter PointParameter(int i, bool y)
     {
@@ -283,6 +291,28 @@ public sealed class PropCraneHook : ZipCraneBase
     }
 
     /// <summary>격자 Tool 범위 미리보기: 붙기 반경 원(경로 선·도크는 편집기가 TryGetPath로 따로 그린다).</summary>
+    /// <summary>집과 도크는 고정하고 내부 경로점에만 곡률을 준다. 편집기 검사와 운반이 같은 표본을 쓴다.</summary>
+    public static Vector2[] SmoothOpticalPath(IReadOnlyList<Vector2> points)
+    {
+        if (points.Count < 3) return new List<Vector2>(points).ToArray();
+        const int subdivisions = 6;
+        var path = new List<Vector2> { points[0] };
+        for (int i = 1; i < points.Count - 1; i++)
+        {
+            Vector2 corner = points[i];
+            Vector2 enter = Vector2.Lerp(corner, points[i - 1], .28f);
+            Vector2 leave = Vector2.Lerp(corner, points[i + 1], .28f);
+            path.Add(enter);
+            for (int j = 1; j <= subdivisions; j++)
+            {
+                float t = j / (float)subdivisions;
+                path.Add(Vector2.Lerp(Vector2.Lerp(enter, corner, t), Vector2.Lerp(corner, leave, t), t));
+            }
+        }
+        path.Add(points[points.Count - 1]);
+        return path.ToArray();
+    }
+
     public override bool TryGetPropRange(WaveDeviceSetting[] overrides, out WaveDeviceRange range) => base.TryGetPropRange(overrides, out range);
 
     // ── 도크 ─────────────────────────────
@@ -475,6 +505,7 @@ public sealed class PropCraneHook : ZipCraneBase
 
     protected override void OnDisable()
     {
+        HideOpticalTransit();
         base.OnDisable();
         UnregisterDocks();
         loop.Stop();
@@ -501,9 +532,12 @@ public sealed class PropCraneHook : ZipCraneBase
         Vector2 home = HomeFeet;
         worldPath = new Vector2[count];
         for (int i = 0; i < count; i++) worldPath[i] = home + activeOffsets[i];
+        if (opticalTransit) worldPath = SmoothOpticalPath(worldPath);
         pathLength = FacilityMesh.PathLength(worldPath);
-        localTrack = new Vector2[count];
-        for (int i = 0; i < count; i++) localTrack[i] = (Vector2)transform.InverseTransformPoint(worldPath[i] + Vector2.up * TrackHeight);
+        float trackHeight = opticalTransit ? BodyHalfHeight : TrackHeight;
+        localTrack = new Vector2[worldPath.Length];
+        for (int i = 0; i < localTrack.Length; i++)
+            localTrack[i] = (Vector2)transform.InverseTransformPoint(worldPath[i] + Vector2.up * trackHeight);
         pathS = Mathf.Clamp(pathS, 0f, pathLength);
         if (restDock == 1 && phase == Phase.Idle) pathS = pathLength;
         if (pathLines != null)
@@ -577,8 +611,10 @@ public sealed class PropCraneHook : ZipCraneBase
             phase = Phase.Waiting;
             phaseTime = 0f;
             LastRideArrived = true;
+            if (opticalTransit) EndRide(false);
             return;
         }
+        if (opticalTransit) ShowOpticalTransit();
         phase = Phase.Riding;
         phaseTime = 0f;
         routine = StartCoroutine(RideRoutine(false));
@@ -761,6 +797,7 @@ public sealed class PropCraneHook : ZipCraneBase
                 float kickDir = Mathf.Abs(endTravel.x) > .1f ? -Mathf.Sign(endTravel.x) : -rideDirSign;
                 if (PlayMechanismClunk(kickDir, 1.35f, .28f, 8, reverseClunkSound)) DockArrivalClunks++;
                 FacilityFeedback.Burst(trolleySparks, 10);
+                if (opticalTransit) EndRide(ride.BlockedAt(ride.Feet));
             }
         }
     }
@@ -830,8 +867,28 @@ public sealed class PropCraneHook : ZipCraneBase
         CurrentRideSpeed = 0f;
     }
 
+    private void ShowOpticalTransit()
+    {
+        foreach (var renderer in ride.Rider.GetComponentsInChildren<Renderer>(true))
+        {
+            if (renderer.forceRenderingOff) continue;
+            renderer.forceRenderingOff = true;
+            hiddenRiderRenderers.Add(renderer);
+        }
+        if (opticalPulse != null) opticalPulse.SetActive(true);
+    }
+
+    private void HideOpticalTransit()
+    {
+        foreach (var renderer in hiddenRiderRenderers)
+            if (renderer != null) renderer.forceRenderingOff = false;
+        hiddenRiderRenderers.Clear();
+        if (opticalPulse != null) opticalPulse.SetActive(false);
+    }
+
     protected override void OnRideEnded(bool interrupted)
     {
+        HideOpticalTransit();
         // 도착 도크에서 내렸으면 그 도크가 쉬는 자리가 된다(돌아가지 않는다). 도중에 내렸으면 빈 채로 원래 출발 도크로 천천히(6칸/초) 복귀한다.
         // 5차 검토 p2: 운반 경로를 다 간 뒤 마지막 이동량 반영 틱(아직 Riding) 안에 내려도 도착으로 본다(pathS는 이미 도착 도크).
         bool hauled = phase == Phase.Riding && hauledToDock;

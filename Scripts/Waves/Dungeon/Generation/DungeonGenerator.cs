@@ -337,7 +337,7 @@ public static class DungeonGenerator
         layout.objectives.Clear();
         var settings = ctx.settings;
         var objective = settings.objective;
-        if (settings.clearCondition != DungeonClearCondition.Objective || objective == null) return true;
+        if (settings.clearCondition != DungeonClearCondition.Objective || objective == null || objective.TracksRoomClears) return true;
         var distance = Distances(layout);
         var fromStart = new int[distance.Length];
         for (int i = 0; i < distance.Length; i++) fromStart[i] = distance[i] == int.MaxValue ? -1 : distance[i];

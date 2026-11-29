@@ -211,8 +211,13 @@ public static partial class DungeonTemplateValidation
             {
                 route.Corners = DungeonCranePaths.Feet(item.Prefab, item.Root, settings);
                 if (route.Corners.Count == 0) route.Corners.Add(DungeonCranePaths.HomeFeet(item.Prefab, item.Root));
-                route.Points = PathSamples(route.Corners);
-                foreach (var p in route.Points) route.Sweep.UnionWith(SweepCells(p));
+                route.Points = PathSamples(DungeonCranePaths.Route(item.Prefab, route.Corners));
+                if (DungeonCranePaths.IsOpticalCrane(item.Prefab))
+                {
+                    route.Sweep.UnionWith(BodyCells(route.Corners[0]));
+                    route.Sweep.UnionWith(BodyCells(route.Corners[route.Corners.Count - 1]));
+                }
+                else foreach (var p in route.Points) route.Sweep.UnionWith(SweepCells(p));
             }
             else
             {
@@ -432,7 +437,7 @@ public static partial class DungeonTemplateValidation
         int slots = model.Items.Count(i => WavePrefabVisuals.IsDungeonObjectiveSlot(i.Prefab));
         bool startOnly = model.Items.Any(i => WavePrefabVisuals.IsDungeonExitSlot(i.Prefab));
         bool candidate = template.role == DungeonRoomRole.Normal && !template.HasTag(DungeonRoomTags.Rest) && !startOnly;
-        if (candidate && (slots < 1 || slots > 2)) sink.Complete($"전투 후보 템플릿인데 목표 자리(4×6)가 {slots}개입니다(1~2개 — 규칙 v4-7).");
+        if (candidate && !DungeonPropCatalogSO.Active.OmitsObjectiveSlots(ThemeOf(AssetDatabase.GetAssetPath(template))) && (slots < 1 || slots > 2)) sink.Complete($"전투 후보 템플릿인데 목표 자리(4×6)가 {slots}개입니다(1~2개 — 규칙 v4-7).");
     }
 
     // ── 함정 묶음(규칙 v4-5)·레이저 예고·함정 칸 금지 구역 ──

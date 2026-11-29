@@ -20,6 +20,9 @@ using UnityEngine;
 public sealed class PropCraneAnchor : ZipCraneBase
 {
     public const string CableLengthKey = "craneCableLength";
+    [SerializeField, Min(0f), Tooltip("매달릴 수 있는 최대 시간(초). 0이면 시간 제한이 없습니다.")]
+    private float maxHangTime;
+    public float MaxHangTime => maxHangTime;
     /// <summary>회전 관절 윗면(루트 로컬 y) — footprint 위 끝. 기둥은 여기서 위로 그린다.</summary>
     public const float MountTop = 2f;
     /// <summary>그래플 고리 중심(머리 로컬 y — 키 안내 자리).</summary>
@@ -178,6 +181,7 @@ public sealed class PropCraneAnchor : ZipCraneBase
 
     protected override void TickMotion(float dt)
     {
+        if (IsRiding && maxHangTime > 0f && phaseTime >= maxHangTime) EndRide(false);
         // 잠금등: 탑승 중이면 체결 순간부터 0.05초 간격으로 하나씩 켜지고, 내리면 흐리게 돌아간다.
         if (IsRiding && lockTime >= 0f) lockTime += dt;
         else if (!IsRiding) lockTime = -1f;

@@ -71,11 +71,7 @@ public sealed class FacilityRide
         Rider = player;
         Protects = protect;
         BlocksInput = blockInput;
-        if (blockInput && UIManager.Instance != null)
-        {
-            UIManager.Instance.PushGameplayBlock();
-            pushedBlock = true;
-        }
+        BlockInput(blockInput);
         player.Velocity = Vector2.zero;
         player.externalForce = Vector2.zero;
         busyHost = DungeonFacilityHost.Current;
@@ -91,7 +87,7 @@ public sealed class FacilityRide
     /// 그대로 이어지고, 부른 쪽이 자기 보유자를 놓으면 이 시설의 구속만 남는다. 입력·진행 중인 공격·점프·대시 선입력은 건드리지 않는다(붙기가 이미 정리했다).
     /// 실패하면 아무것도 남기지 않는다.
     /// </summary>
-    public bool BeginHandoff(PlayerController player, FacilityUse use, bool protect)
+    public bool BeginHandoff(PlayerController player, FacilityUse use, bool protect, bool blockInput = false)
     {
         if (IsRiding || owner == null || player == null || !player.isActiveAndEnabled) return false;
         if (player.Health != null && (player.Health.IsDead || player.Health.IsDeathPending)) return false;
@@ -106,7 +102,8 @@ public sealed class FacilityRide
         }
         Rider = player;
         Protects = protect;
-        BlocksInput = false;
+        BlocksInput = blockInput;
+        BlockInput(blockInput);
         player.Velocity = Vector2.zero;
         player.externalForce = Vector2.zero;
         busyHost = DungeonFacilityHost.Current;
@@ -114,6 +111,13 @@ public sealed class FacilityRide
         originFeet = Feet;
         Rides++;
         return true;
+    }
+
+    private void BlockInput(bool blockInput)
+    {
+        if (!blockInput || UIManager.Instance == null) return;
+        UIManager.Instance.PushGameplayBlock();
+        pushedBlock = true;
     }
 
     /// <summary>

@@ -49,7 +49,7 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop
     }
 
     public static bool IsBackground(GameObject prefab)
-        => prefab != null && prefab.GetComponentsInChildren<Renderer>(true).Length > 0
+        => prefab != null && (prefab.GetComponent<RoomWallBackdrop>() != null || prefab.GetComponentsInChildren<Renderer>(true).Length > 0)
             && prefab.GetComponentsInChildren<Camera>(true).Length == 0
             && prefab.GetComponentsInChildren<CinemachineVirtualCameraBase>(true).Length == 0
             && prefab.GetComponentsInChildren<Collider2D>(true).Length == 0

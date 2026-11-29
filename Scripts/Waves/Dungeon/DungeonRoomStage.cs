@@ -554,8 +554,7 @@ public sealed class DungeonRoomStage
     {
         var target = BackdropTarget();
         if (target == null) { AppliedBackdrop = DungeonBackdropMode.Auto; return; }
-        var rules = DungeonRulesSO.Default;
-        var kit = room.backdrop == DungeonBackdropMode.Wall && rules != null ? rules.WallKitPrefab(room.wallKit) : null;
+        var kit = room.ResolveWallKit(DungeonRulesSO.Default);
         try
         {
             if (kit != null)

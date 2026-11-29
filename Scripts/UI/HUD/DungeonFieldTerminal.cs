@@ -1762,8 +1762,9 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         int done = Mathf.Clamp(objectiveSource.ObjectiveDone, 0, total);
         var color = objectiveSource.ObjectiveColor;
         var markers = objectiveSource.ObjectiveMarkers;
-        int mask = 0;
-        if (markers != null)
+        bool hasMarkers = markers != null && markers.Count > 0;
+        int mask = hasMarkers ? 0 : (1 << done) - 1;
+        if (hasMarkers)
             for (int i = 0; i < markers.Count; i++)
                 if (markers[i].done && markers[i].index >= 0 && markers[i].index < total) mask |= 1 << markers[i].index;
         if (objectiveCells != null) objectiveCells.SetProgress(total, mask, color);
@@ -1776,12 +1777,11 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         }
         if (objectiveText == null) return;
         builder.Clear();
-        for (int i = 0; i < total; i++)
+        for (int i = 0; hasMarkers && i < total; i++)
         {
             bool found = false, done1 = false, known = false;
-            if (markers != null)
-                for (int m = 0; m < markers.Count; m++)
-                    if (markers[m].index == i) { found = true; done1 = markers[m].done; known = markers[m].known; break; }
+            for (int m = 0; m < markers.Count; m++)
+                if (markers[m].index == i) { found = true; done1 = markers[m].done; known = markers[m].known; break; }
             if (i > 0) builder.Append('\n');
             builder.AppendStatic("목표 ").Append(i + 1).Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
             if (done1) builder.AppendColorTag(color).AppendStatic("완료").Append("</color>");
@@ -1791,13 +1791,16 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         // 4차 출구 줄: 해금 전 '출구 잠김 레버 2/3', 해금 뒤 '출구 개방 · 시작 방'
         if (ExitAlive() && exitSource.HasExit)
         {
-            if (total > 0) builder.Append('\n');
+            if (builder.Length > 0) builder.Append('\n');
             builder.AppendStatic(exitRowLabel).Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
             if (exitSource.ExitUnlocked)
                 builder.AppendColorTag(color).AppendStatic(exitOpenLabel).Append("</color>").AppendSeparator().AppendColorTag(Color.white).AppendStatic(exitWhereLabel).Append("</color>");
             else
-                builder.AppendColorTag(Dim).AppendStatic(exitLockedLabel).Append(DungeonUiText.SpaceTag).AppendStatic(leverLabel).Append(DungeonUiText.SpaceTag)
-                       .Append(done).Append('/').Append(total).Append("</color>");
+            {
+                builder.AppendColorTag(Dim).AppendStatic(exitLockedLabel).Append(DungeonUiText.SpaceTag);
+                if (hasMarkers) builder.AppendStatic(leverLabel).Append(DungeonUiText.SpaceTag);
+                builder.Append(done).Append('/').Append(total).Append("</color>");
+            }
         }
         objectiveText.text = builder.ToString();
     }

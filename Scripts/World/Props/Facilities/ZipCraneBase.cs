@@ -203,6 +203,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
 
     /// <summary>이 단계에서 붙기(Zip)를 받을 수 있는지(기본 Idle, 경로 크레인은 복귀 중 재탑승 포함).</summary>
     protected virtual bool CanAcceptZipPhase => phase == Phase.Idle;
+    protected virtual bool ProtectsRiderInTransit => false;
     public virtual bool ZipAvailable => isLive && isActiveAndEnabled && CanAcceptZipPhase && !IsRiding && Usable && FacilityAccess.Allows(use);
     public virtual Vector2 ZipFeet => HomeFeet;
     public float ZipRadius => activeRadius;
@@ -322,8 +323,8 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     {
         Cache();
         if (!isLive || !isActiveAndEnabled || !CanAcceptZipPhase || IsRiding || !Usable) return false;
-        if (!ride.BeginHandoff(player, use, false)) return false;
-        WatchJump(jumpToDismount && player.AbilityManager != null ? player.AbilityManager.JumpAbility : null);
+        if (!ride.BeginHandoff(player, use, ProtectsRiderInTransit, ProtectsRiderInTransit)) return false;
+        WatchJump(!ProtectsRiderInTransit && jumpToDismount && player.AbilityManager != null ? player.AbilityManager.JumpAbility : null);
         SetZipFocus(false);
         OnRideStarted();
         return IsRiding;
@@ -331,7 +332,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
 
     public void ReleaseForZip(PlayerController player)
     {
-        if (!HasRider(player)) return;
+        if (ProtectsRiderInTransit || !HasRider(player)) return;
         EndRide(false);
     }
 
@@ -511,7 +512,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     /// </summary>
     public bool Dismount(bool applyJump)
     {
-        if (ride == null || !ride.IsRiding) return false;
+        if (ProtectsRiderInTransit || ride == null || !ride.IsRiding) return false;
         var player = ride.Rider;
         EndRide(false);
         Dismounts++;
@@ -532,7 +533,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     /// <summary>대시로 내린다(대시 속도는 대시가 이미 넣었다 — 구속만 푼다). 탑승 중이 아니면 false. 검사에서도 쓴다.</summary>
     public bool DismountForDash()
     {
-        if (ride == null || !ride.IsRiding) return false;
+        if (ProtectsRiderInTransit || ride == null || !ride.IsRiding) return false;
         EndRide(false);
         Dismounts++;
         DashDismounts++;
@@ -559,7 +560,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
             var rider = ride.Rider;
             var dash = rider != null && rider.AbilityManager != null ? rider.AbilityManager.DashAbility : null;
             if (ride.Interrupted) EndRide(true);
-            else if (!FacilityAccess.CombatAllows) Drop();
+            else if (!ProtectsRiderInTransit && !FacilityAccess.CombatAllows) Drop();
             else if (dashToDismount && dash != null && dash.IsActive) DismountForDash();
             // 점프 키로 내리기: 보통은 Player 자신의 점프(Jumped 이벤트)가 먼저 받는다. 그 점프가 입력을 읽지 않은 프레임(키가 아직 소비되지 않음)에만 직접 읽는다.
             else if (jumpToDismount && rider != null && rider.CanReceiveInput && InputManager.Pressed(Button.Jump)) Dismount(true);

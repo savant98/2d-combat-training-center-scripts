@@ -745,6 +745,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         if (currentRoom == room.Id) stage.SetDoorStates(DoorStateFor, false, true);
         SyncMap();
         NotifyMapChanged();
+        objectives.RecordRoomClear(room.Id);
         if (currentRoom == room.Id) RebuildTargets();
         if (FloorConditionMet()) BeginFloorClear();
         // 6차 T9(traps6): 싸울 적 없이 끝난 방도 함정을 멈춘다(조용히 클리어 — 정전 물결).
@@ -801,6 +802,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         DiscoverTeleportPartners(id);
         SyncMap();
         RoomCleared?.Invoke(id);
+        objectives.RecordRoomClear(id);
         NotifyMapChanged();
         // 4차 실시간 난이도: 첫 클리어만 센다(순찰·시작·적 없는 방은 여기로 오지 않는다). 단계 상승(ThreatChanged)은 ROOM CLEAR(RoomCleared) 직후다.
         // 4차 검토: 동적 구성 던전(Dynamic)에서만 센다(손 배치 던전·W2 보스 방 클리어로 오르지 않게 — DESIGN_V4 §3-3).
@@ -2031,14 +2033,13 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     {
         var requests = new List<DungeonRoomBackdropRequest>();
         var rules = DungeonRulesSO.Default;
-        if (dungeonRun == null || rules == null) return requests;
+        if (dungeonRun == null) return requests;
         foreach (var floor in dungeonRun.floors)
         {
             if (floor == null) continue;
             foreach (var room in floor.rooms)
             {
-                if (room == null || room.backdrop != DungeonBackdropMode.Wall) continue;
-                var kit = rules.WallKitPrefab(room.wallKit);
+                var kit = room?.ResolveWallKit(rules);
                 if (kit == null || !TryRoomSpace(room, out var bounds)) continue;
                 if (requests.Exists(r => r.kitPrefab == kit && r.bounds == bounds)) continue;
                 requests.Add(new DungeonRoomBackdropRequest { mode = DungeonBackdropMode.Wall, kit = room.wallKit, kitPrefab = kit, bounds = bounds });

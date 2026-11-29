@@ -45,6 +45,9 @@ public abstract class DungeonObjectiveSO : ScriptableObject
     [Tooltip("켜면 이 목표(레버)가 남은 방은 적을 모두 처치해도 문이 잠긴 채 'PULL LEVER' 대기가 되고, 목표를 채워야 방 클리어(문 열림)됩니다.")]
     public bool gatesRoomClear = true;
 
+    /// <summary>실물 목표 자리 대신 던전의 전투 방 클리어를 집계한다.</summary>
+    public virtual bool TracksRoomClears => false;
+
     /// <summary>출구 문 Prefab(기본 exitPrefab). finish가 Immediate여도 값은 그대로 돌려준다 — 쓸지는 실행 쪽이 finish로 정한다.</summary>
     public virtual GameObject ExitPrefab => exitPrefab;
 

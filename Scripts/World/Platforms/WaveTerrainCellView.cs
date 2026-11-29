@@ -10,6 +10,8 @@ public sealed class WaveTerrainCellView : MonoBehaviour
     public LineRenderer[] edges;
     [Tooltip("켜면 스타일의 Tile·재질·색으로 그림을 덮어쓰지 않고 이 Prefab의 그림을 그대로 쓴다.")]
     public bool ownVisual;
+    [Tooltip("이 브러시의 전용 스타일을 추가할 때 생성 발광 효과를 쓰지 않습니다.")]
+    public bool fixedVisualStyle;
     [Tooltip("이웃 칸 조합(8방향 비트, ConnectionMask)마다 쓸 그림 256개. 비우면 Prefab 그림 하나를 쓴다. RuleTile처럼 놓기만 하면 이어진다.")]
     public Sprite[] connectedSprites;
     [Tooltip("이 Prefab으로 그린 칸의 충돌 Tile. 비우면 스타일 Tile을 쓴다. Grid 충돌 Tile이면 충돌이 셀 경계와 정확히 맞는다.")]

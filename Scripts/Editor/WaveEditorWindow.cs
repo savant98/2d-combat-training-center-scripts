@@ -791,7 +791,8 @@ public partial class WaveEditorWindow : EditorWindow
             ?? styles.FirstOrDefault(s => s != null && s.generated && s.color.a > 0)
             ?? styles.LastOrDefault(s => s != null) ?? new WaveCellStyle { generated = true, layer = 6, sortingOrder = 1 };
         var style = new WaveCellStyle { tile = source.tile, material = source.material, color = source.color, transform = source.transform,
-            sortingLayer = source.sortingLayer, sortingOrder = source.sortingOrder, layer = source.layer, generated = true, prefab = view };
+            sortingLayer = source.sortingLayer, sortingOrder = source.sortingOrder, layer = source.layer,
+            generated = !view.fixedVisualStyle, prefab = view, lineMaterial = view.connectedLineMaterial };
         data.cellMap.styles = styles.Append(style).ToArray();
         return styles.Length;
     }

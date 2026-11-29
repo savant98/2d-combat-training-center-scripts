@@ -475,9 +475,10 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             objectiveColor = objectives.ObjectiveColor;
             v.total = Mathf.Max(0, objectives.ObjectiveTotal);
             v.done = Mathf.Clamp(objectives.ObjectiveDone, 0, v.total);
-            v.leverCount = Mathf.Min(v.total, DungeonTerminalGaugeGraphic.MaxLevers);
             var markers = objectives.ObjectiveMarkers;
-            if (markers != null)
+            if (markers != null && markers.Count > 0)
+            {
+                v.leverCount = Mathf.Min(v.total, DungeonTerminalGaugeGraphic.MaxLevers);
                 for (int i = 0; i < markers.Count; i++)
                 {
                     var m = markers[i];
@@ -487,6 +488,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
                     if (m.known) v.leverKnown |= bit;
                     if (m.room == current && current >= 0) v.leverCurrent |= bit;
                 }
+            }
         }
         v.exit = exit != null && exit.HasExit;
         v.exitOpen = v.exit && exit.ExitUnlocked;

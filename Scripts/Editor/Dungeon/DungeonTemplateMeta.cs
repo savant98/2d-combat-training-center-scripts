@@ -171,6 +171,7 @@ public static class DungeonTemplateMeta
     public static string ObjectiveCandidateLine(DungeonWaveSettings settings, DungeonObjectiveSO objective)
     {
         if (settings == null || objective == null) return null;
+        if (objective.TracksRoomClears) return "전투가 있는 방을 모두 제압하면 목표가 완료됩니다.";
         int normal = (settings.templates ?? Array.Empty<DungeonTemplateEntry>()).Where(e => e?.template != null && e.weight > 0f && e.template.role != DungeonRoomRole.Boss).Select(e => e.template).Distinct().Count();
         return $"목표 자리 표식이 있는 전투 템플릿 {ObjectiveCandidates(settings, objective).Count}/{normal}종" + (objective is LeverObjectiveSO lever ? $" · 레버 {lever.count}개(방당 1개)" : "");
     }
@@ -185,26 +186,29 @@ public static class DungeonTemplateMeta
         void Warn(string message) => issues.Add(new DungeonTemplateIssue(false, message));
         if (settings == null) return issues;
         if (objective == null) { Error("목표 모듈이 비어 있습니다. 실행 때는 '모든 전투 방 클리어' 규칙으로 대신합니다."); return issues; }
-        var lever = objective as LeverObjectiveSO;
-        int needed = lever != null ? Mathf.Max(1, lever.count) : 1;
-        GameObject prefab = null;
-        try { prefab = objective.PrefabFor(0); } catch (Exception) { /* 파생 SO가 Edit Mode에서 실패해도 아래 경고로 알린다. */ }
-        if (prefab == null) Error($"{objective.name}: 목표 실물 Prefab이 비어 실행 때 세울 것이 없습니다" + (lever != null ? "(레버 Prefab)." : "."));
-        else if (prefab.GetComponent<IDungeonObjectivePoint>() == null) Warn($"{objective.name}: 실물 Prefab {prefab.name}에 목표 실물 컴포넌트(IDungeonObjectivePoint)가 없어 완료를 알릴 수 없습니다.");
-        var candidates = ObjectiveCandidates(settings, objective);
-        if (candidates.Count == 0)
-            Error("목표 자리 표식이 있는 전투 방 템플릿(" + (settings.UsesDynamicEncounters ? "동적 구성 전투 방" : "적 구성 있음") + " · 보스 방 아님"
-                + (lever != null && !lever.allowRestRooms ? " · 휴식 꼬리표 아님" : "") + ")이 후보에 없어 목표를 놓을 수 없습니다. 템플릿 맵 층에 목표 자리 표식을 놓으세요.");
-        int maxRooms = Mathf.Max(settings.minRooms, settings.maxRooms);
-        if (maxRooms < needed)
+        if (!objective.TracksRoomClears)
         {
-            string message = $"전투 방 최대 {maxRooms}개가 레버 {needed}개보다 적습니다. 레버는 방당 1개라 다 놓지 못합니다";
-            if (lever != null && lever.allowAppendedNodes) Warn(message + "(덧붙인 텔레포트 끝점 방이 있어야만 채워집니다).");
-            else Error(message + ".");
+            var lever = objective as LeverObjectiveSO;
+            int needed = lever != null ? Mathf.Max(1, lever.count) : 1;
+            GameObject prefab = null;
+            try { prefab = objective.PrefabFor(0); } catch (Exception) { /* 파생 SO가 Edit Mode에서 실패해도 아래 경고로 알린다. */ }
+            if (prefab == null) Error($"{objective.name}: 목표 실물 Prefab이 비어 실행 때 세울 것이 없습니다" + (lever != null ? "(레버 Prefab)." : "."));
+            else if (prefab.GetComponent<IDungeonObjectivePoint>() == null) Warn($"{objective.name}: 실물 Prefab {prefab.name}에 목표 실물 컴포넌트(IDungeonObjectivePoint)가 없어 완료를 알릴 수 없습니다.");
+            var candidates = ObjectiveCandidates(settings, objective);
+            if (candidates.Count == 0)
+                Error("목표 자리 표식이 있는 전투 방 템플릿(" + (settings.UsesDynamicEncounters ? "동적 구성 전투 방" : "적 구성 있음") + " · 보스 방 아님"
+                    + (lever != null && !lever.allowRestRooms ? " · 휴식 꼬리표 아님" : "") + ")이 후보에 없어 목표를 놓을 수 없습니다. 템플릿 맵 층에 목표 자리 표식을 놓으세요.");
+            int maxRooms = Mathf.Max(settings.minRooms, settings.maxRooms);
+            if (maxRooms < needed)
+            {
+                string message = $"전투 방 최대 {maxRooms}개가 레버 {needed}개보다 적습니다. 레버는 방당 1개라 다 놓지 못합니다";
+                if (lever != null && lever.allowAppendedNodes) Warn(message + "(덧붙인 텔레포트 끝점 방이 있어야만 채워집니다).");
+                else Error(message + ".");
+            }
+            int capacity = candidates.Sum(t => t.maxPerFloor > 0 ? t.maxPerFloor : Mathf.Max(1, settings.sameTemplateLimit));
+            if (candidates.Count > 0 && capacity < needed)
+                Warn($"자리 표식 있는 전투 템플릿 {candidates.Count}종의 던전당 최대 수 합이 {capacity}로 레버 {needed}개보다 적습니다. 생성이 자주 실패할 수 있습니다.");
         }
-        int capacity = candidates.Sum(t => t.maxPerFloor > 0 ? t.maxPerFloor : Mathf.Max(1, settings.sameTemplateLimit));
-        if (candidates.Count > 0 && capacity < needed)
-            Warn($"자리 표식 있는 전투 템플릿 {candidates.Count}종의 던전당 최대 수 합이 {capacity}로 레버 {needed}개보다 적습니다. 생성이 자주 실패할 수 있습니다.");
         // 4차: 시작 방 출구(마무리 방식 ExitInStartRoom) — 출구 문 Prefab·출구 문 계약(IDungeonExitPoint)·출구 자리 표식이 있는 시작 후보.
         if (objective.finish == DungeonObjectiveFinish.ExitInStartRoom)
         {

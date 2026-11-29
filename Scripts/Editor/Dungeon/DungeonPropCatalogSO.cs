@@ -99,6 +99,7 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
     {
         [Tooltip("템플릿 폴더 이름(Assets/Data/Dungeon/Templates/<테마>).")] public string theme = "";
         [Tooltip("이 테마 템플릿에 둘 수 없는 Prefab 이름(검사 오류·템플릿 편집기 팔레트에서 숨김).")] public string[] forbiddenPrefabs = Array.Empty<string>();
+        [Tooltip("전투 방의 실물 목표 자리 요구를 끕니다. 방 제압 자체가 목표인 테마에 사용합니다.")] public bool omitObjectiveSlots;
         [TextArea(1, 3)] public string reason = "";
     }
 
@@ -139,6 +140,9 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         }
         return false;
     }
+    public bool OmitsObjectiveSlots(string theme) => !string.IsNullOrEmpty(theme) &&
+        themes != null && themes.Any(rule => rule != null && rule.theme == theme && rule.omitObjectiveSlots);
+
     public bool HiddenInTemplateTool(GameObject prefab) => prefab != null && hiddenInTemplateTool != null && Array.IndexOf(hiddenInTemplateTool, prefab.name) >= 0;
     public IEnumerable<string> Names(Kind kind) => (entries ?? new List<Entry>()).Where(e => e != null && e.kind == kind).Select(e => e.prefabName);
 

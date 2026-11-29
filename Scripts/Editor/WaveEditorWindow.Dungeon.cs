@@ -1022,7 +1022,10 @@ public partial class WaveEditorWindow
         if (backdrop != null && backdrop.enumValueIndex == (int)DungeonBackdropMode.Auto)
             EditorGUILayout.LabelField(" ", "→ " + DungeonTemplateMeta.BackdropName(resolved), EditorStyles.miniLabel);
         using (new EditorGUI.DisabledScope(resolved != DungeonBackdropMode.Wall))
+        {
+            EditorGUILayout.PropertyField(serialized.FindProperty("roomBackdrop"), new GUIContent("전용 벽면 Prefab", "RoomWallBackdrop이 있는 Prefab입니다. 비워 두면 공통 벽면 키트를 사용합니다."));
             DungeonEnumPopup(serialized.FindProperty("wallKit"), "벽면 키트", "배경이 정적 벽면일 때 쓰는 벽면 종류입니다(배관 속·환풍 덕트·전선 트렁크·설비 벽면). 실제 Prefab은 DungeonRules의 벽면 키트 표가 정합니다.", DungeonTemplateMeta.KitLabels);
+        }
         var tags = serialized.FindProperty("tags");
         if (tags != null)
         {
@@ -1232,8 +1235,13 @@ public partial class WaveEditorWindow
                 GUIUtility.ExitGUI();
             }
             var feet = DungeonCranePaths.Feet(spawn.prefab, spawn.spawnPosition + Offset, spawn.deviceSettings);
-            float length = DungeonCranePaths.Length(feet), speed = DungeonCranePaths.Speed(spawn.prefab, spawn.deviceSettings);
-            EditorGUILayout.LabelField(new GUIContent($"경로 {feet.Count}점 · 길이 {length:0.#}칸 · 편도 약 {length / speed + .1f:0.##}초({speed:0.#}칸/초) · 도중 하차 복귀 약 {length / DungeonCranePaths.ReturnSpeed + .1f:0.##}초",
+            float length = DungeonCranePaths.Length(DungeonCranePaths.Route(spawn.prefab, feet)), speed = DungeonCranePaths.Speed(spawn.prefab, spawn.deviceSettings);
+            if (DungeonCranePaths.IsOpticalCrane(spawn.prefab))
+            {
+                EditorGUILayout.LabelField($"곡선 {feet.Count}점 · 길이 {length:0.#}칸 · 최고 속도 {speed:0.#}칸/초", EditorStyles.miniLabel);
+                EditorGUILayout.HelpBox("탑승하면 빛으로 변해 곡선 경로를 지나고 도착 도크에서 자동으로 내립니다. 이동 중 무적이며 방 내부 플랫폼을 통과합니다.", MessageType.Info);
+            }
+            else EditorGUILayout.LabelField(new GUIContent($"경로 {feet.Count}점 · 길이 {length:0.#}칸 · 편도 약 {length / speed + .1f:0.##}초({speed:0.#}칸/초) · 도중 하차 복귀 약 {length / DungeonCranePaths.ReturnSpeed + .1f:0.##}초",
                 "양 끝(점 0 = 집, 마지막 점)이 도크입니다. 크레인은 마지막으로 도착한 도크에서 쉬고, 붙으면 반대 도크까지 옮긴 뒤 매달린 채 기다립니다(점프·대시·붙기로 내림). "
                 + "도중에 내리면 빈 크레인이 출발 도크로 40칸/초 돌아갑니다. 크레인이 없는 도크를 골라 ↑를 누르면 크레인이 그 도크에 바로 생겨나 같은 순간 붙습니다(돌아가는 중에도 됩니다 — 6차 T5). "
                 + "끝 도크도 붙기 반경 안에 서는 자리가 있어야 합니다(템플릿 규칙 v4-3 — 5차)."), EditorStyles.miniLabel);

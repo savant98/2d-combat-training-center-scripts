@@ -370,7 +370,9 @@ public static partial class DungeonTemplateValidation
 
         // ── 배경·시작 방 ──
         var backdrop = template.ResolvedBackdrop;
-        if (backdrop == DungeonBackdropMode.Wall && template.wallKit == DungeonWallKit.None)
+        if (backdrop == DungeonBackdropMode.Wall && template.roomBackdrop != null && !template.roomBackdrop.TryGetComponent<RoomWallBackdrop>(out _))
+            Error("지정한 정적 벽면 Prefab에 RoomWallBackdrop이 필요합니다.");
+        if (backdrop == DungeonBackdropMode.Wall && template.wallKit == DungeonWallKit.None && template.roomBackdrop == null)
             Firm("배경이 정적 벽면인데 벽면 키트가 '없음'입니다. 실행 때 시차 배경으로 남습니다(배관·환풍 덕트·전선 트렁크·설비 벽면 중 고르세요).");
         if (template.allowAsStart && template.role != DungeonRoomRole.Boss)
         {
@@ -834,12 +836,14 @@ public static partial class DungeonTemplateValidation
                 for (int y = Mathf.RoundToInt(home.y); y < Mathf.RoundToInt(home.y) + DungeonCranePaths.Size.y; y++) craneCells.TryAdd(new Vector2Int(x, y), f.label);
             if (f.kind == Hook)
             {
-                float length = DungeonCranePaths.Length(feet);
+                bool optical = DungeonCranePaths.IsOpticalCrane(f.spawn.prefab);
+                var route = DungeonCranePaths.Route(f.spawn.prefab, feet);
+                float length = DungeonCranePaths.Length(route);
                 if (length < .5f) { error($"{f.label}: 경로 크레인의 경로 길이가 {length:0.#}칸입니다. 점 1을 집과 다른 곳에 두세요(배치 설정 {DungeonCranePaths.CountKey}·{DungeonCranePaths.PointXKey(1)}·{DungeonCranePaths.PointYKey(1)})."); }
                 // 쓸기 상자: 0.5칸 경로 표본(빌더 PolylineSamples)마다 쓸기 칸(빌더 SweepCells — 발 ~ 발 + 4칸, 폭 2칸)이 고체 지형·고체 Prop과 겹치면 안 된다(OneWay 통과 허용).
                 // 통합 4차 검토 반영: 표본 간격·칸 경계를 빌더와 같게 맞췄다(전에는 0.25칸 표본 + 0.08 여유라 대각선 구간에서 판정이 갈릴 수 있었다).
                 Vector2Int? blocked = null; int blockedSegment = -1;
-                for (int i = 0; i + 1 < feet.Count && blocked == null; i++)
+                for (int i = 0; !optical && i + 1 < feet.Count && blocked == null; i++)
                 {
                     int samples = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(feet[i], feet[i + 1]) / CranePathSampleStep));
                     for (int k = i == 0 ? 0 : 1; k <= samples && blocked == null; k++)
@@ -854,16 +858,27 @@ public static partial class DungeonTemplateValidation
                     if (Vector2.Distance(feet[i], feet[i - 1]) < .001f) { error($"{f.label}: 경로 점 {i}가 앞 점과 같은 자리입니다(빌더와 같은 오류)."); break; }
                 // 집·끝점·꺾이는 점에 매달린 몸(빌더 BodyCells — 발 기준 폭 1.5 · 높이 1.5칸)이 모두 실내 빈 칸 안이어야 한다(빌더와 같은 범위 — 집 점도 본다).
                 if (region != null)
-                    for (int i = 0; i < feet.Count; i++)
+                    for (int i = 0; i < feet.Count; i += optical ? Mathf.Max(1, feet.Count - 1) : 1)
                     {
-                        if (BodyCells(feet[i]).All(region.Contains)) continue;
+                        if (BodyCells(feet[i]).All(cell => region.Contains(cell) && (!optical || !hard(cell)))) continue;
                         error($"{f.label}: 경로 점 {i}의 발 ({feet[i].x:0.#}, {feet[i].y:0.#})에 매달린 몸(1.5칸)이 실내 밖입니다. 끝점·꺾이는 점은 실내 안에 둡니다.");
                         break;
                     }
                 // 경로 표본: 빌더 PolylineSamples와 같은 0.5칸 간격(첫 점 + 구간마다 끝 포함). 출입구 통과·바닥 구간 통과·쓸기 칸을 모두 이 표본으로 센다.
-                var samplesOnPath = PathSamples(feet);
-                foreach (var p in samplesOnPath)
-                    foreach (var cell in SweepCells(p)) craneCells.TryAdd(cell, f.label);
+                var samplesOnPath = PathSamples(route);
+                if (optical && template.TryGetCellBounds(out var roomBox))
+                {
+                    var wall = DungeonRoomTemplateSO.WallThickness;
+                    var interior = new RectInt(roomBox.xMin + wall, roomBox.yMin + wall, roomBox.width - 2 * wall, roomBox.height - 2 * wall);
+                    var shapeSize = DungeonShapes.Size(template.shape);
+                    bool Inside(Vector2Int cell) => interior.Contains(cell) && DungeonShapes.Contains(template.shape, new Vector2Int(
+                        (cell.x - interior.xMin) * shapeSize.x / interior.width, (cell.y - interior.yMin) * shapeSize.y / interior.height));
+                    if (samplesOnPath.Any(p => BodyCells(p).Any(cell => !Inside(cell))))
+                        error(f.label + ": 광학 이동 경로는 방 외벽 밖을 통과할 수 없습니다.");
+                }
+                var clearancePoints = optical ? (IEnumerable<Vector2>)new[] { feet[0], feet[feet.Count - 1] } : samplesOnPath;
+                foreach (var p in clearancePoints)
+                    foreach (var cell in optical ? BodyCells(p) : SweepCells(p)) craneCells.TryAdd(cell, f.label);
                 // 출입구 앞 통과(빌더와 같은 판정): 표본 발이 어느 출입구의 서는 자리 x ± CraneDoorReach(1.5), 바닥 ~ 바닥 + CraneDoorRise 안을 지나야 한다.
                 var passed = doors.Where(d => samplesOnPath.Any(p => Mathf.Abs(p.x - DoorStandX(d)) <= CraneDoorReach && p.y >= d.floorY && p.y <= d.floorY + CraneDoorRise)).ToList();
                 if (doors.Count > 0 && passed.Count == 0)

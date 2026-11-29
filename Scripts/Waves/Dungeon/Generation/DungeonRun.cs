@@ -90,6 +90,13 @@ public sealed class DungeonRoomData
     /// <summary>이 방의 배경(Auto를 푼 값)과 정적 벽면 키트.</summary>
     public DungeonBackdropMode backdrop = DungeonBackdropMode.Parallax;
     public DungeonWallKit wallKit = DungeonWallKit.None;
+
+    public GameObject ResolveWallKit(DungeonRulesSO rules)
+    {
+        if (backdrop != DungeonBackdropMode.Wall) return null;
+        var custom = node?.template?.roomBackdrop;
+        return custom != null && custom.TryGetComponent<RoomWallBackdrop>(out _) ? custom : rules?.WallKitPrefab(wallKit);
+    }
     public DungeonRoomSize SizeClass => node != null && node.template != null ? node.template.sizeClass : DungeonRoomSize.Large;
     public int Id => node != null ? node.id : -1;
     public DungeonRoomKind Kind => node != null ? node.kind : DungeonRoomKind.Combat;
