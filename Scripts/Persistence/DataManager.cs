@@ -18,7 +18,8 @@ public class SaveData
     // Lobby 안내를 모두 마친 onboardingStep 값. 진행 중인 단계는 이보다 작은 값을 쓴다.
     public const int OnboardingDone = 99;
 
-    public int version = 2;
+    internal const int IndependentArmamentUnlocksVersion = 3;
+    public int version = IndependentArmamentUnlocksVersion;
 
     // 게임 최초 시작 여부. 새 슬롯은 true로 만들어지고, Nightmare 도입부를 마치고 Lobby에 도착하면 false가 된다.
     public bool isFirstStart = true;
@@ -30,7 +31,7 @@ public class SaveData
     public string lastPlayedUtc = "";
     public float playTimeSeconds;
 
-    // 재화 '훈련 필증'(2026-11-19 훈련 개편). 훈련을 처음 수료(통과 이상)할 때마다 1개를 받고 업그레이드 시설에서 쓴다.
+    // 재화 '훈련 필증'(2026-11-19 훈련 개편). 훈련을 처음 수료(통과 이상)하면 과정별 보상을 받고 업그레이드 시설에서 쓴다.
     // 옛 세이브의 Gold는 읽지 않고 버린다(JsonUtility는 클래스에 없는 키를 무시한다).
     public int trainingCertificates;
 
@@ -648,6 +649,7 @@ public class DataManager : MonoBehaviour
             data.equippedArmaments ??= new List<string>();
             data.certificateUnlockedWeapons ??= new List<string>();
             data.certificateUnlockedArmaments ??= new List<string>();
+            MigrateArmamentUnlocks(data);
             data.lastPlayedUtc ??= "";
             return data;
         }
@@ -657,6 +659,37 @@ public class DataManager : MonoBehaviour
             Debug.LogWarning($"[DataManager] 세이브 로드 실패: {path} ({e.Message})");
             return null;
         }
+    }
+
+    private static void MigrateArmamentUnlocks(SaveData data)
+    {
+        if (data.version >= SaveData.IndependentArmamentUnlocksVersion) return;
+
+        // 개별 해금으로 바뀌기 전에 무장이나 라이플 묶음으로 얻었던 기술을 같은 저장 키로 보존한다.
+        var weapons = data.certificateUnlockedWeapons;
+        void AddWeapon(string key)
+        {
+            if (!weapons.Contains(key)) weapons.Add(key);
+        }
+
+        if (weapons.Contains("머신건 장착")) AddWeapon("IncendiaryMount");
+        if (data.certificateUnlockedArmaments.Contains("Sword"))
+        {
+            AddWeapon("SwordWave");
+            AddWeapon("일격필살");
+        }
+        if (data.certificateUnlockedArmaments.Contains("Railgun"))
+        {
+            AddWeapon("별창 발사");
+            AddWeapon("파괴 광선");
+        }
+
+        // 이전 종합 교전 훈련 보상 4개를 이미 받았으면 새 보상과의 차액을 한 번 보충한다.
+        const string combinedTraining = "OnboardingCombined";
+        if (data.certifiedTrainings.Contains(combinedTraining) && data.bonusCertifiedTrainings?.Contains(combinedTraining) == true)
+            data.trainingCertificates += 4;
+
+        data.version = SaveData.IndependentArmamentUnlocksVersion;
     }
 
     #endregion

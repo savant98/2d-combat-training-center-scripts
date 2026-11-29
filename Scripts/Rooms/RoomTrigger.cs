@@ -121,8 +121,7 @@ public class RoomTrigger : MonoBehaviour, IInteractable
     {
         menuController.OnConfirmEnterRoom -= HandleEnterRoom;
         var waveData = menuController.SelectedWaveData;
-        var elevatorTraining = TrainingCatalogSO.Load()?.ElevatorTraining;
-        if (waveData != null && elevatorTraining?.waveData == waveData)
+        if (TrainingCatalogSO.Load()?.FindElevatorTraining(waveData) != null)
         {
             if (GameEventManager.Instance == null || !GameEventManager.Instance.RequestTrainingElevator(waveData))
                 Debug.LogWarning("[RoomTrigger] 전투 훈련 엘리베이터를 호출할 수 없습니다.", this);

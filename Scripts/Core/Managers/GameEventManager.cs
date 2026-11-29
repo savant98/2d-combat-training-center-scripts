@@ -22,7 +22,7 @@ public enum GameEventId
 /// - 시설 해금: 지정한 훈련을 지정한 등급 이상으로 수료하고 Lobby로 돌아오면 그 시설의 해금 이벤트가 따로따로 차례로 재생된다.
 ///   훈련 목록에서 시설별 선행 훈련을 읽는다. 카메라가 시설 쪽으로 옮겨 가 해금 Animation과 소리를 보여 주고 돌아온다.
 /// - 이미 끝난 해금은 세이브에 남고, 다음 접속에서 시설이 바로 가동 상태로 선다.
-/// - 전투 훈련을 선택하면 천장 해치가 열리고 엘리베이터가 내려온다. 플레이어가 탑승할 때 훈련장으로 출발한다.
+/// - 엘리베이터 입장 훈련을 선택하면 천장 해치가 열리고 엘리베이터가 내려온다. 탑승하면 선택한 훈련장으로 출발한다.
 ///   시설 해금과 실행자·조건이 달라 elevatorEvent 칸에 따로 둔다. 연출 동안 Lobby 카메라의 렌즈를 넓혀 천장 해치와 위층 바닥을 한 화면에 담는다.
 /// - 최초 시작 도입부 끄기(2026-11-26, 사용자 요청 "Intro컷씬에서 Nightmare나오는 부분 삭제(의미없다고 피드백받음). 화면 노이즈부분부터
 ///   Nightmare가 나오는 부분까지 통째로 제거. 완전 삭제는 하지 말고, 해당 이벤트를 비활성화"): playFirstStartIntro(기본 꺼짐)가 꺼져 있으면
@@ -56,7 +56,7 @@ public sealed class GameEventManager : MonoBehaviour
     [SerializeField] private NightmareIntroSequence intro;
     [SerializeField, Tooltip("단말기 안내(InventoryTerminal 안의 Onboarding)")] private LobbyOnboarding onboarding;
     [SerializeField] private StationUnlockEvent[] unlockEvents = Array.Empty<StationUnlockEvent>();
-    [SerializeField, Tooltip("훈련 메뉴에서 호출하는 전투 훈련 엘리베이터")] private ElevatorRevealEvent elevatorEvent = new ElevatorRevealEvent();
+    [SerializeField, Tooltip("훈련 메뉴에서 호출하는 엘리베이터")] private ElevatorRevealEvent elevatorEvent = new ElevatorRevealEvent();
 
     [Header("해금 연출의 카메라")]
     [SerializeField, Min(0f), Tooltip("Lobby에 도착한 뒤 이벤트를 시작하기까지 기다리는 시간")] private float lobbySettleDelay = .8f;
@@ -197,9 +197,14 @@ public sealed class GameEventManager : MonoBehaviour
     public bool RequestTrainingElevator(WaveDataSO waveData)
     {
         var elevator = elevatorEvent?.elevator;
-        if (waveData == null || elevator == null || GameManager.Instance == null || RoomManager.Instance == null ||
+        var catalog = TrainingCatalogSO.Load();
+        var entry = catalog != null ? catalog.FindElevatorTraining(waveData) : null;
+        if (entry == null || elevator == null || GameManager.Instance == null || RoomManager.Instance == null ||
             RoomManager.Instance.CurrentRoom != GameManager.Instance.LobbyRoom ||
-            elevator.ResolveDestination() != waveData || !MeetsCondition(elevatorEvent)) return false;
+            RoomTransitionManager.Instance == null || RoomTransitionManager.Instance.IsTransitioning ||
+            !catalog.IsUnlocked(entry, DataManager.Instance)) return false;
+
+        elevator.SelectDestination(entry.waveData);
         if (elevator.IsRevealed || elevator.IsPlaying) return true;
 
         if (!pending.Contains(elevatorEvent.id)) pending.Enqueue(elevatorEvent.id);

@@ -26,12 +26,17 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class PropCraneHook : ZipCraneBase
 {
-    [SerializeField, Tooltip("빛으로 변환해 곡선 경로로 이동하고 도크에서 하차합니다.")]
+    [SerializeField, Tooltip("빛으로 변환해 곡선 경로로 이동합니다. 이동 중 방향 전환과 점프 하차를 지원합니다.")]
     private bool opticalTransit;
     [SerializeField] private GameObject opticalPulse;
     private readonly List<Renderer> hiddenRiderRenderers = new();
+    private bool opticalJumpQueued;
     public bool OpticalTransit => opticalTransit;
     protected override bool ProtectsRiderInTransit => opticalTransit;
+    protected override bool CanDismountByJump => !opticalTransit || !ride.BlockedAt(ride.Feet);
+
+    private bool CanReadOpticalInput => opticalTransit && Time.timeScale > 0f &&
+        (UIManager.Instance == null || !UIManager.Instance.HasActiveInputUI);
 
     public const string PathCountKey = "cranePathCount";
     public const string SpeedKey = "craneSpeed";
@@ -236,7 +241,7 @@ public sealed class PropCraneHook : ZipCraneBase
     // ── 설정 ─────────────────────────────
 
     private WaveDeviceParameter CountParameter => new WaveDeviceParameter(PathCountKey, "경로 점 수", opticalTransit ? "양 끝이 도크이고 중간 경로점을 둥글게 이어 이동합니다." : "집(점 0)을 포함한 경로 점 수입니다. 2면 집에서 점 1까지 곧게 갑니다. 양 끝이 도크(승강장)입니다.", "개", MinPoints, MaxPoints, 1f, pathCount, true);
-    private WaveDeviceParameter SpeedParameter => new WaveDeviceParameter(SpeedKey, "이동 속도", opticalTransit ? "탑승자를 빛으로 바꿔 반대편 도크로 옮기는 최고 속도입니다." : "Player를 태우고 1초 가속 뒤 유지하는 최고 속도입니다. 이동 중 반대 방향키로 멈췄다 반전할 수 있고, 도중 하차 시 천천히(6칸/초) 원래 도크로 복귀하며 복귀 중에도 다시 탈 수 있습니다.", "칸/초", 10f, 40f, 1f, travelSpeed);
+    private WaveDeviceParameter SpeedParameter => new WaveDeviceParameter(SpeedKey, "이동 속도", opticalTransit ? "빛으로 이동하는 최고 속도입니다. 반대 방향키로 반전하고, 점프하면 몸이 지형과 겹치지 않는 자리에서 내립니다." : "Player를 태우고 1초 가속 뒤 유지하는 최고 속도입니다. 이동 중 반대 방향키로 멈췄다 반전할 수 있고, 도중 하차 시 천천히(6칸/초) 원래 도크로 복귀하며 복귀 중에도 다시 탈 수 있습니다.", "칸/초", 10f, 40f, 1f, travelSpeed);
 
     private WaveDeviceParameter PointParameter(int i, bool y)
     {
@@ -797,7 +802,7 @@ public sealed class PropCraneHook : ZipCraneBase
                 float kickDir = Mathf.Abs(endTravel.x) > .1f ? -Mathf.Sign(endTravel.x) : -rideDirSign;
                 if (PlayMechanismClunk(kickDir, 1.35f, .28f, 8, reverseClunkSound)) DockArrivalClunks++;
                 FacilityFeedback.Burst(trolleySparks, 10);
-                if (opticalTransit) EndRide(ride.BlockedAt(ride.Feet));
+                if (opticalTransit && !TryOpticalJump()) EndRide(ride.BlockedAt(ride.Feet));
             }
         }
     }
@@ -836,8 +841,9 @@ public sealed class PropCraneHook : ZipCraneBase
     private Vector2 ReadRideDirectionInput(PlayerController rider)
     {
         if (RideInputOverride.HasValue) return RideInputOverride.Value;
-        if (rider == null || !rider.CanReceiveInput) return Vector2.zero;
-        Vector2 move = rider.MoveInput;
+        if (rider == null || (opticalTransit ? !CanReadOpticalInput : !rider.CanReceiveInput)) return Vector2.zero;
+        // 빛 이동 중에는 일반 행동을 막으므로 이전 프레임의 Player 이동값 대신 현재 방향 입력을 읽는다.
+        Vector2 move = opticalTransit ? Vector2.zero : rider.MoveInput;
         if (InputManager.Instance != null)
         {
             Vector2 raw = InputManager.Instance.Move;
@@ -886,8 +892,11 @@ public sealed class PropCraneHook : ZipCraneBase
         if (opticalPulse != null) opticalPulse.SetActive(false);
     }
 
+    private bool TryOpticalJump() => opticalJumpQueued && CanReadOpticalInput && Dismount(true);
+
     protected override void OnRideEnded(bool interrupted)
     {
+        opticalJumpQueued = false;
         HideOpticalTransit();
         // 도착 도크에서 내렸으면 그 도크가 쉬는 자리가 된다(돌아가지 않는다). 도중에 내렸으면 빈 채로 원래 출발 도크로 천천히(6칸/초) 복귀한다.
         // 5차 검토 p2: 운반 경로를 다 간 뒤 마지막 이동량 반영 틱(아직 Riding) 안에 내려도 도착으로 본다(pathS는 이미 도착 도크).
@@ -954,6 +963,12 @@ public sealed class PropCraneHook : ZipCraneBase
     protected override void TickMotion(float dt)
     {
         if (transform.position != builtAt) RebuildPath();
+        if (IsRiding && CanReadOpticalInput)
+        {
+            // 고체 발판을 지나고 있으면 구속을 유지하고, 몸이 빠져나온 첫 프레임에 뛴다.
+            if (jumpToDismount && InputManager.Pressed(Button.Jump)) opticalJumpQueued = true;
+            if (TryOpticalJump()) return;
+        }
         if (phase == Phase.Waiting && IsRiding && ride.Rider != null && !ride.Interrupted && pathLength >= .05f && routine == null && phaseTime >= WaitDepartCooldown)
         {
             Vector2Int input = ReadQuantizedRideInput(ride.Rider);

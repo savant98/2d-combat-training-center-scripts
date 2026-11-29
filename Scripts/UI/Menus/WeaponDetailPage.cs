@@ -261,7 +261,6 @@ public sealed class WeaponDetailPage : UpgradeMenuPage, ILobbyStationActivity, I
             if (IsUnlocked(weapon)) { warning = "이미 사용할 수 있는 기술입니다."; return false; }
             var entry = ArmamentUnlocks.PurchasableEntry(weapon);
             if (entry == null) { warning = LockedByArmamentMessage(); return false; }
-            if (entry.HasIncludedSkill) purchaseName = BundleUnlockLabel(entry);
             price = entry.CertificateCost;
             if (data.TrainingCertificates < price)
             { warning = UpgradePurchaseDialog.CertificateShortage(data.TrainingCertificates, price); return false; }
@@ -561,18 +560,13 @@ public sealed class WeaponDetailPage : UpgradeMenuPage, ILobbyStationActivity, I
             statusColor = mutedColor;
             description = LockedByArmamentMessage();
         }
-        if (entry != null && entry.HasIncludedSkill)
-            description = BundleUnlockLabel(entry);
-        else if (!unlocked && own != null && !string.IsNullOrWhiteSpace(own.description))
+        if (!unlocked && own != null && !string.IsNullOrWhiteSpace(own.description))
             description = own.description;
         if (actionLabel != null)
             actionLabel.text = unlocked ? "상태 확인" : entry == null ? "조건 확인" : held >= entry.CertificateCost ? "해금하기" : "비용 확인";
         string cost = entry != null ? $"비용 {entry.CertificateCost:N0}개" : string.Empty;
         row.Show("기술 해금", EvenLines(description), readyColor, cost, costColor, status, statusColor, unlocked ? activeColor : inactiveColor, unlocked);
     }
-
-    private static string BundleUnlockLabel(ArmamentUnlockCatalogSO.Entry entry) =>
-        $"{entry.includedWeapon.DisplayName} · {entry.weapon.DisplayName} 동시 해금";
 
     private string ArmamentName()
     {

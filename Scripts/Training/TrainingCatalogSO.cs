@@ -134,6 +134,18 @@ public sealed class TrainingCatalogSO : ScriptableObject
         }
     }
 
+    /// <summary>선택한 WaveData가 엘리베이터로 입장하는 훈련이면 해당 항목을 돌려준다.</summary>
+    public Entry FindElevatorTraining(WaveDataSO waveData)
+    {
+        if (waveData == null) return null;
+        for (int i = 0; i < Count; i++)
+        {
+            var entry = entries[i];
+            if (IsValid(entry) && entry.arrivalByElevator && entry.waveData == waveData) return entry;
+        }
+        return null;
+    }
+
     public bool GrantsCertificate(string trainingId) => CertificateReward(trainingId) > 0;
 
     /// <summary>최초 수료 보상. 지급 대상이 아니면 0이다.</summary>

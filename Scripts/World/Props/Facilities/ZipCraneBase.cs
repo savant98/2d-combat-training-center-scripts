@@ -204,6 +204,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     /// <summary>이 단계에서 붙기(Zip)를 받을 수 있는지(기본 Idle, 경로 크레인은 복귀 중 재탑승 포함).</summary>
     protected virtual bool CanAcceptZipPhase => phase == Phase.Idle;
     protected virtual bool ProtectsRiderInTransit => false;
+    protected virtual bool CanDismountByJump => !ProtectsRiderInTransit;
     public virtual bool ZipAvailable => isLive && isActiveAndEnabled && CanAcceptZipPhase && !IsRiding && Usable && FacilityAccess.Allows(use);
     public virtual Vector2 ZipFeet => HomeFeet;
     public float ZipRadius => activeRadius;
@@ -512,7 +513,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     /// </summary>
     public bool Dismount(bool applyJump)
     {
-        if (ProtectsRiderInTransit || ride == null || !ride.IsRiding) return false;
+        if (ride == null || !ride.IsRiding || !CanDismountByJump) return false;
         var player = ride.Rider;
         EndRide(false);
         Dismounts++;

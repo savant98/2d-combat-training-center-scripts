@@ -31,9 +31,7 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
         public ArmamentUnlockKind kind;
         [Tooltip("kind가 Weapon일 때의 대상 기술(무기 SO)")]
         public WeaponBaseSO weapon;
-        [Tooltip("같은 훈련 필증 구매 기록으로 함께 해금하는 기술")]
-        public WeaponBaseSO includedWeapon;
-        [Tooltip("kind가 Armament일 때의 대상 무장. 사면 그 무장의 기본 공격과 Gear 기술이 함께 열린다")]
+        [Tooltip("kind가 Armament일 때의 대상 무장. 개별 기술 항목을 우선하고, 나머지 기술은 무장 해금을 따른다")]
         public PlayerArmamentSO armament;
         [Tooltip("기술 하나 또는 무장 한 벌의 훈련 필증 수")]
         [FormerlySerializedAs("price"), Min(0)] public int unitPrice = 1;
@@ -49,11 +47,8 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
             ? (weapon != null ? weapon.weaponName ?? string.Empty : string.Empty)
             : (armament != null ? armament.armamentId ?? string.Empty : string.Empty);
 
-        public bool HasIncludedSkill => kind == ArmamentUnlockKind.Weapon && weapon != null && includedWeapon != null
-            && !string.IsNullOrEmpty(includedWeapon.weaponName) && includedWeapon.weaponName != weapon.weaponName;
-
-        /// <summary>무장은 한 벌로 계산하고, 기술은 함께 해금되는 고유 기술마다 필증 단가를 적용한다.</summary>
-        public int CertificateCost => unlockedByDefault ? 0 : unitPrice * (HasIncludedSkill ? 2 : 1);
+        /// <summary>이 무장 또는 기술 하나를 해금하는 데 드는 필증 수.</summary>
+        public int CertificateCost => unlockedByDefault ? 0 : unitPrice;
 
         public string Title
         {
@@ -106,15 +101,9 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
     public Entry Find(WeaponBaseSO weapon)
     {
         if (weapon == null || string.IsNullOrEmpty(weapon.weaponName) || entries == null) return null;
-        Entry bundle = null;
         foreach (var entry in entries)
-        {
-            if (entry == null || entry.kind != ArmamentUnlockKind.Weapon) continue;
-            if (entry.Key == weapon.weaponName) return entry;
-            if (entry.includedWeapon != null && entry.includedWeapon.weaponName == weapon.weaponName)
-                bundle ??= entry;
-        }
-        return bundle;
+            if (entry != null && entry.kind == ArmamentUnlockKind.Weapon && entry.Key == weapon.weaponName) return entry;
+        return null;
     }
 
     /// <summary>그 무장의 무장 항목(없으면 null). 비교는 armamentId다.</summary>
@@ -181,7 +170,7 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
         return first;
     }
 
-    /// <summary>구매 가능한 무장과 기술 묶음을 각각 한 번씩 샀을 때의 총 필증 수.</summary>
+    /// <summary>구매 가능한 무장과 기술을 각각 한 번씩 샀을 때의 총 필증 수.</summary>
     public int TotalPurchasablePrice
     {
         get
@@ -221,11 +210,6 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
             if (entry.unitPrice < 0) Debug.LogWarning(label + ": 가격이 음수입니다.", this);
             string key = entry.kind + ":" + entry.Key;
             if (!string.IsNullOrEmpty(entry.Key) && !keys.Add(key)) Debug.LogWarning(label + ": 키가 중복됩니다(" + key + ").", this);
-            if (entry.kind == ArmamentUnlockKind.Weapon && entry.includedWeapon != null)
-            {
-                string includedKey = entry.kind + ":" + entry.includedWeapon.weaponName;
-                if (!keys.Add(includedKey)) Debug.LogWarning(label + ": 묶음 기술 키가 중복됩니다(" + includedKey + ").", this);
-            }
             if (entry.kind == ArmamentUnlockKind.Weapon && entry.weapon != null)
                 foreach (var other in entries)
                     if (other != null && other.kind == ArmamentUnlockKind.Armament && other.armament != null && other.armament.normal == entry.weapon)

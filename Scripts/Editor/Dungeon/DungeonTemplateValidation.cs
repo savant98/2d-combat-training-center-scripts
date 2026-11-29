@@ -805,7 +805,7 @@ public static partial class DungeonTemplateValidation
         {
             if (!DungeonTemplateMeta.HasNoCraneTag(template))
             {
-                string message = "크레인(경로·고정)이 없습니다. 템플릿마다 1개 이상 둡니다(템플릿 규칙 v4-3 — 예외 꼬리표 NoCrane: 휴식 방·피스톤 복도만).";
+                string message = $"크레인(경로·고정)이 없습니다. 템플릿마다 1개 이상 둡니다(템플릿 규칙 v4-3 — 예외 꼬리표 NoCrane: 휴식 방·{string.Join("·", DungeonTemplateMeta.NoCraneAllowedNames)}).";
                 if (template.sizeClass == DungeonRoomSize.Large) error(message); else warn(message + "(작은 방이라 경고)");
             }
             return craneCells;

@@ -128,9 +128,16 @@ public class UpgradeMenu : SelectableMenuUI
         boardRoot.position = camera.ViewportToWorldPoint(center);
     }
 
+    public override void Open() => OpenMenu();
+
     public void OpenMenu()
     {
         if (IsActive)
+            return;
+
+        var required = TrainingCatalogSO.Load()?.upgradeRequiredTraining;
+        var data = DataManager.Instance;
+        if (required != null && (!data.HasSelectedSlot || !DataManager.IsCleared(data.GetTrainingRoomRecord(required.trainingId))))
             return;
 
         SizeBoardToViewport();
@@ -146,7 +153,7 @@ public class UpgradeMenu : SelectableMenuUI
         }
         ApplyCertificateLabels();
         UpdateCertificateText();
-        Open();
+        base.Open();
 
         // 무장 개요 페이지를 이 메뉴 위에 연다. 열 수 없으면 빈 보드에 갇히지 않도록 바로 닫는다.
         if (overviewPage == null || !overviewPage.OpenFromMenu(CloseMenu, UpdateCertificateText))

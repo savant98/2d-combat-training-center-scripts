@@ -11,7 +11,7 @@ public static class DungeonTemplateMeta
     public static readonly string[] OrientationLabels = { "수평", "수직", "혼합" };
     public static readonly string[] BackdropLabels = { "자동 (작은 방 = 정적 벽면 · 큰 방 = 시차 배경)", "시차 배경 (큰 Parallax)", "정적 벽면" };
     public static readonly string[] KitLabels = { "없음", "배관", "환풍 덕트", "전선 트렁크", "설비 벽면" };
-    // 4차: 꼬리표 'NoCrane'(크레인 없음 — 휴식 방·피스톤 복도만, 템플릿 규칙 v4-3)·'TrapHeavy'(함정 위주 — 묶음 2~3, 규칙 v4-5).
+    // 4차: 꼬리표 'NoCrane'(크레인 없음 — 휴식 방·피스톤 복도·Admin 결투장, 템플릿 규칙 v4-3)·'TrapHeavy'(함정 위주 — 묶음 2~3, 규칙 v4-5).
     // 통합 4차에 계약 열거형 DungeonRoomTags 끝에 두 값을 더했다(빌더가 사양 꼬리표를 에셋에 그대로 옮긴다).
     public static readonly DungeonRoomTags[] TagOrder = BuildTagOrder();
     public static readonly string[] TagLabels = TagOrder.Select(t => t == DungeonRoomTags.Rest ? "휴식" : t == DungeonRoomTags.TeleportHub ? "텔레포트 허브" : t == DungeonRoomTags.TeleportNode ? "텔레포트 끝점"
@@ -23,8 +23,8 @@ public static class DungeonTemplateMeta
         order.Add(DungeonRoomTags.TrapHeavy);
         return order.ToArray();
     }
-    /// <summary>NoCrane 꼬리표를 쓸 수 있는 휴식 방 밖 템플릿(빌더 NoCraneAllowedIds·검사기 NO_CRANE_IDS와 같다).</summary>
-    public static readonly string[] NoCraneAllowedNames = { "CombatPistonCorridor" };
+    /// <summary>NoCrane 꼬리표를 쓸 수 있는 휴식 방 밖 템플릿(피스톤 복도와 광학병기 훈련의 Admin 결투장).</summary>
+    public static readonly string[] NoCraneAllowedNames = { "CombatPistonCorridor", "OpticalIntegratedRange" };
     /// <summary>DungeonRoomTags에 'NoCrane' 값이 정의돼 있으면 그 값.</summary>
     public static bool TryNoCraneTag(out DungeonRoomTags tag)
     {
