@@ -15,6 +15,11 @@ using UnityEngine.Rendering;
 //   (회전 각 180-θ의 모습 = θ의 거울). 90도(드릴이 화면 쪽)에서 Facing을 뒤집는다.
 // - 추진기 불꽃(Thrust 0~1)·굴뚝 연기·반동(Kick)·쉴드 브레이크 동안의 주저앉음.
 // - 굴착 Mask: 바닥선 위만 보이게 해 드릴과 차체가 땅속으로 들어가고 나오는 모습을 자른다.
+// - 차체 서스펜션(2026-11-30 사용자 요청 "큰 기차가 움직이면 차체 흔들림이 있어야 한다"): 3D 모델을 부품별로 렌더한 덕에
+//   차체(위)와 바퀴·하부 프레임(아래)이 따로 움직인다. 패턴이 정한 이동 명령 속도의 변화(가속도)로 차체가 스프링 위에서 출렁인다 —
+//   출발하면 앞이 들리고 멈추면 숙여지며, 바닥에 닿으면 눌렸다 튀어 오른다. 달리는 동안 간 거리에 맞춰 레일 이음매처럼 덜컹이고,
+//   브레이크로 바퀴가 잠기면 드르륵 떨리며, 서 있을 때는 디젤 기관처럼 잔떨림이 있다. 공중에서는 하부가 아래로 처진다.
+// - 드릴 바람(전방 돌진): 드릴 표면을 따라 뒤로 흐르는 바람 줄기와 드릴 끝의 압축 공기 원뿔 세기를 DrillWind(0~1)로 정한다.
 // 본체·부품의 Scale은 바꾸지 않는다(기계형 적 규칙). 불꽃 Sprite는 효과라 길이만 늘인다.
 // 패턴은 목표 값만 정하고 실제 Transform은 Animator 다음(LateUpdate)에 이 컴포넌트가 쓴다. 이동·충돌은 모터가 그대로 맡는다.
 [DefaultExecutionOrder(250)]
@@ -137,11 +142,57 @@ public sealed class PioneerRig : MonoBehaviour
     [SerializeField] private FeedbackDataSO breakSparkFeedback;
     [SerializeField, Min(.05f)] private float breakSparkInterval = .55f;
 
+    [Header("Suspension (차체 흔들림, 2026-11-30)")]
+    [Tooltip("바퀴·하부 프레임 위에서 출렁이는 차체 부품(차체·굴뚝·기어·코어·드릴 경첩·추진기·굴뚝 출구). 기본 위치를 기억해 두고 흔들림만 더한다.")]
+    [SerializeField] private Transform[] hullParts = Array.Empty<Transform>();
+    [Tooltip("공중에서 바퀴와 함께 아래로 처지는 하부 프레임(바퀴·중간축·연결봉은 따로 처진다).")]
+    [SerializeField] private Transform[] chassisParts = Array.Empty<Transform>();
+    [Tooltip("차체가 기울 때 도는 받침 점(Model 좌표, 하부 프레임 위 가운데).")]
+    [SerializeField] private Vector2 hullPivot = new(.3f, -.85f);
+    [Tooltip("차체 위아래 출렁임의 진동수(Hz)와 감쇠비.")]
+    [SerializeField, Min(.1f)] private float heaveFrequency = 3.2f;
+    [SerializeField, Range(.05f, 2f)] private float heaveDamping = .34f;
+    [Tooltip("차체 앞뒤 기울기 출렁임의 진동수(Hz)와 감쇠비.")]
+    [SerializeField, Min(.1f)] private float swayFrequency = 2.6f;
+    [SerializeField, Range(.05f, 2f)] private float swayDamping = .3f;
+    [Tooltip("앞쪽 가속도(칸/초²)마다 차체가 기우는 각도(도). 출발하면 앞이 들리고 멈추면 숙여진다(관성).")]
+    [SerializeField, Min(0f)] private float swayPerAcceleration = .05f;
+    [Tooltip("위쪽 가속도(칸/초²)마다 차체가 눌리는 깊이(칸). 바닥에 닿으면 눌렸다 튀어 오른다.")]
+    [SerializeField, Min(0f)] private float heavePerAcceleration = .0012f;
+    [Tooltip("가속도를 고르게 하는 빠르기(초당).")]
+    [SerializeField, Min(1f)] private float accelerationSmoothing = 14f;
+    [SerializeField, Min(0f)] private float maxHeave = .14f;
+    [SerializeField, Min(0f)] private float maxSway = 2.8f;
+    [Tooltip("rumbleFullSpeed로 달릴 때 레일 이음매를 넘듯 덜컹이는 세기(칸·도). 간 거리에 맞춰 흔들린다(프레임률과 무관).")]
+    [SerializeField, Min(0f)] private float rumbleHeave = .035f;
+    [SerializeField, Min(0f)] private float rumbleSway = .5f;
+    [SerializeField, Min(.1f)] private float rumbleFullSpeed = 22f;
+    [Tooltip("브레이크로 바퀴가 잠겨 미끄러질 때의 떨림(칸·도) — BrakeShake 1 기준.")]
+    [SerializeField, Min(0f)] private float brakeShakeHeave = .045f;
+    [SerializeField, Min(0f)] private float brakeShakeSway = .7f;
+    [Tooltip("서 있을 때 디젤 기관 잔떨림(칸).")]
+    [SerializeField, Min(0f)] private float idleShake = .012f;
+    [Tooltip("공중에서 하부가 처지는 양(칸)과 따라가는 빠르기(초당).")]
+    [SerializeField, Min(0f)] private float airDroop = .12f;
+    [SerializeField, Min(.1f)] private float droopResponse = 9f;
+
+    [Header("Drill Wind (전방 돌진 바람 가르기, 2026-11-30)")]
+    [Tooltip("드릴 표면을 따라 뒤로 흐르는 바람 줄기(방출량을 DrillWind에 비례).")]
+    [SerializeField] private ParticleSystem[] windStreams = Array.Empty<ParticleSystem>();
+    [Tooltip("드릴 끝을 감싸는 압축 공기 원뿔(발광 세기를 DrillWind에 비례).")]
+    [SerializeField] private SpriteRenderer[] windCones = Array.Empty<SpriteRenderer>();
+    [SerializeField, Min(0f)] private float windStreamRate = 110f;
+    [SerializeField, Min(0f)] private float windConeIntensity = 2.6f;
+    [SerializeField, Min(.1f)] private float windResponse = 12f;
+
     // 패턴이 정하는 목표 값. ResetMechanism으로 기본 자세(수평·접힘·순찰 회전·불꽃 꺼짐)로 돌아간다.
     public float Pitch { get; set; }
     public PosePivot Pivot { get; set; }
     public bool GroundSnap { get; set; } = true;
     public float BurrowDepth { get; set; }
+    // 2026-11-30(5차) 그림을 보는 방향의 뒤쪽으로 옮기는 거리(칸). BurrowDepth와 함께 쓰면 그림이 비스듬한 선을 따라 땅속에 놓여
+    // 땅속 습격이 기관차처럼 비스듬히(정면 기준 30도 안) 땅을 뚫고 나오거나 파고든다. 모터 Collider는 바닥 위 그대로다.
+    public float BurrowBack { get; set; }
     public float DrillAngle { get; set; }
     public float Extension { get; set; }
     // 0보다 작으면 대기 회전(이동 속도에 비례)을 쓴다.
@@ -150,6 +201,9 @@ public sealed class PioneerRig : MonoBehaviour
     // NaN이면 실제 이동 거리로 굴린다. 값이 있으면 초당 회전수로 헛바퀴를 돈다(+ = 앞으로 구르는 방향).
     public float WheelSpinOverride { get; set; } = float.NaN;
     public float SmokeBoost { get; set; }
+    // 0~1: 드릴 바람(전방 돌진이 속도에 비례해 정한다)·바퀴 잠김 떨림(브레이크)
+    public float DrillWind { get; set; }
+    public float BrakeShake { get; set; }
 
     public float DrillSpin { get; private set; }
     public float DrillLength => drillLength;
@@ -175,6 +229,8 @@ public sealed class PioneerRig : MonoBehaviour
     public bool IsTurning => turnStage != TurnStage.None;
     public TurnStage CurrentTurnStage => turnStage;
     public int TurnFrameIndex { get; private set; } = -1;
+    // 검증용: 이번 회전에서 거친 가장 큰 회전 그림 번호(한 프레임만 보이는 그림도 놓치지 않게 회전마다 기록)
+    public int TurnPeakFrame { get; private set; } = -1;
     public float TurnYaw { get; private set; }
     public int TurnCount { get; private set; }
     public float TurnDuration => (liftTime + yawTime + dropTime) / Mathf.Max(.25f, turnSpeed);
@@ -182,6 +238,12 @@ public sealed class PioneerRig : MonoBehaviour
     // 검증용: 마지막으로 적용한 자세
     public float AppliedPitch { get; private set; }
     public Vector2 AppliedOffset { get; private set; }
+    // 검증용: 차체 서스펜션(적용한 위아래 칸·기울기 도)·하부 처짐·드릴 바람 세기
+    public float HullHeave => appliedHeave;
+    public float HullSway => appliedSway;
+    public float ChassisDroop => droop;
+    public float WindLevel => windLevel;
+    public int HullPartCount => hullParts != null ? hullParts.Length : 0;
 
     private float drillFrame;
     private float wheelTurn;
@@ -217,6 +279,23 @@ public sealed class PioneerRig : MonoBehaviour
     private bool turnFlipped;
     private float turnLift;
     private bool[] sideEnabled;
+    // 서스펜션 상태
+    private Vector3[] hullRestPosition = Array.Empty<Vector3>();
+    private Quaternion[] hullRestRotation = Array.Empty<Quaternion>();
+    private Vector3[] chassisRest = Array.Empty<Vector3>();
+    private Vector3 hingeRest;
+    private bool hasHingeRest, hingeInHull;
+    private float heave, heaveVelocity, sway, swayVelocity, droop;
+    private Vector2 lastCommand;
+    private bool hasLastCommand;
+    private float smoothForward, smoothUp;
+    private float travel, shakeClock;
+    private float appliedHeave, appliedSway;
+    // 드릴 바람
+    private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
+    private float windLevel;
+    private ParticleSystem.EmissionModule[] windEmission = Array.Empty<ParticleSystem.EmissionModule>();
+    private MaterialPropertyBlock windBlock;
 
     private void Awake()
     {
@@ -237,6 +316,24 @@ public sealed class PioneerRig : MonoBehaviour
             if (flameSparks[i] != null) sparkEmission[i] = flameSparks[i].emission;
         if (stackSmoke != null) { smokeEmission = stackSmoke.emission; hasSmoke = true; }
         sideEnabled = new bool[sideRenderers != null ? sideRenderers.Length : 0];
+        // 서스펜션 기본 자세(Prefab 자리). 흔들림은 이 자리에 더한다.
+        if (hullParts == null) hullParts = Array.Empty<Transform>();
+        if (chassisParts == null) chassisParts = Array.Empty<Transform>();
+        hullRestPosition = new Vector3[hullParts.Length];
+        hullRestRotation = new Quaternion[hullParts.Length];
+        for (int i = 0; i < hullParts.Length; i++)
+            if (hullParts[i] != null) { hullRestPosition[i] = hullParts[i].localPosition; hullRestRotation[i] = hullParts[i].localRotation; }
+        chassisRest = new Vector3[chassisParts.Length];
+        for (int i = 0; i < chassisParts.Length; i++)
+            if (chassisParts[i] != null) chassisRest[i] = chassisParts[i].localPosition;
+        if (drillHinge != null) { hingeRest = drillHinge.localPosition; hasHingeRest = true; }
+        hingeInHull = drillHinge != null && Array.IndexOf(hullParts, drillHinge) >= 0;
+        if (windStreams == null) windStreams = Array.Empty<ParticleSystem>();
+        if (windCones == null) windCones = Array.Empty<SpriteRenderer>();
+        windEmission = new ParticleSystem.EmissionModule[windStreams.Length];
+        for (int i = 0; i < windStreams.Length; i++)
+            if (windStreams[i] != null) windEmission[i] = windStreams[i].emission;
+        windBlock = new MaterialPropertyBlock();
     }
 
     private void OnEnable()
@@ -250,21 +347,34 @@ public sealed class PioneerRig : MonoBehaviour
         breakBlend = 0f;
         SubscribeShield(true);
         AbortTurn();
+        ResetSuspension();
         ApplyFlames(0f);
+        ApplyWind();
         ApplyPose();
     }
 
     private void OnDisable()
     {
-        // Pool 반환·사망 때 Mask·피격 Collider·불꽃·회전 표시를 평소 상태로 되돌린다.
+        // Pool 반환·사망 때 Mask·피격 Collider·불꽃·회전 표시·차체 흔들림을 평소 상태로 되돌린다.
         SubscribeShield(false);
         EndBurrowMask();
         SetHittable(true);
         AbortTurn();
         ResetMechanism();
+        ResetSuspension();
         flameLevel = 0f;
         ApplyFlames(0f);
+        ApplyWind();
         ApplyPose();
+    }
+
+    private void ResetSuspension()
+    {
+        heave = heaveVelocity = sway = swayVelocity = droop = 0f;
+        smoothForward = smoothUp = 0f;
+        appliedHeave = appliedSway = 0f;
+        hasLastCommand = false;
+        windLevel = 0f;
     }
 
     /// <summary>기본 자세(수평·드릴 접힘·대기 회전·불꽃 꺼짐·벽 여유 없음)로 돌아간다. Mask·피격·회전 상태는 바꾸지 않는다.</summary>
@@ -274,12 +384,15 @@ public sealed class PioneerRig : MonoBehaviour
         Pivot = PosePivot.Center;
         GroundSnap = true;
         BurrowDepth = 0f;
+        BurrowBack = 0f;
         DrillAngle = 0f;
         Extension = 0f;
         DrillSpinTarget = -1f;
         Thrust = 0f;
         WheelSpinOverride = float.NaN;
         SmokeBoost = 0f;
+        DrillWind = 0f;
+        BrakeShake = 0f;
         ClearSideRoom();
     }
 
@@ -318,6 +431,8 @@ public sealed class PioneerRig : MonoBehaviour
         kickAge += dt;
         UpdateBreak(dt);
         UpdateTurn(dt);
+        UpdateSuspension(dt);
+        UpdateWind(dt);
         ApplyPose();
         HoldMask();
         FollowIsolationOrder();
@@ -375,6 +490,7 @@ public sealed class PioneerRig : MonoBehaviour
             offset.x += SideShift(left, right);
         }
         offset.y -= Mathf.Max(0f, BurrowDepth);
+        offset.x -= BurrowBack;
         offset.y += turnLift;
         rig.localPosition = new Vector3(offset.x, offset.y, rig.localPosition.z);
         rig.localRotation = rotation;
@@ -382,6 +498,7 @@ public sealed class PioneerRig : MonoBehaviour
         AppliedOffset = offset;
         ApplyWheels();
         ApplyDrill();
+        ApplySuspension();
     }
 
     private void ApplyWheels()
@@ -391,12 +508,16 @@ public sealed class PioneerRig : MonoBehaviour
         int index = count > 0 ? Mathf.FloorToInt(wheelTurn / stepDeg) % count : 0;
         float residual = wheelTurn - index * stepDeg;
         wheelFrameIndex = index;
+        // 공중에서는 바퀴·중간축·연결봉이 하부 프레임과 함께 droop만큼 처진다.
         if (wheels != null)
-            foreach (var wheel in wheels)
+            for (int i = 0; i < wheels.Length; i++)
             {
+                var wheel = wheels[i];
                 if (wheel == null) continue;
                 if (count > 0 && wheel.sprite != wheelFrames[index]) wheel.sprite = wheelFrames[index];
                 wheel.transform.localRotation = Quaternion.Euler(0f, 0f, -residual);
+                if (wheelCenters != null && i < wheelCenters.Length)
+                    wheel.transform.localPosition = new Vector3(wheelCenters[i].x, wheelCenters[i].y - droop, wheel.transform.localPosition.z);
             }
         if (jackshaft != null)
         {
@@ -408,10 +529,11 @@ public sealed class PioneerRig : MonoBehaviour
                 if (jackshaft.sprite != jackshaftFrames[ji]) jackshaft.sprite = jackshaftFrames[ji];
                 jackshaft.transform.localRotation = Quaternion.Euler(0f, 0f, -(wheelTurn - ji * js));
             }
+            jackshaft.transform.localPosition = new Vector3(jackshaftCenter.x, jackshaftCenter.y - droop, jackshaft.transform.localPosition.z);
         }
         // 크랭크 핀은 시계 방향으로 돈다(화면 각도 = -바퀴 각도). 렌더링 자세(핀 각도 0)에서 벗어난 만큼 연결봉을 옮긴다.
         float a = -wheelTurn * Mathf.Deg2Rad;
-        var shift = new Vector3((Mathf.Cos(a) - 1f) * crankRadius, Mathf.Sin(a) * crankRadius * crankVerticalScale, 0f);
+        var shift = new Vector3((Mathf.Cos(a) - 1f) * crankRadius, Mathf.Sin(a) * crankRadius * crankVerticalScale - droop, 0f);
         if (rods != null)
             for (int i = 0; i < rods.Length; i++)
                 if (rods[i] != null) rods[i].localPosition = rodRest[i] + shift;
@@ -419,7 +541,8 @@ public sealed class PioneerRig : MonoBehaviour
 
     private void ApplyDrill()
     {
-        if (drillHinge != null) drillHinge.localRotation = Quaternion.Euler(0f, 0f, DrillAngle);
+        // 경첩이 차체 부품이면 회전은 ApplySuspension이 차체 기울기와 합쳐서 쓴다.
+        if (drillHinge != null && !hingeInHull) drillHinge.localRotation = Quaternion.Euler(0f, 0f, DrillAngle);
         float extension = Mathf.Clamp(Extension, 0f, maxExtension);
         if (drill != null) drill.localPosition = new Vector3(extension, 0f, drill.localPosition.z);
         // 바깥 단: 안쪽 램이 덮지 못하는 만큼만 경첩에서 나온다(앞 끝 = 뻗은 길이 - 안쪽 램 길이, 경첩 안쪽에 남은 부분은 몸통이 가린 자리).
@@ -467,6 +590,112 @@ public sealed class PioneerRig : MonoBehaviour
         if (rate > 0f && !stackSmoke.isPlaying) stackSmoke.Play(false);
     }
 
+    // ===================== 차체 서스펜션
+    // 패턴이 정한 이동 명령(controller.Velocity)의 변화로 가속도를 잰다. 실제 Transform 이동을 미분하면 프레임마다 고정 단계 수가 달라
+    // 속도가 1배·2배로 튀어 차체가 떨리므로 명령 속도를 쓴다. 차체 기울기·높이는 두 개의 감쇠 스프링으로 따라가게 해
+    // 목표를 살짝 지나쳤다 돌아오는 무게감을 만든다(반-암시적 오일러, 긴 프레임은 나눠 푼다).
+    private void UpdateSuspension(float dt)
+    {
+        if (dt <= 0f) return;
+        Vector2 command = controller != null ? controller.Velocity : Vector2.zero;
+        int facing = controller != null && controller.Facing < 0 ? -1 : 1;
+        if (!hasLastCommand) { lastCommand = command; hasLastCommand = true; }
+        Vector2 change = command - lastCommand;
+        lastCommand = command;
+        bool onGround = controller != null && controller.IsGrounded && BurrowDepth <= .01f;
+        // 앞쪽(보는 방향) 가속은 늘 받고, 위아래 가속은 바닥에 닿아 있을 때만 받는다(공중 중력 가속으로 차체가 뜨지 않게).
+        float forward = Mathf.Clamp(change.x * facing / dt, -2500f, 2500f);
+        float up = onGround ? Mathf.Clamp(change.y / dt, -2500f, 2500f) : 0f;
+        float k = 1f - Mathf.Exp(-accelerationSmoothing * dt);
+        smoothForward = Mathf.Lerp(smoothForward, forward, k);
+        smoothUp = Mathf.Lerp(smoothUp, up, k);
+        float swayTarget = Mathf.Clamp(smoothForward * swayPerAcceleration, -maxSway, maxSway);
+        float heaveTarget = Mathf.Clamp(-smoothUp * heavePerAcceleration, -maxHeave, maxHeave);
+        int steps = Mathf.Clamp(Mathf.CeilToInt(dt * 120f), 1, 8);
+        float h = dt / steps;
+        float ws = Mathf.PI * 2f * swayFrequency, wh = Mathf.PI * 2f * heaveFrequency;
+        for (int i = 0; i < steps; i++)
+        {
+            swayVelocity += (ws * ws * (swayTarget - sway) - 2f * swayDamping * ws * swayVelocity) * h;
+            sway += swayVelocity * h;
+            heaveVelocity += (wh * wh * (heaveTarget - heave) - 2f * heaveDamping * wh * heaveVelocity) * h;
+            heave += heaveVelocity * h;
+        }
+        sway = Mathf.Clamp(sway, -maxSway * 1.3f, maxSway * 1.3f);
+        heave = Mathf.Clamp(heave, -maxHeave * 1.3f, maxHeave * 1.3f);
+        // 실제로 날고 있을 때(땅속·회전대 제외, 위아래 이동 중)만 하부가 처지고, 바닥에 닿으면 올라붙는다.
+        // 등장 정지처럼 모터가 멈춰 바닥 판정이 없는 순간에는 처지지 않는다.
+        bool airborne = controller != null && !controller.IsGrounded && BurrowDepth <= .01f && !IsTurning && Mathf.Abs(command.y) > .5f;
+        droop = Mathf.Lerp(droop, airborne ? airDroop : 0f, 1f - Mathf.Exp(-droopResponse * dt));
+        if (onGround) travel += Mathf.Abs(command.x) * dt;
+        shakeClock += dt;
+    }
+
+    // 차체 부품을 받침 점(hullPivot) 기준으로 기울이고 올린다. 레일 덜컹임은 간 거리, 브레이크 떨림·잔떨림은 시간 위상이다.
+    private void ApplySuspension()
+    {
+        if (hullParts == null || hullParts.Length == 0) return;
+        bool onGround = controller != null && controller.IsGrounded && BurrowDepth <= .01f;
+        float speedK = onGround ? Mathf.Clamp01(Mathf.Abs(lastCommand.x) / rumbleFullSpeed) : 0f;
+        float bumpH = rumbleHeave * speedK * (.62f * Mathf.Sin(travel * 1.85f) + .38f * Mathf.Sin(travel * 4.8f + 1.3f));
+        float bumpS = rumbleSway * speedK * (.7f * Mathf.Sin(travel * 1.37f + .7f) + .3f * Mathf.Sin(travel * 3.3f + 2.1f));
+        float brake = Mathf.Clamp01(BrakeShake);
+        float shakeH = brakeShakeHeave * brake * (.55f * Mathf.Sin(shakeClock * 151f) + .45f * Mathf.Sin(shakeClock * 97f + .9f));
+        float shakeS = brakeShakeSway * brake * Mathf.Sin(shakeClock * 83f + .4f);
+        float idle = onGround && speedK < .05f && brake <= 0f && !IsTurning ? idleShake * Mathf.Sin(shakeClock * 69f) : 0f;
+        appliedHeave = heave + bumpH + shakeH + idle;
+        appliedSway = sway + bumpS + shakeS;
+        var rotation = Quaternion.Euler(0f, 0f, appliedSway);
+        var lift = new Vector2(0f, appliedHeave);
+        for (int i = 0; i < hullParts.Length; i++)
+        {
+            var part = hullParts[i];
+            if (part == null) continue;
+            // 회전대가 도는 동안 굴뚝 출구는 회전 그림을 따라 옮겨진다(SetTurnFrame).
+            if (part == stackPort && IsTurning) continue;
+            Vector2 rest = hullRestPosition[i];
+            Vector2 p = hullPivot + (Vector2)(rotation * (rest - hullPivot)) + lift;
+            part.localPosition = new Vector3(p.x, p.y, hullRestPosition[i].z);
+            var baseRotation = part == drillHinge ? Quaternion.Euler(0f, 0f, DrillAngle) : hullRestRotation[i];
+            part.localRotation = rotation * baseRotation;
+        }
+        for (int i = 0; i < chassisParts.Length; i++)
+            if (chassisParts[i] != null) chassisParts[i].localPosition = chassisRest[i] + Vector3.down * droop;
+    }
+
+    // ===================== 드릴 바람(전방 돌진)
+    private void UpdateWind(float dt)
+    {
+        float target = IsTurning ? 0f : Mathf.Clamp01(DrillWind);
+        windLevel = Mathf.Lerp(windLevel, target, 1f - Mathf.Exp(-windResponse * dt));
+        if (windLevel < .005f && target <= 0f) windLevel = 0f;
+        ApplyWind();
+    }
+
+    private void ApplyWind()
+    {
+        for (int i = 0; i < windEmission.Length; i++)
+        {
+            if (windStreams[i] == null) continue;
+            float rate = windLevel > .05f ? windStreamRate * windLevel : 0f;
+            windEmission[i].rateOverTimeMultiplier = rate;
+            if (rate > 0f && !windStreams[i].isPlaying) windStreams[i].Play(false);
+        }
+        float t = Time.time;
+        for (int i = 0; i < windCones.Length; i++)
+        {
+            var cone = windCones[i];
+            if (cone == null) continue;
+            bool on = windLevel > .03f;
+            if (cone.enabled != on) cone.enabled = on;
+            if (!on || windBlock == null) continue;
+            float flicker = .82f + .12f * Mathf.Sin(t * 47f + i * 2.3f) + .06f * Mathf.Sin(t * 83f + i);
+            cone.GetPropertyBlock(windBlock);
+            windBlock.SetFloat(IntensityId, windConeIntensity * windLevel * flicker);
+            cone.SetPropertyBlock(windBlock);
+        }
+    }
+
     /// <summary>굴뚝에서 연기 덩어리를 한 번에 내보낸다(포격 발사 등).</summary>
     public void PuffSmoke(int count)
     {
@@ -501,6 +730,7 @@ public sealed class PioneerRig : MonoBehaviour
         turnFlipped = false;
         turnStage = TurnStage.Lift;
         turnAge = 0f;
+        TurnPeakFrame = -1;
         TurnCount++;
         Play(turnLiftFeedback, FeetPoint());
         return true;
@@ -580,6 +810,7 @@ public sealed class PioneerRig : MonoBehaviour
         int last = turnFrames.Length - 1;
         int index = Mathf.Clamp(Mathf.RoundToInt(yaw / 90f * last), 0, last);
         TurnFrameIndex = index;
+        TurnPeakFrame = Mathf.Max(TurnPeakFrame, index);
         if (turnRenderer.sprite != turnFrames[index]) turnRenderer.sprite = turnFrames[index];
         if (turnOverlay != null && turnOverlayFrames != null && index < turnOverlayFrames.Length && turnOverlay.sprite != turnOverlayFrames[index])
             turnOverlay.sprite = turnOverlayFrames[index];
@@ -671,8 +902,9 @@ public sealed class PioneerRig : MonoBehaviour
     public Vector2 DrillTipWorld => drill != null ? (Vector2)drill.TransformPoint(new Vector3(drillLength, 0f, 0f)) : (Vector2)transform.position;
     public Vector2 HingeWorld => drillHinge != null ? (Vector2)drillHinge.position : (Vector2)transform.position;
     // 쉬는 자세(수평·접힘)에서 루트부터 드릴 끝까지의 앞쪽 거리와 드릴 축 높이(루트 기준). 돌진이 드릴 끝으로 벽을 미리 본다.
-    public float DrillReach => drillHinge != null ? drillHinge.localPosition.x + drillLength : drillLength;
-    public float DrillAxisHeight => drillHinge != null ? drillHinge.localPosition.y : 0f;
+    // 차체가 흔들려도 벽 질의가 흔들리지 않도록 경첩의 기본 자리(Prefab 값)를 쓴다.
+    public float DrillReach => (hasHingeRest ? hingeRest.x : drillHinge != null ? drillHinge.localPosition.x : 0f) + drillLength;
+    public float DrillAxisHeight => hasHingeRest ? hingeRest.y : drillHinge != null ? drillHinge.localPosition.y : 0f;
     public float MaxExtension => maxExtension;
     public Vector2 StackPortWorld => stackPort != null ? (Vector2)stackPort.position : (Vector2)transform.position + Vector2.up * 3f;
     public Vector2 StackDirectionWorld => stackPort != null ? ((Vector2)stackPort.TransformDirection(Vector3.up)).normalized : Vector2.up;
@@ -710,6 +942,26 @@ public sealed class PioneerRig : MonoBehaviour
         var points = new Vector2[hull.Length];
         for (int i = 0; i < hull.Length; i++) points[i] = rig.TransformPoint(hull[i]);
         return points;
+    }
+
+    /// <summary>지금 자세의 차체 외곽 점(월드)을 buffer에 채우고 개수를 돌려준다(매 프레임 쓰는 모래 접촉 계산용 — 배열을 새로 만들지 않는다).</summary>
+    public int HullWorldNonAlloc(Vector2[] buffer)
+    {
+        if (hull == null || rig == null || buffer == null) return 0;
+        int count = Mathf.Min(hull.Length, buffer.Length);
+        for (int i = 0; i < count; i++) buffer[i] = rig.TransformPoint(hull[i]);
+        return count;
+    }
+
+    public int HullPointCount => hull != null ? hull.Length : 0;
+
+    /// <summary>지금 자세에서 차체 외곽·드릴 끝 중 가장 높은 점의 월드 높이. 다시 박힐 때 몸 전체가 바닥 아래로 들어갔는지 잰다.</summary>
+    public float HighestVisualWorldY()
+    {
+        float highest = DrillTipWorld.y;
+        if (hull != null && rig != null)
+            foreach (var point in hull) highest = Mathf.Max(highest, rig.TransformPoint(point).y);
+        return highest;
     }
 
     /// <summary>지금 자세에서 차체 외곽·바퀴 중 가장 낮은 점의 월드 높이(드릴 제외). 몸 전체가 바닥 위로 나왔는지 볼 때 쓴다.</summary>

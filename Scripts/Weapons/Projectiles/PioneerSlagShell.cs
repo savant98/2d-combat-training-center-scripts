@@ -6,9 +6,14 @@ using UnityEngine;
 // 착지점 예고 표시는 Awake에서 떼어 월드에 두고(탄의 화면 보간이 예고에 전해지지 않게), 남은 시간에 맞춰 고리를 좁힌다.
 // 2026-11-29 가시성 개선(사용자 요청 "폭탄을 더 많이, 더 빨리, 가시성 높게"): 탄 둘레 후광(halo) 맥동, 연기 꼬리(smokeTrail),
 //   착지점에서 위로 선 얇은 빛기둥(markerBeam)이 남은 시간에 맞춰 밝아진다. 드릴 찌르기의 구조물 파편도 같은 클래스를 쓴다(예고 없는 Prefab).
+// 2026-11-30 사용자 요청: 포격 탄은 "처음 날아갈 때 피하기 너무 어려우니 날아가는 것에는 피격 판정이 없도록" — detonateOnTargets를 끈 탄은
+//   날아가는 동안 Player에 닿아도 터지지 않고 지형에 닿을 때만 폭발한다(대신 폭발 반경을 2배로 키웠다 — 데이터).
+//   스크랩 파편·땅속 습격 파편은 켜 둔다(날아오는 파편 자체가 위험하다).
 public sealed class PioneerSlagShell : ProjectileBase
 {
     [SerializeField] private Transform visualRoot;
+    [Tooltip("켜면 날아가는 동안 Player에 닿는 순간 터진다(파편). 끄면 지형에 닿을 때만 터진다(포격 탄 — 비행 중 피격 판정 없음).")]
+    [SerializeField] private bool detonateOnTargets = true;
     [SerializeField] private ParticleSystem embers;
     [Tooltip("착지점 예고(Awake에서 월드로 뗀다).")]
     [SerializeField] private Transform marker;
@@ -49,6 +54,10 @@ public sealed class PioneerSlagShell : ProjectileBase
     public float ExplosionRadius => explosionRadius;
     public bool MarkerVisible => marker != null && marker.gameObject.activeSelf;
     public Vector3 MarkerPosition => marker != null ? marker.position : Vector3.zero;
+    public bool DetonatesOnTargets => detonateOnTargets;
+
+    // 비행 중 대상 판정이 없는 탄은 경로의 대상 검사(모터 CastAttackPath)를 건너뛴다(지형 충돌은 모터가 그대로 본다).
+    protected override bool UsesPathHitDetection => detonateOnTargets;
 
     protected override void Awake()
     {
@@ -125,7 +134,7 @@ public sealed class PioneerSlagShell : ProjectileBase
 
     protected override void HitTarget(HealthBase health, Vector2 hitPoint)
     {
-        if (age < armTime) return;
+        if (!detonateOnTargets || age < armTime) return;
         Explode();
     }
 

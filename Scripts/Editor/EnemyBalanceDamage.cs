@@ -82,8 +82,8 @@ public sealed partial class EnemyBalanceWindow
             case "drillDamageInfo.damage": return "드릴 피해";
             case "spikeDamageInfo.damage": return "드릴 가시 피해";
             case "thrustDamageInfo.damage": return "드릴 찌르기 피해";
-            case "fragmentDamageInfo.damage": return "광석 파편 폭발 피해";
-            case "landDamageInfo.damage": return "구조물 낙하 피해";
+            case "fragmentDamageInfo.damage": return "스크랩 파편 피해";
+            case "debrisDamageInfo.damage": return "솟구침 파편 피해";
             case "shellDamageInfo.damage": return "슬래그 탄 폭발 피해";
             case "impactDamageInfo.damage": return "착지 충격파 피해";
             case "explosionDamageInfo.damage": case "explosionDamage": return "폭발 피해";

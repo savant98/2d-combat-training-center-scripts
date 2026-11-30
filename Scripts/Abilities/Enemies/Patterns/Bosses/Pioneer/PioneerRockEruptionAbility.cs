@@ -9,6 +9,8 @@ using UnityEngine;
 //   굴착: 드릴을 경첩에서 아래로 꺾어 바닥에 꽂고 램을 뻗어 땅을 뚫는다(바닥 아래는 굴착 Mask).
 // 실행: 드릴이 박힌 자리 앞에서부터 보스 드릴 모양 가시(PioneerDrillSpike)가 짧게 예고한 뒤 아래에서 위로 폭발하듯 솟아 벽까지 나아간다.
 //       솟은 가시의 판정 상자를 모터 OverlapAttackBox로 묻고, 한 번 쓸 때 Player마다 한 번만 맞힌다.
+//       2026-11-30 사용자 요청: 가시 줄 근처에 크레인이 있으면 가시가 크레인 매달림 높이까지 솟는다(마디진 램 기둥 + 위로 치솟는 먼지 기둥 + 끝 섬광).
+//       높이는 가시마다 위쪽 천장까지 모터 질의로 재서 천장 아래로 줄인다.
 // 회수: 드릴을 뽑아 접고 차체를 세운다.
 // 이동은 controller.Velocity만 바꾸고, 벽·바닥은 모터 질의(RaycastEnvironment·RaycastFloorBelow)로만 잰다.
 public sealed class PioneerRockEruptionAbility : AiAbility
@@ -17,10 +19,10 @@ public sealed class PioneerRockEruptionAbility : AiAbility
 
     private sealed class Spike
     {
-        public float x, floorY, start;
+        public float x, floorY, start, height;
         public int index;
         public PioneerDrillSpike view;
-        public bool erupted, done;
+        public bool erupted, topped, done;
     }
 
     [SerializeField] private PioneerRig rig;
@@ -55,6 +57,9 @@ public sealed class PioneerRockEruptionAbility : AiAbility
     public float RepositionTraveled { get; private set; }
     public bool TurnedForEruption { get; private set; }
     public float RepositionPeakSpeed { get; private set; }
+    // 검증용: 이번 가시 높이(칸)와 그 높이를 정한 크레인(없으면 null)
+    public float PlannedSpikeHeight { get; private set; }
+    public ZipCraneBase ReachedCrane { get; private set; }
 
     // 자리 잡기 대시는 빠르게 달리므로 몸통 공격이다(Stomper 지뢰 전 준비 점프와 같은 취급).
     public override bool IsBodyAttackActive => State == AbilityState.Windup && stage == Stage.Reposition && Mathf.Abs(controller.Velocity.x) > 3f;
@@ -325,7 +330,8 @@ public sealed class PioneerRockEruptionAbility : AiAbility
         var motor = controller.Motor;
         if (motor == null) return;
         int facing = controller.Facing >= 0 ? 1 : -1;
-        float prevX = EntryPoint().x;
+        float entryX = EntryPoint().x;
+        float prevX = entryX;
         float floorRef = groundY;
         float x = prevX + facing * settings.firstSpikeOffset;
         float start = Time.time;
@@ -343,6 +349,40 @@ public sealed class PioneerRockEruptionAbility : AiAbility
             prevX = x;
             x += facing * settings.spikeSpacing;
         }
+        // 가시 높이: 가시 줄 근처 크레인의 매달림 높이(없으면 spikeHeight). 가시마다 위쪽 천장 아래로 줄인다.
+        float lastX = spikes.Count > 0 ? spikes[spikes.Count - 1].x : entryX;
+        float wanted = ResolveSpikeHeight(groundY, entryX, lastX);
+        PlannedSpikeHeight = wanted;
+        foreach (var spike in spikes)
+        {
+            float h = wanted;
+            var ceiling = motor.RaycastEnvironment(new Vector2(spike.x, spike.floorY + .2f), Vector2.up, wanted + settings.ceilingMargin + .2f);
+            if (ceiling.collider != null) h = Mathf.Min(h, ceiling.distance + .2f - settings.ceilingMargin);
+            spike.height = Mathf.Max(.5f, h);
+        }
+    }
+
+    // 방의 크레인(ZipCraneBase) 중 가시 줄(firstX~lastX)에서 가로로 craneSearchRange 안에 있는 가장 가까운 것의 매달림 높이까지 올린다.
+    // 패턴 시작 때 한 번만 찾는다(물리 질의가 아니라 장면의 크레인 목록 — 다른 방 크레인은 거리로 뺀다).
+    private float ResolveSpikeHeight(float floorY, float firstX, float lastX)
+    {
+        ReachedCrane = null;
+        float height = settings.spikeHeight;
+        if (!settings.reachCraneHeight) return height;
+        float lo = Mathf.Min(firstX, lastX), hi = Mathf.Max(firstX, lastX);
+        float best = float.PositiveInfinity;
+        foreach (var crane in FindObjectsByType<ZipCraneBase>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+        {
+            if (crane == null || !crane.isActiveAndEnabled) continue;
+            Vector2 feet = crane.ZipFeet;
+            if (feet.y <= floorY + .5f) continue;
+            float dx = Mathf.Max(0f, Mathf.Max(lo - feet.x, feet.x - hi));
+            if (dx > settings.craneSearchRange || dx >= best) continue;
+            best = dx;
+            ReachedCrane = crane;
+            height = Mathf.Max(settings.spikeHeight, feet.y + settings.craneReachMargin - floorY);
+        }
+        return height;
     }
 
     protected override void OnExecute(float t)
@@ -369,15 +409,25 @@ public sealed class PioneerRockEruptionAbility : AiAbility
             if (spike.view == null)
             {
                 spike.view = pool.Count > 0 ? pool.Pop() : CreateSpike();
-                spike.view.Begin(new Vector2(spike.x, spike.floorY), spike.index);
+                spike.view.Begin(new Vector2(spike.x, spike.floorY), spike.index, spike.height);
+                // 솟을 자리마다 드릴 끝이 바닥을 비집고 나오며 흙이 튄다(예고 — 자리를 잘 보이게).
+                Play(settings.spikeWarningFeedback, new Vector2(spike.x, spike.floorY), Quaternion.identity);
             }
             spike.view.Evaluate(local, settings.spikeWarningTime, settings.spikeRiseTime, settings.spikeHoldTime,
-                settings.spikeSinkTime, settings.spikeHeight);
+                settings.spikeSinkTime, spike.height);
             if (!spike.erupted && local >= settings.spikeWarningTime)
             {
                 spike.erupted = true;
                 bool loud = spike.index % Mathf.Max(1, settings.blastSoundEvery) == 0;
-                Play(loud ? settings.spikeBlastFeedback : settings.spikeBlastQuietFeedback, new Vector2(spike.x, spike.floorY), Quaternion.identity);
+                var foot = new Vector2(spike.x, spike.floorY);
+                Play(loud ? settings.spikeBlastFeedback : settings.spikeBlastQuietFeedback, foot, Quaternion.identity);
+                // 바닥 높이보다 크게 솟는 가시(크레인 높이)는 가시를 따라 위로 치솟는 먼지·불꽃 기둥을 더한다.
+                if (spike.height > settings.spikeHeight + .5f) Play(settings.spikeColumnFeedback, foot, Quaternion.identity);
+            }
+            if (!spike.topped && local >= settings.spikeWarningTime + settings.spikeRiseTime)
+            {
+                spike.topped = true;
+                Play(settings.spikeTipFeedback, new Vector2(spike.x, spike.floorY + spike.view.CurrentHeight), Quaternion.identity);
             }
             float active = local - settings.spikeWarningTime;
             if (active >= 0f && active <= settings.spikeDamageWindow) Strike(spike);

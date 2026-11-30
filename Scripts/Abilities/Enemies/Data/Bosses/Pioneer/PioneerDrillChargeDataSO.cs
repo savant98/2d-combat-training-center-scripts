@@ -6,6 +6,10 @@ using UnityEngine;
 //   전방(reverse = false): 드릴부터. 드릴 끝으로 벽을 미리 보고 닿으면 드릴을 벽에 박고 갈아 댄다(반격 기회).
 //   후방(reverse = true): 돌지 않고 꼬리부터 후진한다. 벽에 닿으면 꼬리로 들이받고 앞으로 튕겨 잠깐 멈춘다.
 //   relayReverse를 켜면 전방 돌진이 벽에 박힌 뒤 드릴을 빼고 그대로 후방 돌진으로 이어 간다(2페이즈 왕복 돌진).
+// 2026-11-30 사용자 요청:
+//   전방 돌진은 드릴 둘레로 바람을 가르는 효과(drillWind)를 낸다. 차체 흔들림은 PioneerRig 서스펜션이 속도 변화로 만든다.
+//   후방 돌진은 예고선으로 후진 방향·멈출 자리를 알리고, 브레이크를 밟아 '끼이익' 멈춘다 — 거리 진행을 시간 Ease 곡선(brakeEase)으로 정해
+//   처음이 가장 빠르고 속도가 급격히 줄어든다(useBrakeProfile). 브레이크 동안 바퀴가 잠겨 미끄러지며 불꽃·떨림·관성 쏠림이 난다.
 // 몸통 공격 피해는 공통 필드 bodyAttackDamage(달리는 구간에서만)를 쓴다.
 [CreateAssetMenu(menuName = "Enemy/Ability Data/Pioneer Drill Charge")]
 public class PioneerDrillChargeDataSO : EnemyAbilityDataSO
@@ -51,6 +55,34 @@ public class PioneerDrillChargeDataSO : EnemyAbilityDataSO
     [Tooltip("달리는 동안 바퀴 접지점에서 불꽃을 튀기는 간격(초)입니다.")]
     [Min(.02f)] public float skidInterval = .05f;
 
+    [Header("Drill Wind (전방 돌진 바람 가르기, 2026-11-30)")]
+    [Tooltip("달리는 동안 드릴 둘레 바람 효과의 세기(0이면 없음). 실제 세기 = 이 값 × 지금 속도 ÷ 출발 속도.")]
+    [Range(0f, 1f)] public float drillWind = 1f;
+    [Tooltip("출발 순간 드릴 끝에서 재생합니다(공기가 찢기는 충격파·바람 소리).")]
+    public FeedbackDataSO windCutFeedback;
+
+    [Header("Brake Profile (후방 돌진 브레이크, 2026-11-30)")]
+    [Tooltip("켜면 거리 진행을 시간 Ease 곡선(brakeEase)으로 정합니다. 처음이 가장 빠르고 속도가 급격히 줄어 멈춥니다(끄면 speedCurve 방식).")]
+    public bool useBrakeProfile;
+    [Tooltip("시간 진행률(0~1) → 거리 진행률(0~1). 기울기가 속도입니다. 기본은 ease-out quart(출발 속도 = 4 × 거리 ÷ 시간에서 급격히 줄어 멈춤).")]
+    public AnimationCurve brakeEase = EaseOutQuart();
+    [Tooltip("Ease 전체 시간(초). 출발 속도 = 거리 ÷ 시간 × 곡선 첫 기울기.")]
+    [Min(.1f)] public float brakeDuration = 1.8f;
+    [Tooltip("이 시간 진행률부터 바퀴를 잠그고 불꽃·'끼이익' 소리를 냅니다(튀어 나가자마자 밟는다).")]
+    [Range(0f, 1f)] public float brakeStart = .05f;
+    [Tooltip("브레이크 동안 바퀴 접지점에서 불꽃을 튀기는 간격(초)입니다.")]
+    [Min(.02f)] public float brakeSparkInterval = .03f;
+    [Tooltip("브레이크로 감속할 때 관성으로 쏠리는 차체 각도(도)입니다. 후진이면 꼬리가 눌리고 드릴 쪽이 들립니다.")]
+    public float brakePitchDegrees = 1.2f;
+    [Tooltip("이 속도(칸/초)보다 느리면 몸통 피해를 끕니다(미끄러져 멈추는 끝은 피해가 없다).")]
+    [Min(0f)] public float bodyAttackMinSpeed = 6f;
+    [Tooltip("바퀴가 잠겨 미끄러지는 동안 brakeSparkInterval마다 바퀴 접지점에서 재생합니다(불꽃·연기).")]
+    public FeedbackDataSO brakeSparkFeedback;
+    [Tooltip("브레이크를 밟는 동안 이어지는 '끼이이익' 소리입니다. 음량은 속도에 비례해 줄어듭니다.")]
+    public SoundOptions brakeSqueal;
+    [Tooltip("완전히 멈추는 순간 재생합니다(제동 공기 배출·연기).")]
+    public FeedbackDataSO brakeStopFeedback;
+
     [Header("Wall Impact (전방: 드릴이 벽에 박힘)")]
     [Tooltip("마지막 돌진 뒤 벽에 박힌 드릴이 갈리는 시간(초)입니다. 플레이어의 반격 기회입니다.")]
     [Min(0f)] public float stuckTime = .9f;
@@ -94,4 +126,19 @@ public class PioneerDrillChargeDataSO : EnemyAbilityDataSO
     public FeedbackDataSO retractFeedback;
     [Tooltip("꼬리로 벽을 들이받을 때 꼬리에서 재생합니다.")]
     public FeedbackDataSO rearImpactFeedback;
+
+    /// <summary>ease-out quart(1 - (1 - t)^4) 곡선. 키마다 정확한 기울기를 넣어 Hermite 보간이 원래 함수를 따라가게 한다.</summary>
+    public static AnimationCurve EaseOutQuart()
+    {
+        float[] ts = { 0f, .1f, .22f, .38f, .58f, .8f, 1f };
+        var keys = new Keyframe[ts.Length];
+        for (int i = 0; i < ts.Length; i++)
+        {
+            float t = ts[i], u = 1f - t;
+            float value = 1f - u * u * u * u;
+            float slope = 4f * u * u * u;
+            keys[i] = new Keyframe(t, value, slope, slope);
+        }
+        return new AnimationCurve(keys);
+    }
 }

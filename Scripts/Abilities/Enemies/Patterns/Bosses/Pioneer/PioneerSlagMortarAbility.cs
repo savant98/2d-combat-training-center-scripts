@@ -2,9 +2,10 @@ using UnityEngine;
 
 // 파이오니어 슬래그 포격.
 // 준비: 플레이어 쪽을 보고 굴뚝을 달구며 연기를 짙게 뿜는다(굴뚝 발광은 Clip이 맡는다).
-// 실행: 플레이어 위치에 targetOffsets를 더한 착지점들로 굴뚝에서 슬래그 탄을 launchInterval마다 쏜다.
-//       착지점은 모터 질의로 벽 안·바닥 위에 두고, 보스 몸 위에는 떨어지지 않게 minDistanceFromBody만큼 뗀다.
-//       탄은 flightTime 뒤 착지점에 닿도록 초기 속도를 계산하며, 쏠 때마다 차체가 젖혀지고 연기가 솟는다.
+// 실행: 굴뚝에서 슬래그 탄을 launchInterval마다 거의 수직 위로 쏘아 올린다(2026-11-30 5차 사용자 요청 — 튕기는 대포 대신 수직 발사·흩뿌림).
+//       탄마다 꼭대기 높이(apexHeight ± apexVariation, 천장 아래)와 착지점(플레이어 위치 + targetOffsets ± landingScatter)을 정해
+//       쏘는 순간의 초기 속도만 계산한다 — 이후는 중력만 받는 포물선이다(유도하지 않는다). 높이 솟아 흩어지며 플레이어 둘레로 떨어진다.
+//       착지점은 모터 질의로 벽 안·바닥 위에 두고, 보스 몸 위에는 떨어지지 않게 minDistanceFromBody만큼 뗀다. 쏠 때마다 차체가 젖혀지고 연기가 솟는다.
 // 회수: 굴뚝을 식힌다. 이미 쏜 탄은 패턴이 끝나도 날아가 폭발한다.
 public sealed class PioneerSlagMortarAbility : AiAbility
 {
@@ -18,9 +19,14 @@ public sealed class PioneerSlagMortarAbility : AiAbility
     private bool windupTurning;
     private float windupShift;
     private Vector2[] lastTargets = new Vector2[0];
+    private float[] lastApex = new float[0];
+    private float[] lastTilt = new float[0];
 
     public int FiredCount => fired;
     public Vector2[] LastTargets => lastTargets;
+    // 검증용(5차): 탄마다 계획한 꼭대기 높이(보스 발밑 기준, 칸)와 쏘는 방향이 수직에서 기운 각도(도)
+    public float[] LastApexHeights => lastApex;
+    public float[] LastLaunchTilts => lastTilt;
     public override bool IsBodyAttackActive => false;
 
     private int ShellCount => settings.targetOffsets != null ? settings.targetOffsets.Length : 0;
@@ -46,6 +52,8 @@ public sealed class PioneerSlagMortarAbility : AiAbility
         rig.Pivot = PioneerRig.PosePivot.RearWheel;
         fired = 0;
         lastTargets = new Vector2[ShellCount];
+        lastApex = new float[ShellCount];
+        lastTilt = new float[ShellCount];
         windupShift = 0f;
         // 플레이어가 뒤에 있으면 회전대로 먼저 돌아선다(도는 동안 준비 시간표를 미룬다).
         var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
@@ -101,7 +109,9 @@ public sealed class PioneerSlagMortarAbility : AiAbility
         float feetY = rig.FeetWorldY;
         var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
         float baseX = target != null ? target.transform.position.x : rootX + controller.Facing * 6f;
-        float x = baseX + settings.targetOffsets[index];
+        // 탄마다 착지점을 조금씩 흩뜨린다(-1 ~ 1 사이의 정해진 순서).
+        float scatter = (((index * 3) % 5) - 2) * .5f * settings.landingScatter;
+        float x = baseX + settings.targetOffsets[index] + scatter;
 
         // 보스 몸 위에는 떨어뜨리지 않는다.
         float away = x - rootX;
@@ -121,9 +131,18 @@ public sealed class PioneerSlagMortarAbility : AiAbility
         var landing = new Vector2(x, y);
         if (index < lastTargets.Length) lastTargets[index] = landing;
 
-        float time = settings.flightTime;
+        // 꼭대기: 굴뚝 출구 위 apexHeight(탄마다 ±apexVariation), 위쪽 천장 아래로 줄인다. 쏘는 순간의 속도만 정하고 나머지는 중력이 맡는다.
         float g = settings.shellGravity;
-        var velocity = new Vector2((landing.x - origin.x) / time, (landing.y - origin.y + .5f * g * time * time) / time);
+        float variation = ((((index * 5) % 7) / 3f) - 1f) * settings.apexVariation;
+        float apexY = origin.y + Mathf.Max(1f, settings.apexHeight + variation);
+        var ceiling = controller.Motor.RaycastEnvironment(origin, Vector2.up, settings.apexHeight + settings.apexVariation + settings.ceilingMargin + 1f);
+        if (ceiling.collider != null) apexY = Mathf.Min(apexY, ceiling.point.y - settings.ceilingMargin);
+        apexY = Mathf.Max(apexY, Mathf.Max(origin.y, landing.y) + .5f);
+        float vy = Mathf.Sqrt(2f * g * Mathf.Max(.05f, apexY - origin.y));
+        float time = vy / g + Mathf.Sqrt(2f * Mathf.Max(.05f, apexY - landing.y) / g);
+        var velocity = new Vector2((landing.x - origin.x) / time, vy);
+        if (index < lastApex.Length) lastApex[index] = apexY - feetY;
+        if (index < lastTilt.Length) lastTilt[index] = Mathf.Atan2(Mathf.Abs(velocity.x), velocity.y) * Mathf.Rad2Deg;
         var shell = WorldEntityPool.Instance.Spawn(settings.shellPrefab, origin, Quaternion.identity);
         if (shell == null) return;
         shell.Initialize(controller, settings.shellDamageInfo, 0f, index, terrainMask);
