@@ -142,11 +142,20 @@ public sealed class PioneerSlagMortarAbility : AiAbility
         float time = vy / g + Mathf.Sqrt(2f * Mathf.Max(.05f, apexY - landing.y) / g);
         var velocity = new Vector2((landing.x - origin.x) / time, vy);
         if (index < lastApex.Length) lastApex[index] = apexY - feetY;
-        if (index < lastTilt.Length) lastTilt[index] = Mathf.Atan2(Mathf.Abs(velocity.x), velocity.y) * Mathf.Rad2Deg;
         var shell = WorldEntityPool.Instance.Spawn(settings.shellPrefab, origin, Quaternion.identity);
         if (shell == null) return;
         shell.Initialize(controller, settings.shellDamageInfo, 0f, index, terrainMask);
-        shell.Launch(velocity, g, landing, time, settings.explosionRadius, settings.explosionFeedback);
+        // 2026-12-01: 확실하게 수직으로 쏜 뒤(오르는 시간의 verticalPortion 동안 가로 0) 착지점으로 휘어 떨어진다. 0이면 예전처럼 한 번에 비스듬히 쏜다.
+        if (settings.verticalPortion > 0f)
+        {
+            shell.LaunchVertical(apexY, settings.verticalPortion, g, landing, settings.explosionRadius, settings.explosionFeedback);
+            if (index < lastTilt.Length) lastTilt[index] = 0f;
+        }
+        else
+        {
+            shell.Launch(velocity, g, landing, time, settings.explosionRadius, settings.explosionFeedback);
+            if (index < lastTilt.Length) lastTilt[index] = Mathf.Atan2(Mathf.Abs(velocity.x), velocity.y) * Mathf.Rad2Deg;
+        }
 
         rig.Kick(settings.recoilDegrees);
         rig.PuffSmoke(settings.smokePuff);

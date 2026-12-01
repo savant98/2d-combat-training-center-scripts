@@ -1087,6 +1087,7 @@ public partial class WaveEditorWindow : EditorWindow
                 }
                 else EditorGUILayout.HelpBox("일반 Room은 일반 Platform으로 둘러싸인 연결 공간에 카메라·배경·통창을 자동으로 맞춥니다. OneWayPlatform은 경계를 막지 않습니다. 외부로 열렸거나 공간을 계산할 수 없으면 저장된 실내 범위를 사용합니다.", MessageType.None);
                 EditorGUILayout.PropertyField(serialized.FindProperty("useRoomBorderBlinder"), new GUIContent("방 사방 3칸 외벽·검정 블라인더 사용", "던전이 아닌 일반 Wave에서도 전투 훈련처럼 상하좌우 3칸 외벽을 카메라 범위에 포함하고 사방 검정색 블라인더를 적용합니다."));
+                EditorGUILayout.PropertyField(serialized.FindProperty("bossDuelCamera"), new GUIContent("보스 결투 카메라", "보스가 나와 있는 동안 카메라가 보스와 Player의 가운데를 잡고, 멀어지면 줌 아웃해 둘을 한 화면에 담습니다. 최대 줌이 0이면 방 너비 + 양옆 1칸이 한 화면에 들어오는 값입니다. 줌 아웃은 위쪽으로 넓어지므로 천장 위 셀을 최대 줌 높이까지 채워 두세요."), true);
                 GUILayout.Space(6);
                 GUILayout.Label("모든 Wave의 기본 배경", EditorStyles.boldLabel);
                 int backgroundIndex = backgrounds.IndexOf(pendingBackground) + 1;

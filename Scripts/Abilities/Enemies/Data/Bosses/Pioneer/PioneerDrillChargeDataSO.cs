@@ -19,6 +19,9 @@ public class PioneerDrillChargeDataSO : EnemyAbilityDataSO
     public bool reverse;
     [Tooltip("켜면 전방 돌진이 벽에 박힌 뒤 드릴을 빼고 그대로 후방 돌진으로 이어 갑니다(왕복).")]
     public bool relayReverse;
+    [Tooltip("왕복 돌진: 후진하기 전에 후진 경로 예고 띠를 보여 주며 버티는 시간(초)입니다. 벽에서 드릴을 빼는 동안(벽 없이 다 달렸으면 멈춘 채) 함께 흐른다. " +
+        "2026-12-01 사용자 요청 \"후방 돌진을 다른 기술과 연계할 때 경고 표시가 없어 피하기 너무 어렵다\".")]
+    [Min(0f)] public float relayWarningTime = .65f;
 
     [Header("Windup")]
     [Tooltip("제자리에서 헛도는 바퀴 회전수(초당, 달릴 방향으로 구르는 쪽)입니다.")]
@@ -52,6 +55,8 @@ public class PioneerDrillChargeDataSO : EnemyAbilityDataSO
     [Min(0f)] public float chargeSpin = 14f;
     [Tooltip("출발할 때 차체가 젖혀지는 각도(도)입니다.")]
     public float launchKickDegrees = 3f;
+    [Tooltip("달리는 동안 이어지는 화면 떨림 세기(출발 속도일 때, 속도에 비례해 잦아든다). 2026-12-01 사용자 요청 \"패턴에 화면 진동도 추가\".")]
+    [Min(0f)] public float chargeRumble = .3f;
     [Tooltip("달리는 동안 바퀴 접지점에서 불꽃을 튀기는 간격(초)입니다.")]
     [Min(.02f)] public float skidInterval = .05f;
 

@@ -229,6 +229,14 @@ public sealed class WaveRoomBackdrop : MonoBehaviour
         }
         report?.Invoke(1f);
     }
+    /// <summary>
+    /// 앞으로 카메라가 볼 수 있는 가장 넓은 화면(반 너비·반 높이, 칸)을 미리 알려 준다(보스 결투 카메라의 최대 줌 — 2026-12-01).
+    /// 입장 로딩(Prewarm)이 그 화면까지 덮는 반복 모듈을 미리 만들어, 줌 아웃 중에 모듈을 새로 만들지 않게 한다.
+    /// </summary>
+    public void ReserveViewport(Vector2 halfExtent)
+    {
+        viewportExtent = Vector2.Max(viewportExtent, halfExtent + Vector2.one);
+    }
     public void Resize(Rect bounds)
     {
         currentBounds = bounds;

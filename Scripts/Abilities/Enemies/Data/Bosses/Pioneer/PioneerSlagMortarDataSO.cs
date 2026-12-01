@@ -22,6 +22,8 @@ public class PioneerSlagMortarDataSO : EnemyAbilityDataSO
     [Tooltip("꼭대기와 천장 사이에 남길 여유(칸)입니다.")]
     [Min(0f)] public float ceilingMargin = 1f;
     [Min(1f)] public float shellGravity = 34f;
+    [Tooltip("수직 발사(2026-12-01): 꼭대기까지 오르는 시간 중 이 비율 동안은 가로로 움직이지 않고 곧게 솟는다. 그 뒤 착지점으로 부드럽게 휘어 내려온다. 0이면 예전처럼 비스듬히 한 번에 쏜다.")]
+    [Range(0f, 1f)] public float verticalPortion;
     [Tooltip("보스 몸 위에 떨어지지 않게 루트에서 떼어 둘 최소 가로 거리(칸)입니다.")]
     [Min(0f)] public float minDistanceFromBody = 3.6f;
     [Min(.1f)] public float explosionRadius = 1.4f;

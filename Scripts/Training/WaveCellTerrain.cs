@@ -245,6 +245,14 @@ public sealed class WaveCellTerrain : MonoBehaviour
         {
             automaticBackdrop = gameObject.AddComponent<WaveRoomBackdrop>();
             automaticBackdrop.Configure(transform, data.room.bounds);
+            // 보스 결투 카메라(2026-12-01): 최대 줌 화면까지 덮는 반복 배경을 입장 로딩에서 미리 만든다.
+            float duelZoom = DuelCameraLensSize();
+            if (duelZoom > 0f)
+            {
+                var view = Camera.main;
+                float aspect = view != null ? view.aspect : 16f / 9f;
+                automaticBackdrop.ReserveViewport(new Vector2(duelZoom * aspect, duelZoom));
+            }
             // 통창·케이블은 이쪽이 연결 공간에 맞춰 늘리므로 코스의 장식 늘리기와 겹치지 않게 한다.
             courseStages = GetComponentsInChildren<TrainingCourseStage>(true);
             foreach (var stage in courseStages) stage.AutomaticRoomSpace = true;
@@ -1558,11 +1566,25 @@ public sealed class WaveCellTerrain : MonoBehaviour
     {
         if (roomCameraLens == null && roomConfiner != null) roomCameraLens = roomConfiner.GetComponent<CinemachineCamera>();
         if (roomCameraLens != null) cameraLensSize = Mathf.Max(cameraLensSize, roomCameraLens.Lens.OrthographicSize);
+        // 보스 결투 카메라(2026-12-01)는 VCam 렌즈를 바꾸지 않고 출력만 줌 아웃하므로, 그 최대 줌을 처음부터 카메라 범위에 넣는다.
+        cameraLensSize = Mathf.Max(cameraLensSize, DuelCameraLensSize());
         if (viewCamera == null) viewCamera = Camera.main;
         if (viewCamera == null || !viewCamera.orthographic || cameraLensSize <= 0f) return Vector2.zero;
         var right = transform.InverseTransformVector(viewCamera.transform.right * cameraLensSize * viewCamera.aspect);
         var up = transform.InverseTransformVector(viewCamera.transform.up * cameraLensSize);
         return 2f * new Vector2(Mathf.Abs(right.x) + Mathf.Abs(up.x), Mathf.Abs(right.y) + Mathf.Abs(up.y));
+    }
+    /// <summary>
+    /// 보스 결투 카메라(WaveDataSO.bossDuelCamera)의 최대 줌(직교 크기, 칸). 꺼져 있으면 0.
+    /// 자동(0)이면 방 너비 + 양옆 1칸이 지금 화면 비율에서 한 화면에 들어오는 값이다(BossDuelFraming과 같은 식).
+    /// </summary>
+    public float DuelCameraLensSize()
+    {
+        var duel = data != null ? data.bossDuelCamera : null;
+        if (duel == null || !duel.enabled) return 0f;
+        if (viewCamera == null) viewCamera = Camera.main;
+        float aspect = viewCamera != null ? viewCamera.aspect : 16f / 9f;
+        return duel.MaxOrthographicSizeFor(data.room.bounds.width, aspect);
     }
     // 화면 비율·렌즈가 바뀌어 시야가 달라졌으면 같은 공간으로 카메라 범위를 다시 맞춘다. 늘린 결과가 같으면(큰 방) 범위는 건드리지 않는다.
     private void WatchCameraView()

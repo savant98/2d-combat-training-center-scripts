@@ -444,6 +444,8 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         breachPoint = new Vector2(rig.DrillTipWorld.x, groundY);
         PlayAt(settings.breachBurstFeedback, breachPoint);
         PlayAt(settings.breachFeedback, breachPoint);
+        // 2026-12-01: 모래 폭발 소리와 따로 묵직한 분쇄음을 겹친다(분쇄기 소리).
+        PlayAt(settings.breachGrindFeedback, breachPoint);
         FireDebris();
         FeedSand(settings.sandEmerge);
     }
@@ -643,6 +645,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         ImpactDealt = true;
         ImpactCount++;
         PlayAt(settings.impactFeedback, ImpactPoint);
+        PlayAt(settings.diveGrindFeedback, ImpactPoint);
         float damage = settings.impactDamageInfo.damage;
         if (controller.Motor == null || damage <= 0f || !controller.CanDealContactDamage) return;
         // 바닥을 따라 퍼지는 낮은 띠만 맞힌다(몸 양 끝 밖까지 닿고, 점프로 피할 수 있다). 박힐 때마다 Player마다 한 번이다.
@@ -714,6 +717,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         nextFeedbackTime = Time.time;
         if (sand != null) sand.Begin(groundY, settings.sandResurface);
         PlayAt(settings.resurfaceFeedback, new Vector2(transform.position.x, groundY));
+        PlayAt(settings.breachGrindFeedback, new Vector2(transform.position.x, groundY));
     }
 
     private void UpdateResurfacing()

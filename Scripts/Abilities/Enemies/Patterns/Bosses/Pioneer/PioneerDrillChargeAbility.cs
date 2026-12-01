@@ -1,6 +1,9 @@
+using Unity.Cinemachine;
 using UnityEngine;
 
 // 파이오니어 돌진(2026-11-29 다시 만듦: 전방·후방 돌진 모두 Stomper ForwardDash 방식으로 빠르게).
+// 2026-12-01 사용자 요청: 왕복 돌진의 후진(연계된 후방 돌진)도 출발 전에 후진 경로 예고 띠를 relayWarningTime 동안 보인다(전에는 예고 없이 0.14초 만에 출발),
+//   달리는 동안 속도만큼 화면이 이어서 떨린다(chargeRumble). 돌진 거리는 데이터에서 30% 줄였다(출발 속도 그대로).
 // 준비: 전방 돌진은 플레이어가 뒤에 있으면 회전대로 먼저 돈다(PioneerRig.TurnTo). 후방 돌진은 돌지 않는다(꼬리 쪽 플레이어만 고른다 — PioneerPlayerSideRuleSO).
 //       제자리에서 달릴 방향으로 바퀴를 헛돌리며 예열하고, 몸 높이 띠로 경로를 예고한다.
 // 실행: 평균 속도(거리/시간) × 속도 곡선(진행률)으로 달린다. 출발이 가장 빠르다(전방 28칸/0.62초 → 출발 약 45칸/초).
@@ -27,6 +30,8 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     private int runDir = 1;
     private bool runReverse;
     private bool relayPending;
+    // 왕복 돌진의 후진 경고 중(예고 띠를 꼬리 쪽 후진 방향으로 그린다, 2026-12-01)
+    private bool warnReverse;
     private bool drillEmbedded;
     private float startX;
     private bool wallHit, wallSubscribed;
@@ -42,6 +47,10 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     private int brakeWheel;
     private SoundHandle brakeLoop;
     private float brakeLoopVolume, brakeLoopPitch;
+    // 달리는 동안 이어지는 화면 떨림(2026-12-01)
+    private CinemachineImpulseManager.ImpulseEvent rumble;
+    private float rumbleLevel;
+    public bool RumbleActive => rumble != null;
 
     public Phase CurrentPhase => phase;
     public bool RunningReverse => runReverse;
@@ -130,6 +139,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     private void BeginRun(bool reverseRun)
     {
         ReturnPreview();
+        warnReverse = false;
         runReverse = reverseRun;
         runDir = (reverseRun ? -1 : 1) * (controller.Facing >= 0 ? 1 : -1);
         phase = Phase.Charging;
@@ -273,6 +283,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     protected override void OnExecute(float t)
     {
         float elapsed = Time.time - phaseStart;
+        if (phase != Phase.Charging) StopRumble();
         switch (phase)
         {
             case Phase.Charging:
@@ -281,12 +292,15 @@ public sealed class PioneerDrillChargeAbility : AiAbility
                 if (UsesBrakeProfile)
                 {
                     UpdateBrakeRun(traveled, elapsed);
+                    if (phase == Phase.Charging) UpdateRumble(settings.chargeRumble * Mathf.Clamp01(Mathf.Abs(controller.Velocity.x) / Mathf.Max(.1f, launchSpeed)));
                     break;
                 }
                 float progress = Mathf.Clamp01(traveled / Mathf.Max(.1f, settings.dashDistance));
                 float speed = Speed(progress);
                 PeakSpeed = Mathf.Max(PeakSpeed, Mathf.Abs(controller.Velocity.x));
                 controller.Velocity.x = runDir * speed;
+                // 큰 기관차가 달리는 동안 화면이 속도만큼 떨린다(2026-12-01).
+                UpdateRumble(settings.chargeRumble * Mathf.Clamp01(speed / Mathf.Max(.1f, launchSpeed)));
                 float curve = settings.speedCurve != null && settings.speedCurve.length > 0 ? settings.speedCurve.Evaluate(progress) : 1f - progress;
                 rig.Thrust = runReverse ? 0f : Mathf.Clamp01(curve * 1.25f);
                 // 드릴 바람은 지금 속도 ÷ 출발 속도에 비례한다(멈추며 잦아든다).
@@ -321,17 +335,25 @@ public sealed class PioneerDrillChargeAbility : AiAbility
                 }
                 break;
             case Phase.Pulling:
+            {
                 controller.Velocity.x = 0f;
-                // 드릴을 빼자마자(0.14초) 그대로 후진으로 이어 간다(돌지 않는다).
+                // 드릴을 빼고(0.14초) 후진 경로 예고 띠가 relayWarningTime 동안 보인 뒤 후진으로 이어 간다(돌지 않는다).
+                // 2026-12-01 사용자 요청: 연계된 후진에도 경고를 준다(전에는 0.14초 만에 예고 없이 출발했다).
                 rig.Extension = Mathf.MoveTowards(rig.Extension, 0f, Time.deltaTime / .14f * Mathf.Max(.01f, impactExtension));
-                rig.WheelSpinOverride = -settings.burnoutWheelSpin;
-                if (rig.Extension <= .01f && elapsed >= .14f)
+                float warn = Mathf.Max(.14f, settings.relayWarningTime);
+                float heat = Mathf.Clamp01(elapsed / warn);
+                rig.WheelSpinOverride = -settings.burnoutWheelSpin * (.35f + .65f * heat);
+                rig.SmokeBoost = .4f + .6f * heat;
+                rig.Pitch = settings.crouchDegrees * heat + .55f * heat * Mathf.Sin(elapsed * 47f);
+                UpdatePreview(warn - elapsed, warn);
+                if (rig.Extension <= .01f && elapsed >= warn)
                 {
                     drillEmbedded = false;
                     relayPending = false;
                     BeginRun(true);
                 }
                 break;
+            }
             case Phase.RearStun:
             {
                 // 꼬리로 들이받은 반동으로 앞으로 조금 튕긴 뒤 멈춰 있다.
@@ -411,9 +433,18 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         rig.Thrust = 0f;
         rig.ApplyPose();
         Play(settings.retractFeedback, rig.DrillTipWorld, FacingRotation());
+        ShowRelayWarning();
     }
 
-    // 벽 없이 거리를 다 달렸다: 왕복이면 그대로 후진으로 이어 가고, 아니면 끝낸다.
+    // 왕복 돌진의 후진 예고: 꼬리 끝에서 후진 방향으로 후진 거리만큼 띠를 그린다(전방 준비의 예고와 같은 띠·색).
+    private void ShowRelayWarning()
+    {
+        warnReverse = true;
+        Play(settings.igniteFeedback, rig.WheelContactWorld(rig.WheelCount - 1), FacingRotation());
+        ShowPreview(Mathf.Max(.14f, settings.relayWarningTime) + .25f);
+    }
+
+    // 벽 없이 거리를 다 달렸다: 왕복이면 멈춘 채 후진 경로를 예고한 뒤 후진으로 이어 가고(드릴은 박혀 있지 않다), 아니면 끝낸다.
     private void EndRun()
     {
         SetWallSubscription(false);
@@ -421,8 +452,11 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         Play(settings.brakeFeedback, rig.WheelContactWorld(runDir == (controller.Facing >= 0 ? 1 : -1) ? rig.WheelCount - 1 : 0), MotionRotation());
         if (relayPending && !runReverse)
         {
-            relayPending = false;
-            BeginRun(true);
+            controller.Velocity.x = 0f;
+            rig.Thrust = 0f;
+            phase = Phase.Pulling;
+            phaseStart = Time.time;
+            ShowRelayWarning();
             return;
         }
         phase = Phase.Done;
@@ -436,6 +470,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         SetWallSubscription(false);
         ReturnPreview();
         StopBrakeLoop();
+        StopRumble();
         rig.Thrust = 0f;
         rig.DrillWind = 0f;
         rig.BrakeShake = 0f;
@@ -470,11 +505,33 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         if (paused) controller.Velocity = Vector2.zero;
     }
 
+    // 달리는 동안 이어지는 화면 떨림. 세기가 눈에 띄게 달라질 때만 다시 건다(땅속 습격·ChasingGrinder와 같은 방식).
+    private void UpdateRumble(float level)
+    {
+        if (level < .02f) { StopRumble(); return; }
+        if (rumble != null && Mathf.Abs(level - rumbleLevel) < .04f) return;
+        StopRumble();
+        if (FeedbackPlayer.Instance == null) return;
+        rumble = FeedbackPlayer.Instance.BeginHeldShake(level, transform.position);
+        rumbleLevel = level;
+    }
+
+    private void StopRumble()
+    {
+        if (rumble == null) return;
+        // 계속 이어지는 떨림이라 끝내지 않으면 영원히 남는다. FeedbackPlayer가 먼저 사라졌어도 직접 끝낸다.
+        if (FeedbackPlayer.Instance != null) FeedbackPlayer.Instance.EndHeldShake(rumble);
+        else if (CinemachineImpulseManager.Instance != null) rumble.Cancel(CinemachineImpulseManager.Instance.CurrentTime, false);
+        rumble = null;
+        rumbleLevel = 0f;
+    }
+
     private void Cleanup()
     {
         SetWallSubscription(false);
         ReturnPreview();
         StopBrakeLoop();
+        StopRumble();
         brakeEngaged = false;
         if (rig != null)
         {
@@ -485,6 +542,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         phase = Phase.None;
         windupTurning = false;
         relayPending = false;
+        warnReverse = false;
         drillEmbedded = false;
     }
 
@@ -505,16 +563,18 @@ public sealed class PioneerDrillChargeAbility : AiAbility
 
     // ===================== 예고 띠: 전방은 드릴 끝 앞에서, 후방은 꼬리 끝 뒤에서 진행 방향으로 몸 높이를 덮는다.
     // 브레이크로 멈추는 후방 돌진은 꼬리가 실제로 미끄러져 갈 거리(dashDistance)까지만 그려 멈출 자리를 알린다(벽이 먼저면 벽까지).
-    private float PreviewLengthFor() => UsesBrakeProfile ? settings.dashDistance : settings.previewLength;
+    // 후진 예고(후방 돌진 준비·왕복 돌진의 후진 경고)는 꼬리가 실제로 갈 거리(dashDistance)만큼, 전방은 드릴 끝부터 previewLength만큼 그린다.
+    private bool PreviewReverse => runReverse || warnReverse;
+    private float PreviewLengthFor() => PreviewReverse ? settings.dashDistance : settings.previewLength;
 
     private Vector2 PreviewOrigin()
     {
         rig.ApplyPose();
-        float x = runReverse ? rig.RearEndWorld.x : rig.DrillTipWorld.x;
+        float x = PreviewReverse ? rig.RearEndWorld.x : rig.DrillTipWorld.x;
         return new Vector2(x, rig.FeetWorldY + settings.previewHeight);
     }
 
-    private Vector2 PreviewDirection() => Vector2.right * (runReverse ? -controller.Facing : controller.Facing);
+    private Vector2 PreviewDirection() => Vector2.right * (PreviewReverse ? -controller.Facing : controller.Facing);
 
     private void ShowPreview(float duration)
     {

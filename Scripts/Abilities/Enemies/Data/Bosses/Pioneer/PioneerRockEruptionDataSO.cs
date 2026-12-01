@@ -93,6 +93,8 @@ public class PioneerRockEruptionDataSO : EnemyAbilityDataSO
     public FeedbackDataSO spikeBlastFeedback;
     [Tooltip("소리 없는 가시 폭발입니다.")]
     public FeedbackDataSO spikeBlastQuietFeedback;
+    [Tooltip("첫 가시가 솟는 순간 한 번 더 재생하는 큰 분출음·진동입니다(2026-12-01 사용자 \"드릴 소환 소리가 잘 안 들린다\" — 가시마다 나는 짧은 폭발음과 따로 겹쳐 시작을 크게 알린다).")]
+    public FeedbackDataSO spikeOnsetFeedback;
     [Tooltip("가시가 바닥 높이보다 크게(크레인 높이까지) 솟을 때 가시를 따라 위로 치솟는 먼지·불꽃 기둥입니다(가시 밑에서 재생).")]
     public FeedbackDataSO spikeColumnFeedback;
     [Tooltip("가시 끝이 꼭대기에 닿는 순간 끝에서 재생합니다(작은 불꽃·파편).")]

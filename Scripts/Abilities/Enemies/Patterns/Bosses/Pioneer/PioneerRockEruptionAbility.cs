@@ -421,6 +421,8 @@ public sealed class PioneerRockEruptionAbility : AiAbility
                 bool loud = spike.index % Mathf.Max(1, settings.blastSoundEvery) == 0;
                 var foot = new Vector2(spike.x, spike.floorY);
                 Play(loud ? settings.spikeBlastFeedback : settings.spikeBlastQuietFeedback, foot, Quaternion.identity);
+                // 첫 가시: 줄 전체의 시작을 크게 알리는 분출음·진동(2026-12-01).
+                if (spike.index == 0) Play(settings.spikeOnsetFeedback, foot, Quaternion.identity);
                 // 바닥 높이보다 크게 솟는 가시(크레인 높이)는 가시를 따라 위로 치솟는 먼지·불꽃 기둥을 더한다.
                 if (spike.height > settings.spikeHeight + .5f) Play(settings.spikeColumnFeedback, foot, Quaternion.identity);
             }

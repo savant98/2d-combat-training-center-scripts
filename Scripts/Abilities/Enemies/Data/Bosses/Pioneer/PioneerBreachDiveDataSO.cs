@@ -143,6 +143,11 @@ public class PioneerBreachDiveDataSO : EnemyAbilityDataSO
     public FeedbackDataSO resurfaceFeedback;
     [Tooltip("드릴 끝이 바닥을 뚫고 나오는 순간 드릴 끝에서 재생합니다(흙덩이 분출·불붙은 돌).")]
     public FeedbackDataSO breachBurstFeedback;
+    [Tooltip("땅을 뚫고 올라올 때(솟구침·마지막 재부상) 모래 폭발 소리(breachFeedback·resurfaceFeedback)와 따로 겹쳐 내는 묵직한 분쇄음입니다. " +
+        "2026-12-01 사용자 요청 \"분쇄기의 소리를 사용해서 묵직함을 올려줘 — 모래 폭발 소리는 별도로\".")]
+    public FeedbackDataSO breachGrindFeedback;
+    [Tooltip("다시 박혀 땅속으로 들어갈 때 모래 파도 충격(impactFeedback)과 따로 겹쳐 내는 묵직한 분쇄음입니다(2026-12-01).")]
+    public FeedbackDataSO diveGrindFeedback;
     [Tooltip("땅속 이동 중 반복음입니다.")]
     public SoundOptions tunnelLoop;
     [Min(0f)] public float tunnelLoopFade = .15f;

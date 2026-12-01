@@ -310,6 +310,9 @@ public sealed class TrainingRoomHost : MonoBehaviour, ILoadingSource
             }
             if (run == null && play.waves != null && play.waves.Length > 0)
                 content.waves.gameObject.AddComponent<WaveFieldTerminalHost>().Configure(content.waves);
+            // 보스 결투 카메라(2026-12-01): 방 VCam에 보스와 Player를 함께 담는 프레이밍 확장을 붙인다(PlayerCameraFraming 뒤·Confiner 앞).
+            if (play.bossDuelCamera != null && play.bossDuelCamera.enabled && content.roomCamera != null)
+                content.roomCamera.gameObject.AddComponent<BossDuelFraming>().Configure(play.bossDuelCamera, content.waves, content.GetComponent<WaveCellTerrain>());
             if (spreadOverFrames) yield return null;
 
             // 새 내용이 준비된 뒤 교체한다. 준비 도중 중단되면 이전 방을 계속 쓸 수 있다.

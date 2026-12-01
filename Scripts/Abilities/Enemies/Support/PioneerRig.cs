@@ -23,7 +23,7 @@ using UnityEngine.Rendering;
 // 본체·부품의 Scale은 바꾸지 않는다(기계형 적 규칙). 불꽃 Sprite는 효과라 길이만 늘인다.
 // 패턴은 목표 값만 정하고 실제 Transform은 Animator 다음(LateUpdate)에 이 컴포넌트가 쓴다. 이동·충돌은 모터가 그대로 맡는다.
 [DefaultExecutionOrder(250)]
-public sealed class PioneerRig : MonoBehaviour
+public sealed class PioneerRig : MonoBehaviour, IBossCameraSubject
 {
     public enum PosePivot { Center, FrontWheel, RearWheel }
     public enum TurnStage { None, Lift, Yaw, Drop }
@@ -954,6 +954,19 @@ public sealed class PioneerRig : MonoBehaviour
     }
 
     public int HullPointCount => hull != null ? hull.Length : 0;
+
+    /// <summary>보스 결투 카메라(BossDuelFraming)가 담을 몸 범위(월드): 차체 외곽 + 바퀴 아래 + 드릴 끝(모터 상자 밖으로 5칸 넘게 나온 드릴까지).</summary>
+    public bool TryGetCameraBounds(out Bounds bounds)
+    {
+        bounds = default;
+        if (hull == null || hull.Length == 0 || rig == null) return false;
+        bounds = new Bounds(rig.TransformPoint(hull[0]), Vector3.zero);
+        foreach (var point in hull) bounds.Encapsulate(rig.TransformPoint(point));
+        bounds.Encapsulate(DrillTipWorld);
+        float lowest = LowestWheelWorldY();
+        if (!float.IsInfinity(lowest)) bounds.Encapsulate(new Vector3(bounds.center.x, lowest, bounds.center.z));
+        return true;
+    }
 
     /// <summary>지금 자세에서 차체 외곽·드릴 끝 중 가장 높은 점의 월드 높이. 다시 박힐 때 몸 전체가 바닥 아래로 들어갔는지 잰다.</summary>
     public float HighestVisualWorldY()

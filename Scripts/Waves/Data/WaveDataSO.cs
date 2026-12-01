@@ -13,6 +13,8 @@ public class WaveDataSO : ScriptableObject
     public bool adaptCameraToRoom;
     [Tooltip("던전이 아닌 일반 Wave에서도 전투 훈련(던전)처럼 방 상하좌우 3칸 외벽을 카메라 범위에 포함하고 사방 검정색 블라인더(WaveRoomFloorShade)를 적용합니다.")]
     public bool useRoomBorderBlinder;
+    [Tooltip("보스 결투 카메라(2026-12-01): 보스가 나와 있는 동안 카메라가 보스와 Player의 가운데를 잡고, 멀어지면 줌 아웃해 둘을 한 화면에 담습니다. 최대 줌에 맞춰 카메라 범위·반복 배경을 미리 넓힙니다.")]
+    public BossDuelCameraSettings bossDuelCamera = new BossDuelCameraSettings();
     public GameObject backgroundPrefab;
     [Tooltip("선택한 배경을 현재 방의 연결 공간에 맞춰 중심 정렬합니다. 원본 비율을 유지하며 빈 부분 없이 덮습니다.")]
     public bool fitBackgroundToRoom;
