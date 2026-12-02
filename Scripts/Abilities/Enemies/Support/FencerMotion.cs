@@ -49,6 +49,43 @@ public static class FencerMotion
     }
 
     /// <summary>
+    /// 바닥에 서 있을 때 direction 쪽으로 걸어도 되는지: 발판 끝에서 떨어지지 않고(CanStep), 몸 앞 끝에서 wallDistance 안에 벽이 없다
+    /// (몸 가운데 높이의 모터 수평 광선 — 모터 상자 앞면 기준). 공중이면 false.
+    /// </summary>
+    public static bool CanWalk(EnemyController controller, int direction, float lookAhead, float depth, float wallDistance)
+    {
+        if (!CanStep(controller, direction, lookAhead, depth)) return false;
+        var motor = controller.Motor;
+        if (motor == null || wallDistance <= 0f) return true;
+        var box = controller.GetComponent<BoxCollider2D>();
+        Vector2 scale = controller.transform.lossyScale;
+        Vector2 center = box != null
+            ? (Vector2)controller.transform.position + new Vector2(box.offset.x * scale.x, box.offset.y * Mathf.Abs(scale.y))
+            : (Vector2)controller.transform.position;
+        float halfWidth = box != null ? box.size.x * .5f * Mathf.Abs(scale.x) : .5f;
+        Vector2 dir = direction >= 0 ? Vector2.right : Vector2.left;
+        return motor.RaycastEnvironment(center, dir, halfWidth + wallDistance).collider == null;
+    }
+
+    /// <summary>
+    /// 지상 Fencer가 원하는 수평 속도(desired)를 가속도 안에서 따라가되, 벽(몸 앞 wallDistance 안)·발판 끝 쪽으로는 움직이지 않는다(CanWalk).
+    /// 그쪽으로 가려 하면 원하는 속도를 0으로 두고, 바닥에서 이미 그쪽으로 미끄러지는 중이면 바로 멈춘다(감속하는 동안 발판 밖으로 밀려 떨어지지 않게).
+    /// 공중에서는 스스로 움직이지 않고 감속만 한다. 실제로 원한 속도(막혔으면 0)를 돌려준다. 이동은 controller.Velocity.x만 바꾼다.
+    /// </summary>
+    public static float WalkTowards(EnemyController controller, float desired, float acceleration, float lookAhead, float depth, float wallDistance)
+    {
+        int want = desired > 0f ? 1 : desired < 0f ? -1 : 0;
+        bool wantBlocked = want != 0 && !CanWalk(controller, want, lookAhead, depth, wallDistance);
+        if (wantBlocked) desired = 0f;
+        float vx = Mathf.MoveTowards(controller.Velocity.x, desired, acceleration * Time.deltaTime);
+        int moving = vx > .001f ? 1 : vx < -.001f ? -1 : 0;
+        if (moving != 0 && controller.IsGrounded && (moving == want ? wantBlocked : !CanWalk(controller, moving, lookAhead, depth, wallDistance)))
+            vx = 0f;
+        controller.Velocity.x = vx;
+        return desired;
+    }
+
+    /// <summary>
     /// direction 쪽으로 wanted칸 움직일 때 벽·발판 끝에 막히지 않는 거리(칸)를 잰다.
     /// 벽은 rayOrigin에서 수평 광선으로 찾고, 막는 점(앞 끝)이 frontOffset만큼 앞에 있다고 보고 wallMargin을 남긴다.
     /// 바닥은 몸 앞 끝 아래를 probeStep 간격으로 확인해, floorDepth보다 깊게 끊기기 직전까지로 줄인다(공중이면 바닥은 보지 않는다).

@@ -6,6 +6,7 @@ using UnityEngine;
 // 플레이어 감지와 다음 패턴 선택은 AiPatternProfileSO의 규칙이 맡고, 이 패턴은 실행 중 자리를 넘긴다.
 // 그 확인은 매 프레임이 아니라 SO의 yieldCheckInterval(기본 0.1초)마다 한다(AiBrain, 개체별 위상 분산).
 // 플레이어를 발견해 다른 패턴(돌진)으로 넘어갔다가 돌아오면 플레이어 쪽으로 출발한다.
+// Fencer는 이 순찰에 '플레이어 거리 유지'를 더한 FencerPatrolAbility를 쓴다(벽 처리는 HandleWallHit을 덮어 거리 유지 중에는 방향을 뒤집지 않는다).
 public class GroundPatrolAbility : AiAbility
 {
     private GroundPatrolDataSO patrolData;
@@ -101,7 +102,7 @@ public class GroundPatrolAbility : AiAbility
         return playerMove != null ? playerMove.MoveSpeed * patrolData.playerSpeedRatio : patrolData.fallbackSpeed;
     }
 
-    private void HandleWallHit()
+    protected virtual void HandleWallHit()
     {
         if (State == AbilityState.None)
             return;

@@ -41,6 +41,8 @@ public class FencerStalkDataSO : EnemyAbilityDataSO
     [Header("Ledge")]
     [Min(0f)] public float ledgeLookAhead = .1f;
     [Min(.05f)] public float ledgeCheckDepth = .5f;
+    [Tooltip("움직일 쪽 몸 앞 끝에서 이 거리(칸) 안에 벽이 있으면 그쪽으로 움직이지 않습니다(모터 광선).")]
+    [Min(0f)] public float wallCheckDistance = .15f;
 
     [Header("Feedback")]
     [Tooltip("순찰에서 전투로 들어갈 때(작은 검이 빨라지며 태세를 잡을 때) 한 번 재생합니다.")]

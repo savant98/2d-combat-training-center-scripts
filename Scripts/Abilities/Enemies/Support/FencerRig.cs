@@ -23,6 +23,9 @@ using UnityEngine;
 //   비행형(SkyFencer)은 LimitTravel2D로 정한 방향의 속도 성분만 같은 방식으로 줄인다.
 // - 비행형(SkyFencer, 2026-12-02): 기본 자세의 큰 검 각도(restBladeAngle — 칼끝을 아래로 늘어뜨림)와 월드 방향 겨눔(BladeWorldAim — 기울어진
 //   몸에서도 칼이 대각선 돌진 방향을 가리킴)을 쓴다. 지상 펜서는 기본값(0·꺼짐)이라 동작이 같다.
+//   바닥 보호(floorGuard, 2026-12-03): 빠르게 근접이 플레이어 높이까지 내려오므로, 큰 검이 아래를 가리킬 때 칼끝이 바닥 아래로 들어가면
+//   그만큼 칼을 수평 쪽으로 든다(칼 방향 모터 광선 1회, 표시만 바꾼다). 지상 펜서는 끈다.
+// - 전투 상태(InCombat): 순찰이 아닌 패턴, 또는 플레이어와 거리를 유지하는 순찰(IFencerPatrol.HoldingPlayer)을 실행 중이면 전투다.
 // 실행 순서 -50: LateUpdate도 EnemySwingTrail(100)·FixedMotionPresentation(99)·외곽 대비 선(300)보다 먼저 같은 프레임 자세를 쓴다.
 [DefaultExecutionOrder(-50)]
 public sealed class FencerRig : MonoBehaviour
@@ -88,6 +91,10 @@ public sealed class FencerRig : MonoBehaviour
     [SerializeField, Min(.1f)] private float armReturn = 12f;
     [Tooltip("기본 자세(겨눔 없음)의 큰 검 각도(도)입니다. 0 = 칼끝 위(지상 펜서). 비행형은 칼끝을 아래로 늘어뜨립니다(예: -150).")]
     [SerializeField] private float restBladeAngle;
+    [Tooltip("켜면 큰 검이 아래를 가리킬 때 칼끝이 바닥 아래로 들어가지 않게 칼끝이 바닥 위 floorGuardMargin에 오도록 칼을 수평 쪽으로 듭니다" +
+             "(칼 방향 모터 광선, 표시만 바꿉니다). 비행형(SkyFencer)이 플레이어 높이까지 내려와 벨 때 씁니다. 지상 펜서는 끕니다.")]
+    [SerializeField] private bool floorGuard;
+    [SerializeField, Min(0f)] private float floorGuardMargin = .08f;
 
     [Header("Small Swords (carousel)")]
     [Tooltip("순찰·대기 공전 속도(도/초)입니다. 패턴이 OrbitSpeed를 주면 그 값을 쓴다.")]
@@ -156,6 +163,9 @@ public sealed class FencerRig : MonoBehaviour
     public float Tilt { get; private set; }
     /// <summary>기본 자세의 큰 검 각도(도).</summary>
     public float RestBladeAngle => restBladeAngle;
+    public bool FloorGuard => floorGuard;
+    /// <summary>검증용: 마지막 자세 적용에서 바닥 보호가 큰 검을 든 각도(도, 0이면 들지 않음).</summary>
+    public float FloorGuardLift { get; private set; }
     public float OrbitAngle { get; private set; }
     public float CurrentOrbitSpeed => currentOrbitSpeed;
     public bool InCombat { get; private set; }
@@ -384,7 +394,8 @@ public sealed class FencerRig : MonoBehaviour
         // 전투 상태는 패턴이 실행 중일 때만 갱신한다. 패턴이 끝나고 다음 패턴을 고르기 전 프레임에는 직전 상태를 유지해,
         // 간 보기가 '순찰에서 막 들어왔는지'를 바르게 판단한다(전투 중 다시 시작한 간 보기는 태세 소리를 내지 않는다).
         var current = brain != null ? brain.current : null;
-        if (current != null && current.IsRunning) InCombat = !(current is GroundPatrolAbility) && !(current is SkyFencerPatrolAbility);
+        if (current != null && current.IsRunning)
+            InCombat = current is IFencerPatrol patrol ? patrol.HoldingPlayer : !(current is GroundPatrolAbility) && !(current is SkyFencerPatrolAbility);
         Step(dt);
         ApplyPose();
         UpdateTrail();
@@ -459,6 +470,7 @@ public sealed class FencerRig : MonoBehaviour
             arm.localRotation = turn;
             arm.localPosition = shoulder - turn * shoulder;
         }
+        GuardFloor();
         if (blade != null)
         {
             Vector2 hand = HandLocal;
@@ -476,6 +488,32 @@ public sealed class FencerRig : MonoBehaviour
         int count = SideCount;
         for (int i = 0; i < count; i++) PlaceSide(i, count);
         if (gear != null) gear.localRotation = Quaternion.Euler(0f, 0f, OrbitAngle * .5f);
+    }
+
+    // 바닥 보호(비행형): 큰 검이 아래를 가리키는데 칼끝이 바닥 아래로 들어가면, 칼끝이 바닥 위 floorGuardMargin에 오도록 칼을 수평 쪽으로 든다.
+    // 칼 방향으로 모터 광선 1회(아래를 가리킬 때만)이고, 바닥(위를 향한 면)에 닿을 때만 든다. 돌진 겨눔(BladeWorldAim)은 패턴이 경로를
+    // 직접 재므로(칼끝이 지형 앞에서 멈춤) 건드리지 않는다. 스프링으로 따라가는 중이면 속도를 지워 바닥을 미는 진동이 없게 한다.
+    private void GuardFloor()
+    {
+        FloorGuardLift = 0f;
+        if (!floorGuard || BladeWorldAim || model == null || controller == null || controller.Motor == null) return;
+        float reach = bladeReach * BladeLength;
+        Vector2 dir = ModelDirection(BladeLocalDirection(BladeAngle));
+        if (dir.y > -.05f || reach <= 0f) return;
+        Vector2 hand = ModelPoint(HandLocal);
+        var hit = controller.Motor.RaycastEnvironment(hand, dir, reach + floorGuardMargin);
+        if (hit.collider == null || hit.normal.y < .5f) return;
+        // 칼끝 높이 = 손 높이 + 길이 × 방향 y ≥ 바닥 + 여유 → 방향 y의 하한
+        float room = hand.y - (hit.point.y + floorGuardMargin);
+        float minY = room <= 0f ? 0f : -Mathf.Min(1f, room / reach);
+        if (dir.y >= minY) return;
+        float side = Mathf.Abs(dir.x) > .01f ? Mathf.Sign(dir.x) : Facing;
+        Vector2 lifted = new(side * Mathf.Sqrt(Mathf.Max(0f, 1f - minY * minY)), minY);
+        // BladeWorldAim과 같은 식: 화면 방향 → Model 각도(좌우 반전·몸 기울기를 뺌)
+        float angle = Mathf.Atan2(-lifted.x * Facing, lifted.y) * Mathf.Rad2Deg - Tilt;
+        FloorGuardLift = Mathf.Abs(Mathf.DeltaAngle(BladeAngle, angle));
+        BladeAngle = angle;
+        bladeVelocity = 0f;
     }
 
     // 3D 방향을 화면(오른쪽을 볼 때 x·y)에 투영해 각도·보이는 길이·앞뒤를 정한다.

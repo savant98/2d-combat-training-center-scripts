@@ -6,7 +6,7 @@ using UnityEngine;
 // 실행: 뒤로 추진을 뿜으며 처음 빠르고 끝에서 느려지게(ease-out) 다가간다. 정한 거리는 FencerRig.LimitTravel이 고정 틱마다 지킨다.
 //       발판 끝·벽(모터 OnWallHit)에 닿으면 멈춘다. 공격 판정은 없다(다음 단계 — 보통 2연타 — 가 공격한다).
 // 회수: 짧게 감속한다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class FencerDashInAbility : AiAbility
+public sealed class FencerDashInAbility : AiAbility, IFencerApproach
 {
     [SerializeField] private FencerRig rig;
 
@@ -30,6 +30,13 @@ public sealed class FencerDashInAbility : AiAbility
 
     private void OnDisable() => Cleanup();
     private void OnDestroy() => SetWallSubscription(false);
+
+    // 근접 차례(2026-12-03 10차): 수평 거리 − stopDistance가 최대 거리 안이면 한 번에 플레이어 앞까지 닿는다(기본 2.4 + 5.1 = 7.5칸).
+    public bool CanReachFrom(Vector2 delta)
+    {
+        var s = settings != null ? settings : data as FencerDashInDataSO;
+        return s == null || Mathf.Abs(delta.x) - s.stopDistance <= s.maxDistance + .01f;
+    }
 
     protected override void OnWindupStart()
     {

@@ -3,7 +3,8 @@ using UnityEngine;
 // Fencer 간 보기(전투 대기).
 // 준비: 플레이어를 바라보고 검을 겨눈다. 순찰에서 막 전투로 들어왔으면 태세 소리를 한 번 낸다.
 // 실행: 유지 구간(holdMin~holdMax)보다 멀면 다가가고 가까우면 물러나며, 구간 안에서는 전진·후진 스텝을 번갈아 밟는다.
-//       발판 끝 쪽으로는 움직이지 않는다. 정해진 시간이 지나면 끝나고 다음 선택은 FencerEngagementRuleSO가 정한다.
+//       발판 끝·벽 쪽으로는 움직이지 않는다(FencerMotion.WalkTowards). 정해진 시간이 지나면 끝나고 다음 선택은 FencerEngagementRuleSO가 정한다.
+//       간 보기는 처음 전투에 들어올 때 태세를 잡는 단계다. 조합을 마친 뒤의 거리 두기는 순찰의 거리 유지(FencerPatrolAbility)가 맡는다.
 // 실행 중에는 자리를 넘길 수 있다(CanYieldToPattern) — 같은 규칙이 너무 가까우면 백스텝, 멀면 돌진 찌르기로 바꾼다.
 public sealed class FencerStalkAbility : AiAbility
 {
@@ -96,11 +97,9 @@ public sealed class FencerStalkAbility : AiAbility
                 else if (step < 0 && distance + stride > holdMax) step = 1;
                 if (stepClock < settings.stepActiveTime) desired = face * step * settings.stepSpeed;
             }
-            if (desired != 0f && !FencerMotion.CanStep(controller, desired > 0f ? 1 : -1, settings.ledgeLookAhead, settings.ledgeCheckDepth))
-                desired = 0f;
         }
-        DesiredSpeed = desired;
-        controller.Velocity.x = Mathf.MoveTowards(controller.Velocity.x, desired, settings.acceleration * Time.deltaTime);
+        DesiredSpeed = FencerMotion.WalkTowards(controller, desired, settings.acceleration, settings.ledgeLookAhead, settings.ledgeCheckDepth,
+            settings.wallCheckDistance);
     }
 
     // 겨눈 칼끝이 작게 원을 그리듯 흔들린다(빈틈을 엿보는 펜싱 자세).

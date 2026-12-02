@@ -38,7 +38,15 @@ public class FencerCombo
 //   여러 개를 두고 무게로 고르며, 같은 조합이 연달아 나오면 무게를 줄인다. 첫 단계가 쿨타임이면 그 조합은 고르지 않는다
 //   (이후 단계는 쿨타임을 무시하고 잇는다).
 // - 간 보기 실행 중(자리 넘김 확인)에는 너무 가까울 때와 멀 때(돌진 거리)만 조합으로 넘긴다. 중간 거리 조합은 간 보기를 마친 뒤 고른다.
-// - 조합이 끝나면 간 보기로 돌아간다(그때 너무 가까우면 가까운 조합을 바로 고른다).
+// - 조합이 끝나면 순찰의 거리 유지로 간다(2026-12-03 사용자 요청 — Drone·Sniper처럼 감지한 플레이어와 일정 거리를 둔다. 그때 너무 가까우면
+//   가까운 조합을 바로 고른다). 거리 유지 중인 순찰(IFencerPatrol.HoldingPlayer)은 전투로 본다. 거리 유지 중에는 너무 가까우면 가까운 조합을 바로,
+//   유지 시간이 지나면(HoldElapsed) 거리에 맞는 조합을 고르고, 쓸 조합이 없으면 계속 거리를 유지한다. 간 보기를 마쳤는데 쓸 조합이 없을 때도
+//   간 보기를 되풀이하지 않고 거리 유지로 간다. 간 보기는 처음 전투에 들어올 때 태세를 잡는 단계다.
+//   거리 유지 상태는 개체마다 다르므로 순찰 컴포넌트에 두고 규칙이 켜고 끈다(SetHoldPlayer). 감지가 풀리면 생성 자리 둘레 순찰로 돌린다.
+// - 근접 차례(2026-12-03 10차 사용자 요청 — 돌진 찌르기가 자주 나오지 않게): 마지막 2연타 뒤 돌진 찌르기를 meleeTurnAfterLunges번 하면
+//   (조합 진행기의 단계 기록) 다음 공격은 2연타가 든 조합만 무게를 갖는다. 빠르게 근접으로 시작하는 조합은 빠르게 근접이 한 번에 플레이어 앞까지
+//   닿는 거리(IFencerApproach)에서만 고른다. 그보다 멀면 조합을 고르지 않아 순찰의 거리 유지가 다가가기 속도로 따라가고, 닿는 거리가 되면 붙는다.
+//   전투를 벗어나면 기록을 지운다. 비행형은 꺼 둔다(0).
 // - 비행형(SkyFencer, 2026-12-02)은 같은 규칙을 패턴 키·거리·조합만 바꿔 쓰고, 두 선택 기능을 켠다(지상 펜서는 기본값 꺼짐이라 동작이 같다).
 //   무리 감지(useFlockDetection): Drone처럼 EnemyFlockMember의 감지(생성 자리 기준 거리, 던전 즉시 교전·무리 공유)로 전투에 들어가고 순찰로 돌아가지 않는다.
 //   대각선 돌진(diagonalLunge): 돌진 찌르기로 시작할 조건을 플레이어 쪽 직선(거리·각도·지형)으로 본다.
@@ -90,6 +98,11 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     [Tooltip("직전에 쓴 조합의 무게 배율입니다(같은 조합이 연달아 나오는 것을 줄입니다).")]
     [SerializeField, Range(0f, 1f)] private float repeatWeightScale = .35f;
 
+    [Header("Melee Turn")]
+    [Tooltip("마지막 근접 공격(2연타) 뒤 돌진 찌르기를 이 횟수만큼 하면 다음 공격은 근접 공격 차례입니다. 그때는 2연타가 든 조합만 무게를 갖고, " +
+             "빠르게 근접으로 시작하는 조합은 빠르게 근접이 한 번에 플레이어 앞까지 닿는 거리에서만 고릅니다(멀면 순찰의 거리 유지로 따라가다 닿으면 붙습니다). 0이면 끕니다.")]
+    [SerializeField, Min(0)] private int meleeTurnAfterLunges = 2;
+
     public float DetectDistanceX => detectDistanceX;
     public float DisengageDistanceX => disengageDistanceX;
     public float TooCloseDistanceX => tooCloseDistanceX;
@@ -98,7 +111,12 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     public bool UseFlockDetection => useFlockDetection;
     public bool DiagonalLunge => diagonalLunge;
     public float LungeMaxAngle => lungeMaxAngle;
+    public int MeleeTurnAfterLunges => meleeTurnAfterLunges;
     public IReadOnlyList<FencerCombo> Combos => combos;
+
+    /// <summary>근접 차례인지: 마지막 2연타 뒤 돌진 찌르기를 meleeTurnAfterLunges번 이상 했다(조합 진행기의 단계 기록, 상태를 바꾸지 않는다).</summary>
+    public bool IsMeleeTurn(FencerComboRunner runner)
+        => meleeTurnAfterLunges > 0 && runner != null && runner.CountSince(lungeAbilityKey, slashAbilityKey) >= meleeTurnAfterLunges;
 
     /// <summary>기본 조합(가까움 0~1.8칸, 중간 1.8~5.6칸, 멀리 5.6~9.5칸).</summary>
     public static List<FencerCombo> DefaultCombos()
@@ -140,10 +158,15 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
         if (controller == null) return candidate;
         if (requireGrounded && !controller.IsGrounded) return candidate;
         var runner = controller.GetComponent<FencerComboRunner>();
+        var patrol = brain.GetAbilityByKey(patrolAbilityKey) as IFencerPatrol;
 
         AiAbility running = brain.current != null && brain.current.IsRunning ? brain.current : null;
         bool patrolling = running != null && running.AbilityKey == patrolAbilityKey;
-        bool inCombat = running != null ? !patrolling : IsCombatKey(brain.LastAbilityKey);
+        bool holding = patrol != null && patrol.HoldingPlayer;
+        // 거리 유지 중인 순찰은 전투다(조합을 마치고 플레이어와 거리를 두는 중). 생성 자리 둘레 순찰만 전투 밖이다.
+        bool inCombat = running != null
+            ? !patrolling || holding
+            : IsCombatKey(brain.LastAbilityKey) || (holding && brain.LastAbilityKey == patrolAbilityKey);
 
         bool hasPlayer = player != null && player.gameObject.activeInHierarchy;
         Vector2 delta = hasPlayer ? (Vector2)(player.position - controller.transform.position) : Vector2.zero;
@@ -156,7 +179,9 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
                 : IsDetected(controller, delta));
         if (!engaged)
         {
-            if (runner != null) runner.Clear();
+            // 전투를 벗어나면 조합과 단계 기록(근접 차례)을 지운다 — 다음 교전은 처음부터 센다.
+            if (runner != null) { runner.Clear(); runner.ResetHistory(); }
+            patrol?.SetHoldPlayer(false);
             return Pick(brain, patrolAbilityKey, candidate);
         }
 
@@ -166,6 +191,16 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
         bool tooClose = Mathf.Abs(delta.x) <= tooCloseDistanceX && Mathf.Abs(delta.y) <= tooCloseDistanceY;
         if (running != null)
         {
+            if (patrolling)
+            {
+                // 거리 유지 중: 너무 가까우면 가까운 조합을 바로, 유지 시간이 지나면 거리에 맞는 조합을 고른다(쓸 조합이 없으면 계속 유지).
+                if (tooClose || patrol.HoldElapsed)
+                {
+                    var first = StartCombo(controller, brain, runner, delta);
+                    if (first != null) return first;
+                }
+                return Pick(brain, patrolAbilityKey, candidate);
+            }
             // 간 보기 실행 중: 너무 가까울 때와 멀 때만 조합으로 넘긴다.
             if (tooClose || Mathf.Abs(delta.x) >= farDistanceX)
             {
@@ -175,19 +210,22 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
             return Pick(brain, stalkAbilityKey, candidate);
         }
 
-        // 다음 패턴을 고를 때: 간 보기를 마쳤으면 거리에 맞는 조합, 조합을 막 마쳤으면 간 보기(너무 가까우면 가까운 조합).
+        // 다음 패턴을 고를 때: 간 보기를 마쳤거나 너무 가까우면 거리에 맞는 조합.
         if (brain.LastAbilityKey == stalkAbilityKey || tooClose)
         {
             var first = StartCombo(controller, brain, runner, delta);
             if (first != null) return first;
         }
-        return Pick(brain, stalkAbilityKey, candidate);
+        // 조합을 마쳤거나 쓸 조합이 없으면 순찰로 플레이어와 거리를 유지한다(거리 유지가 없는 순찰이면 예전처럼 간 보기).
+        if (patrol == null) return Pick(brain, stalkAbilityKey, candidate);
+        patrol.SetHoldPlayer(true);
+        return Pick(brain, patrolAbilityKey, candidate);
     }
 
-    // 조합을 골라 진행을 맡기고 첫 단계 패턴을 돌려준다. 고를 조합이 없으면 null.
+    // 조합을 골라 진행을 맡기고 첫 단계 패턴을 돌려준다. 고를 조합이 없으면 null(근접 차례에 빠르게 근접이 닿지 않는 거리면 거리 유지로 따라간다).
     private AiAbility StartCombo(EnemyController controller, AiBrain brain, FencerComboRunner runner, Vector2 delta)
     {
-        var combo = PickCombo(controller, brain, delta, runner != null ? runner.LastCombo : null, UnityEngine.Random.value);
+        var combo = PickCombo(controller, brain, delta, runner != null ? runner.LastCombo : null, UnityEngine.Random.value, IsMeleeTurn(runner));
         if (combo == null) return null;
         var first = brain.GetAbilityByKey(combo.steps[0]);
         if (first == null) return null;
@@ -197,20 +235,20 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
 
     /// <summary>
     /// 지금 거리·높이에서 쓸 수 있는 조합 중 하나를 고른다(roll 0~1로 무게 구간을 고른다 — 검증이 같은 값을 넣어 결과를 확인할 수 있다).
-    /// 상태를 바꾸지 않는다.
+    /// meleeTurn이면 근접 차례 조건(2연타가 든 조합, 빠르게 근접으로 시작하면 한 번에 닿는 거리)을 더한다. 상태를 바꾸지 않는다.
     /// </summary>
-    public FencerCombo PickCombo(EnemyController controller, AiBrain brain, Vector2 delta, string lastCombo, float roll)
+    public FencerCombo PickCombo(EnemyController controller, AiBrain brain, Vector2 delta, string lastCombo, float roll, bool meleeTurn = false)
     {
         if (combos == null || brain == null) return null;
         float total = 0f;
         foreach (var combo in combos)
-            if (IsUsable(combo, controller, brain, delta)) total += Weight(combo, lastCombo);
+            if (IsUsable(combo, controller, brain, delta, meleeTurn)) total += Weight(combo, lastCombo);
         if (total <= 0f) return null;
         float target = Mathf.Clamp01(roll) * total;
         FencerCombo last = null;
         foreach (var combo in combos)
         {
-            if (!IsUsable(combo, controller, brain, delta)) continue;
+            if (!IsUsable(combo, controller, brain, delta, meleeTurn)) continue;
             float weight = Weight(combo, lastCombo);
             if (weight <= 0f) continue;
             last = combo;
@@ -223,8 +261,8 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     private float Weight(FencerCombo combo, string lastCombo)
         => combo.weight * (!string.IsNullOrEmpty(lastCombo) && combo.name == lastCombo ? repeatWeightScale : 1f);
 
-    /// <summary>거리·높이·첫 단계 준비·(돌진으로 시작하면) 돌진 경로를 본다.</summary>
-    public bool IsUsable(FencerCombo combo, EnemyController controller, AiBrain brain, Vector2 delta)
+    /// <summary>거리·높이·첫 단계 준비·(돌진으로 시작하면) 돌진 경로를 본다. meleeTurn이면 근접 차례 조건도 본다.</summary>
+    public bool IsUsable(FencerCombo combo, EnemyController controller, AiBrain brain, Vector2 delta, bool meleeTurn = false)
     {
         if (combo == null || combo.steps == null || combo.steps.Length == 0 || combo.weight <= 0f) return false;
         float distanceX = Mathf.Abs(delta.x);
@@ -234,6 +272,12 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
         var first = brain.GetAbilityByKey(combo.steps[0]);
         if (!first.IsReady()) return false;
         if (combo.steps[0] == lungeAbilityKey && controller != null && !IsLungeWindow(controller, delta)) return false;
+        if (meleeTurn)
+        {
+            // 근접 차례: 2연타가 든 조합만. 빠르게 근접으로 시작하면 한 번에 플레이어 앞까지 닿아야 한다(멀면 거리 유지로 따라가다 닿을 때 고른다).
+            if (Array.IndexOf(combo.steps, slashAbilityKey) < 0) return false;
+            if (combo.steps[0] == dashInAbilityKey && first is IFencerApproach approach && !approach.CanReachFrom(delta)) return false;
+        }
         return true;
     }
 
