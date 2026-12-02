@@ -1,0 +1,540 @@
+using UnityEngine;
+
+// Fencer(펜서)의 떠 있는 기계 자세를 한곳에서 구동한다.
+// - 부유: 몸 전체(Rig 노드)가 바닥 위에 떠서 위아래로 천천히 흔들리고, 이동 속도에 따라 진행 방향으로 기울었다가
+//   멈추면 반대로 살짝 출렁인다(2차 스프링). 대기 중에는 진자처럼 작게 흔들린다.
+// - 큰 검(실제 무기): 코어 앞쪽 팔 끝의 손(handPosition)에 쥔 칼 모양 광선검(Blade)의 각도. 손잡이 가운데를 축으로 돈다.
+//   패턴이 목표 각도를 주면 그대로 쓰거나(휘두르기) 스프링으로 따라간다(겨눔).
+//   3D 모드(Blade3D, 2026-12-02 5차 — 평면 게임이지만 입체로 휘두르기): 패턴이 3D 방향(x = 바라보는 앞, y = 위, z = 화면 쪽)을 주면
+//   화면에 투영해 각도·보이는 길이(원근 — Blade 노드 세로 배율)·앞뒤(화면 쪽이면 코어 앞에, 안쪽이면 코어 뒤에 그림)를 정한다.
+//   보는 방향(왼쪽·오른쪽)을 축으로 휘두르는 베기가 종이 인형처럼 화면 평면에서만 돌지 않게 한다. 칼은 길이 방향으로만 줄고(투영),
+//   폭·본체 Scale은 바꾸지 않는다.
+// - 팔(어깨 관절): 팔 그림(Arm)을 어깨(shoulderPosition)를 축으로 돌려 손을 옮긴다(ArmTarget, + = 오른쪽을 볼 때 손이 위·뒤로).
+//   손이 한 점에 박힌 채 칼만 돌면 핀으로 꽂은 종이 인형처럼 보이므로, 베기는 어깨 → 손목(칼 3D 방향) → 몸(당김·내밂·기울기)을
+//   함께 움직인다. 3D 모드에서는 목표 각도를 그대로 쓰고, 끝나면 기본 자리(0)로 부드럽게 돌아온다.
+// - 작은 검 3자루: 칼끝을 아래로 둔 채 코어 둘레를 회전목마처럼 돈다(세로축 공전을 옆에서 본 모습 — 좌우로 오가며
+//   앞쪽 반바퀴는 코어 앞에, 뒤쪽 반바퀴는 코어 뒤에 그린다). 공격하지 않고, 전투·베기 때 빨리 돈다.
+// - 궤적: 베기는 FencerSlashRibbon(칼끝이 실제로 지난 길로 만든 초승달 띠)을 켜고 끄며, 찌르기 직선은 EnemySwingTrail이 그린다.
+// - 피격 출렁임: 맞으면 플레이어 반대쪽으로 칼끝이 젖혀졌다 돌아온다(EnemyHealth.DamageApplied 구독, 표시만).
+// 패턴은 목표 값만 정하고 실제 Transform은 이 컴포넌트가 쓴다. 이동·충돌은 모터가 그대로 맡고, 여기서는 Model의 부모(Rig)와
+// Model 아래 표시 노드만 움직인다. 본체·부품의 Scale은 바꾸지 않는다.
+// - 이동 구간 제한: 패턴이 정한 이동 구간(LimitTravel)을 고정 틱마다 넘지 않게 Velocity.x만 줄인다. 실행 순서 -50이라
+//   CharacterController2D.FixedUpdate(모터 이동)보다 먼저 돈다(Jumper TumblePatrol과 같은 방식). 위치는 직접 바꾸지 않는다.
+// 실행 순서 -50: LateUpdate도 EnemySwingTrail(100)·FixedMotionPresentation(99)·외곽 대비 선(300)보다 먼저 같은 프레임 자세를 쓴다.
+[DefaultExecutionOrder(-50)]
+public sealed class FencerRig : MonoBehaviour
+{
+    [Header("Parts")]
+    [SerializeField] private EnemyController controller;
+    [Tooltip("FacingObject 아래에서 몸 전체(Model)를 띄우고 기울이는 노드입니다. 원점은 코어 중심입니다.")]
+    [SerializeField] private Transform rig;
+    [Tooltip("Model입니다. 판정 좌표는 이 노드 기준(코어 원점, 오른쪽을 볼 때)으로 계산합니다.")]
+    [SerializeField] private Transform model;
+    [Tooltip("큰 검 회전 노드입니다. 손(handPosition)에 놓이고 손잡이 가운데를 축으로 돕니다. 칼끝은 +Y 방향입니다.")]
+    [SerializeField] private Transform blade;
+    [Tooltip("팔 그림(어깨 → 팔꿈치 → 손 고리) 노드입니다. 어깨(shoulderPosition)를 축으로 돌려 손을 옮깁니다.")]
+    [SerializeField] private Transform arm;
+    [Tooltip("코어 둘레를 도는 작은 검 노드입니다. 공전 위상은 순서대로 360/개수씩 벌어집니다.")]
+    [SerializeField] private Transform[] sides = new Transform[0];
+    [Tooltip("코어 뒤 톱니 고리입니다. 작은 검 공전과 함께 돈다.")]
+    [SerializeField] private Transform gear;
+    [Tooltip("찌르기·돌진 직선 궤적(EnemySwingTrail, 호는 쓰지 않음)입니다.")]
+    [SerializeField] private EnemySwingTrail swingTrail;
+    [Tooltip("베기 궤적(칼끝이 지난 길의 초승달 띠)입니다.")]
+    [SerializeField] private FencerSlashRibbon slashRibbon;
+    [Tooltip("코어 아래 부유 추진기 입자입니다(반복 방출).")]
+    [SerializeField] private ParticleSystem jet;
+
+    [Header("Geometry (root local, facing right)")]
+    [SerializeField] private float feetY = -1.25f;
+    [Tooltip("Rig 노드의 기본 위치(코어 중심, 루트 기준)입니다.")]
+    [SerializeField] private Vector2 corePosition = new(0f, .22f);
+    [Tooltip("큰 검을 쥔 손(손잡이 가운데, 회전축)의 자리입니다(코어 기준, 오른쪽을 볼 때 — 앞쪽).")]
+    [SerializeField] private Vector2 handPosition = new(.85f, -.05f);
+    [Tooltip("팔이 몸에 붙은 어깨 관절 자리입니다(코어 기준, 오른쪽을 볼 때). 팔을 돌리면 손이 이 점을 중심으로 움직입니다.")]
+    [SerializeField] private Vector2 shoulderPosition = new(.29f, -.245f);
+    [Tooltip("손에서 큰 검 칼끝까지의 거리(칸)입니다.")]
+    [SerializeField, Min(.1f)] private float bladeReach = 1.89f;
+    [Tooltip("손에서 칼날이 시작하는 거리(칸, 코등이 위)입니다.")]
+    [SerializeField, Min(0f)] private float bladeInner = .22f;
+
+    [Header("Hover")]
+    [SerializeField, Min(0f)] private float bobAmplitude = .07f;
+    [SerializeField, Min(.1f)] private float bobPeriod = 1.7f;
+    [Tooltip("멈춰 있을 때 진자처럼 흔들리는 각도(도)입니다.")]
+    [SerializeField, Min(0f)] private float swayDegrees = 2.5f;
+    [SerializeField, Min(.1f)] private float swayPeriod = 2.3f;
+    [Tooltip("이동 속도(칸/초)당 진행 방향 기울기(도)입니다.")]
+    [SerializeField, Min(0f)] private float leanPerSpeed = 2.4f;
+    [SerializeField, Min(0f)] private float maxLean = 16f;
+    [SerializeField, Min(1f)] private float leanStiffness = 90f;
+    [SerializeField, Min(0f)] private float leanDamping = 11f;
+    [Tooltip("피격 때 몸이 출렁이는 세기(기울기 각속도, 도/초). 플레이어 반대쪽으로 칼끝이 젖혀졌다 돌아온다.")]
+    [SerializeField, Min(0f)] private float hitKick = 95f;
+
+    [Header("Blade")]
+    [SerializeField, Min(1f)] private float bladeStiffness = 260f;
+    [SerializeField, Min(0f)] private float bladeDamping = 26f;
+    [Tooltip("3D 모드에서 화면 쪽·안쪽을 가리켜 짧아질 때 남기는 최소 길이 비율입니다(칼이 점으로 사라지지 않게).")]
+    [SerializeField, Range(.1f, 1f)] private float minBladeLength = .3f;
+    [Tooltip("3D 모드에서 칼이 화면 쪽(코어 앞)에 있을 때 큰 검 부품 정렬 순서에 더하는 값입니다(Prefab에 저장된 순서 기준).")]
+    [SerializeField] private int bladeFrontOrderOffset = 12;
+    [Tooltip("3D 모드가 끝난 뒤 보이는 길이가 1로 돌아오는 빠르기(1/초)입니다.")]
+    [SerializeField, Min(.1f)] private float bladeLengthReturn = 6f;
+    [Tooltip("3D 모드가 아닐 때 팔 각도가 목표(기본 0)로 돌아오는 빠르기(1/초, 지수 감쇠)입니다.")]
+    [SerializeField, Min(.1f)] private float armReturn = 12f;
+
+    [Header("Small Swords (carousel)")]
+    [Tooltip("순찰·대기 공전 속도(도/초)입니다. 패턴이 OrbitSpeed를 주면 그 값을 쓴다.")]
+    [SerializeField] private float idleOrbitSpeed = 70f;
+    [SerializeField, Min(.1f)] private float orbitSpeedResponse = 5f;
+    [Tooltip("공전 원의 가로 반지름(칸, 옆에서 본 좌우 폭)입니다.")]
+    [SerializeField, Min(.1f)] private float orbitRadius = .72f;
+    [Tooltip("공전 원을 살짝 위에서 본 세로 반지름(칸)입니다. 앞쪽 반바퀴가 아래로, 뒤쪽 반바퀴가 위로 지나간다.")]
+    [SerializeField, Min(0f)] private float orbitDepth = .12f;
+    [Tooltip("공전 원 중심(코어 기준)입니다.")]
+    [SerializeField] private Vector2 orbitCenter = Vector2.zero;
+    [Tooltip("작은 검이 움직이는 쪽으로 기우는 최대 각도(도)입니다.")]
+    [SerializeField, Min(0f)] private float swordTilt = 7f;
+    [Tooltip("앞쪽 반바퀴에 있을 때 작은 검 부품 정렬 순서에 더하는 값입니다(Prefab에 저장된 뒤쪽 순서 기준).")]
+    [SerializeField] private int frontOrderOffset = 12;
+
+    [Header("Trail")]
+    [Tooltip("베기를 멈출 때 궤적이 사라지는 기본 시간(초)입니다(ResetPose로 멈출 때).")]
+    [SerializeField, Min(.02f)] private float arcDuration = .2f;
+    [Tooltip("부유 추진기 기본 방출량(개/초)입니다.")]
+    [SerializeField, Min(0f)] private float jetRate = 14f;
+
+    // ---- 패턴이 정하는 값(ResetPose로 기본 자세가 된다)
+    /// <summary>큰 검 목표 각도(도). 0 = 칼끝 위, + = 반시계(오른쪽을 볼 때 뒤로 젖힘), -90 = 칼끝 정면.</summary>
+    public float BladeTarget { get; set; }
+    /// <summary>true면 목표 각도를 그대로 쓴다(휘두르기). false면 스프링으로 따라간다(겨눔·복귀).</summary>
+    public bool BladeDirect { get; set; }
+    /// <summary>0 이상이면 작은 검 공전 속도(도/초). 음수면 기본 공전 속도.</summary>
+    public float OrbitSpeed { get; set; } = -1f;
+    /// <summary>Rig 노드 추가 오프셋(칸, 오른쪽을 볼 때 기준). 찌르기 준비의 뒤로 당김 등.</summary>
+    public Vector2 BodyOffset { get; set; }
+    /// <summary>패턴이 더하는 기울기(도, + = 칼끝이 뒤로).</summary>
+    public float ExtraLean { get; set; }
+    /// <summary>추진기 방출 배율(0 = 기본).</summary>
+    public float JetBoost { get; set; }
+    /// <summary>찌르기 직선 궤적 방출.</summary>
+    public bool ThrustEmitting { get; set; }
+    /// <summary>true면 큰 검을 3D 방향(BladeDirection3D)으로 둔다 — 투영한 각도·보이는 길이·앞뒤를 쓴다(입체 베기).</summary>
+    public bool Blade3D { get; set; }
+    /// <summary>큰 검 3D 방향(오른쪽을 볼 때 기준: x = 앞, y = 위, z = 화면 쪽 — +면 코어 앞에 그림).</summary>
+    public Vector3 BladeDirection3D { get; set; } = Vector3.up;
+    /// <summary>팔(어깨 관절) 목표 각도(도, + = 오른쪽을 볼 때 손이 위·뒤로). 3D 모드에서는 그대로, 아니면 부드럽게 따라간다.</summary>
+    public float ArmTarget { get; set; }
+    /// <summary>이동 속도에 따른 기울기 배율(0~1). 베는 동안 줄여 긴 칼끝이 기울기로 바닥까지 내려가지 않게 한다.</summary>
+    public float LeanScale { get; set; } = 1f;
+
+    // ---- 상태(읽기 전용)
+    public float BladeAngle { get; private set; }
+    /// <summary>화면에 보이는 큰 검 길이 비율(1 = 전체, 3D 모드에서 화면 쪽·안쪽을 가리키면 줄어든다).</summary>
+    public float BladeLength { get; private set; } = 1f;
+    /// <summary>3D 모드에서 큰 검이 화면 쪽(코어 앞)에 있는지.</summary>
+    public bool BladeInFront { get; private set; }
+    /// <summary>지금 팔(어깨 관절) 각도(도).</summary>
+    public float ArmAngle { get; private set; }
+    public float Lean { get; private set; }
+    public float OrbitAngle { get; private set; }
+    public float CurrentOrbitSpeed => currentOrbitSpeed;
+    public bool InCombat { get; private set; }
+    public bool SwingEmitting => swingEmitting;
+    public float BladeReach => bladeReach;
+    public float BladeInner => bladeInner;
+    /// <summary>지금 손 자리(Model 좌표, 팔 각도 반영).</summary>
+    public Vector2 HandLocal => HandLocalAt(ArmAngle);
+    public Vector2 ShoulderLocal => shoulderPosition;
+    public float OrbitRadius => orbitRadius;
+    public float OrbitDepth => orbitDepth;
+    public Vector2 OrbitCenter => orbitCenter;
+    public float FeetY => feetY;
+    public int SideCount => sides != null ? sides.Length : 0;
+    public Transform Model => model;
+    public Transform Blade => blade;
+    public Transform Side(int index) => sides[index];
+    /// <summary>작은 검이 지금 앞쪽 반바퀴(코어 앞에 그림)에 있는지.</summary>
+    public bool SideInFront(int index) => sideFront != null && index < sideFront.Length && sideFront[index];
+    public EnemySwingTrail SwingTrail => swingTrail;
+    public FencerSlashRibbon SlashRibbon => slashRibbon;
+    /// <summary>코어 중심(월드).</summary>
+    public Vector2 CoreWorld => model != null ? (Vector2)model.position : (Vector2)transform.position;
+    /// <summary>당김·부유·기울기를 뺀 기본 코어 자리(월드, 루트 기준 corePosition — x는 0).</summary>
+    public Vector2 CoreRestWorld => (Vector2)transform.position + Vector2.up * corePosition.y;
+    /// <summary>큰 검을 쥔 손(월드).</summary>
+    public Vector2 HandWorld => ModelPoint(HandLocal);
+    /// <summary>당김·부유·기울기를 뺀 기본 손 자리(월드). 돌진 거리 계획·예고선의 기준(칼끝은 여기서 BladeReach 앞).</summary>
+    public Vector2 HandRestWorld => (Vector2)transform.position + new Vector2((corePosition.x + handPosition.x) * Facing, corePosition.y + handPosition.y);
+    /// <summary>큰 검 칼끝(월드, 보이는 길이 반영).</summary>
+    public Vector2 BladeTipWorld => ModelPoint(HandLocal + BladeLocalDirection(BladeAngle) * (bladeReach * BladeLength));
+    /// <summary>지금 큰 검 방향(월드, 단위 벡터).</summary>
+    public Vector2 BladeDirectionWorld => ModelDirection(BladeLocalDirection(BladeAngle));
+
+    private int Facing => controller != null && controller.Facing < 0 ? -1 : 1;
+
+    private float leanVelocity, bladeVelocity, currentOrbitSpeed;
+    private float bobPhase, swayPhase;
+    private AiBrain brain;
+    private EnemyHealth health;
+    private bool swingEmitting;
+    // 작은 검 앞뒤 정렬: 부품 Renderer와 Prefab에 저장된(뒤쪽) 순서
+    private SpriteRenderer[][] sideRenderers;
+    private int[][] sideBaseOrders;
+    private bool[] sideFront;
+    // 큰 검 앞뒤 정렬: 부품 Renderer와 Prefab에 저장된 순서
+    private SpriteRenderer[] bladeRenderers = new SpriteRenderer[0];
+    private int[] bladeBaseOrders = new int[0];
+    private bool bladeFrontApplied;
+    // 이동 구간 제한
+    private bool travelLimited;
+    private float travelFromX, travelDistance;
+    private int travelDirection = 1;
+
+    public bool TravelLimited => travelLimited;
+    /// <summary>검증용: 피격 출렁임을 받은 횟수.</summary>
+    public int HitKicks { get; private set; }
+
+    private void Awake()
+    {
+        if (controller == null) controller = GetComponent<EnemyController>();
+        brain = GetComponent<AiBrain>();
+        health = controller != null ? controller.Health : GetComponentInChildren<EnemyHealth>(true);
+        // 개체마다 흔들림 위상이 달라 여러 마리가 같은 박자로 움직이지 않는다(표시용이라 전역 난수를 쓰지 않는다).
+        var random = new System.Random(GetInstanceID());
+        bobPhase = (float)random.NextDouble() * Mathf.PI * 2f;
+        swayPhase = (float)random.NextDouble() * Mathf.PI * 2f;
+        OrbitAngle = (float)random.NextDouble() * 360f;
+        CacheSideRenderers();
+        if (blade != null)
+        {
+            var list = new System.Collections.Generic.List<SpriteRenderer>();
+            foreach (var renderer in blade.GetComponentsInChildren<SpriteRenderer>(true))
+                if (renderer.name != "HitFlash") list.Add(renderer);
+            bladeRenderers = list.ToArray();
+            bladeBaseOrders = new int[bladeRenderers.Length];
+            for (int i = 0; i < bladeRenderers.Length; i++) bladeBaseOrders[i] = bladeRenderers[i].sortingOrder;
+        }
+    }
+
+    // 피격 깜빡임 실루엣(HitFlash)은 TouchDamageBox와 같은 순서를 유지하므로 앞뒤 정렬에서 뺀다.
+    private void CacheSideRenderers()
+    {
+        int count = SideCount;
+        sideRenderers = new SpriteRenderer[count][];
+        sideBaseOrders = new int[count][];
+        sideFront = new bool[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (sides[i] == null) { sideRenderers[i] = new SpriteRenderer[0]; sideBaseOrders[i] = new int[0]; continue; }
+            var list = new System.Collections.Generic.List<SpriteRenderer>();
+            foreach (var renderer in sides[i].GetComponentsInChildren<SpriteRenderer>(true))
+                if (renderer.name != "HitFlash") list.Add(renderer);
+            sideRenderers[i] = list.ToArray();
+            sideBaseOrders[i] = new int[list.Count];
+            for (int r = 0; r < list.Count; r++) sideBaseOrders[i][r] = list[r].sortingOrder;
+        }
+    }
+
+    private void OnEnable()
+    {
+        ResetPose();
+        swingEmitting = false;
+        BladeAngle = 0f;
+        BladeLength = 1f;
+        BladeInFront = false;
+        ArmAngle = 0f;
+        bladeVelocity = leanVelocity = 0f;
+        Lean = 0f;
+        currentOrbitSpeed = idleOrbitSpeed;
+        InCombat = false;
+        ApplyPose();
+        EnemyHealth.DamageApplied += HandleDamage;
+    }
+
+    private void OnDisable()
+    {
+        EnemyHealth.DamageApplied -= HandleDamage;
+        ResetPose();
+        swingEmitting = false;
+        if (swingTrail != null) { swingTrail.arcAlpha = 0f; swingTrail.thrust = 0f; }
+    }
+
+    // 맞으면 플레이어 반대쪽으로 칼끝이 젖혀졌다 스프링으로 돌아온다(떠 있는 검이 타격에 밀리는 느낌). 자세 표시만 바꾸고 이동·판정은 그대로다.
+    private void HandleDamage(EnemyHealth target, WeaponBaseSO.DamageInfo info, float amount)
+    {
+        if (target == null || target != health || amount <= 0f || hitKick <= 0f) return;
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        float side = player != null ? Mathf.Sign(player.transform.position.x - transform.position.x) * Facing : 1f;
+        // 앞에서 맞으면(side > 0) 칼끝이 뒤로(+), 뒤에서 맞으면 앞으로(-) 젖혀진다.
+        leanVelocity += hitKick * (side >= 0f ? 1f : -1f);
+        HitKicks++;
+    }
+
+    /// <summary>기본 자세(겨눔 없음·공전·부유)로 목표를 되돌린다. 현재 각도는 스프링으로 따라온다.</summary>
+    public void ResetPose()
+    {
+        BladeTarget = 0f;
+        BladeDirect = false;
+        OrbitSpeed = -1f;
+        BodyOffset = Vector2.zero;
+        ExtraLean = 0f;
+        JetBoost = 0f;
+        ThrustEmitting = false;
+        LeanScale = 1f;
+        Blade3D = false;
+        ArmTarget = 0f;
+        travelLimited = false;
+        if (swingEmitting) EndSwing(arcDuration);
+    }
+
+    /// <summary>fromX에서 direction 쪽으로 distance칸까지만 움직이게 한다. 고정 틱마다 남은 거리를 넘는 속도를 줄인다.</summary>
+    public void LimitTravel(float fromX, int direction, float distance)
+    {
+        travelLimited = true;
+        travelFromX = fromX;
+        travelDirection = direction >= 0 ? 1 : -1;
+        travelDistance = Mathf.Max(0f, distance);
+    }
+
+    public void ClearTravelLimit() => travelLimited = false;
+
+    // 모터 이동(CharacterController2D.FixedUpdate) 직전에 이번 고정 틱 이동이 남은 거리를 넘지 않게 한다.
+    private void FixedUpdate()
+    {
+        if (!travelLimited || controller == null) return;
+        float done = (transform.position.x - travelFromX) * travelDirection;
+        float allowed = Mathf.Max(0f, travelDistance - done) / Time.fixedDeltaTime;
+        float along = controller.Velocity.x * travelDirection;
+        if (along > allowed) controller.Velocity.x = allowed * travelDirection;
+    }
+
+    /// <summary>베기 궤적(초승달 띠) 방출을 시작한다. 꼬리는 이 순간부터 따라온다.</summary>
+    public void BeginSwing()
+    {
+        if (swingEmitting) return;
+        swingEmitting = true;
+        if (slashRibbon != null) slashRibbon.Begin();
+    }
+
+    /// <summary>베기 궤적 방출을 시작하되, age초 전 칼 자리(손·칼끝 월드)를 첫 기록으로 남긴다(긴 프레임에서 시작 자리를 놓치지 않게).</summary>
+    public void BeginSwing(Vector2 seedHandWorld, Vector2 seedTipWorld, float age)
+    {
+        if (swingEmitting) return;
+        swingEmitting = true;
+        if (slashRibbon != null) slashRibbon.Begin(seedHandWorld, seedTipWorld, age);
+    }
+
+    /// <summary>베기 궤적 방출을 끝낸다. 남은 띠는 그 자리에서 afterglowTime초 안에 꼬리가 머리를 따라잡아 사라진다.</summary>
+    public void EndSwing(float afterglowTime)
+    {
+        if (!swingEmitting) return;
+        swingEmitting = false;
+        if (slashRibbon != null) slashRibbon.End(Mathf.Max(.02f, Mathf.Min(arcDuration, afterglowTime)));
+    }
+
+    private void LateUpdate()
+    {
+        float dt = Time.deltaTime;
+        // 전투 상태는 패턴이 실행 중일 때만 갱신한다. 패턴이 끝나고 다음 패턴을 고르기 전 프레임에는 직전 상태를 유지해,
+        // 간 보기가 '순찰에서 막 들어왔는지'를 바르게 판단한다(전투 중 다시 시작한 간 보기는 태세 소리를 내지 않는다).
+        var current = brain != null ? brain.current : null;
+        if (current != null && current.IsRunning) InCombat = !(current is GroundPatrolAbility);
+        Step(dt);
+        ApplyPose();
+        UpdateTrail();
+        UpdateJet();
+    }
+
+    // 스프링은 큰 프레임에서도 안정하도록 0.016초 이하로 나눠 적분한다.
+    private void Step(float dt)
+    {
+        if (dt <= 0f) return;
+        float speed = controller != null ? controller.Velocity.x * Facing : 0f;
+        float leanGoal = Mathf.Clamp(-speed * leanPerSpeed, -maxLean, maxLean) * Mathf.Clamp01(LeanScale);
+        float orbitGoal = OrbitSpeed >= 0f ? OrbitSpeed : idleOrbitSpeed;
+        currentOrbitSpeed = Mathf.Lerp(currentOrbitSpeed, orbitGoal, 1f - Mathf.Exp(-orbitSpeedResponse * dt));
+        OrbitAngle = Mathf.Repeat(OrbitAngle + currentOrbitSpeed * dt, 360f);
+
+        int steps = Mathf.Max(1, Mathf.CeilToInt(dt / .016f));
+        float h = dt / steps;
+        for (int i = 0; i < steps; i++)
+        {
+            leanVelocity += ((leanGoal - Lean) * leanStiffness - leanVelocity * leanDamping) * h;
+            Lean += leanVelocity * h;
+            if (!BladeDirect)
+            {
+                float error = Mathf.DeltaAngle(BladeAngle, BladeTarget);
+                bladeVelocity += (error * bladeStiffness - bladeVelocity * bladeDamping) * h;
+                BladeAngle += bladeVelocity * h;
+            }
+        }
+        if (BladeDirect) { BladeAngle = BladeTarget; bladeVelocity = 0f; }
+        // 3D 모드가 끝나면 보이는 길이를 1로 되돌린다(3D 모드 중에는 ApplyPose가 투영으로 정한다).
+        if (!Blade3D)
+        {
+            BladeLength = Mathf.MoveTowards(BladeLength, 1f, bladeLengthReturn * dt);
+            ArmAngle = Mathf.Lerp(ArmAngle, ArmTarget, 1f - Mathf.Exp(-armReturn * dt));
+        }
+    }
+
+    /// <summary>지금 목표 값으로 Transform을 바로 맞춘다. 패턴이 같은 프레임에 칼끝 위치를 읽거나 판정하기 전에 부른다.</summary>
+    public void ApplyPose()
+    {
+        if (BladeDirect) BladeAngle = BladeTarget;
+        if (Blade3D)
+        {
+            ArmAngle = ArmTarget;
+            Project3D();
+        }
+        if (rig != null)
+        {
+            float time = Time.time;
+            float bob = bobAmplitude * Mathf.Sin(time * Mathf.PI * 2f / bobPeriod + bobPhase);
+            // 이동·공격 중에는 진자 흔들림을 줄인다(기울기 스프링이 움직임을 맡는다).
+            float calm = Mathf.Clamp01(1f - Mathf.Abs(Lean) / 6f) * (InCombat ? .5f : 1f);
+            float sway = swayDegrees * calm * Mathf.Sin(time * Mathf.PI * 2f / swayPeriod + swayPhase);
+            rig.localPosition = new Vector3(corePosition.x + BodyOffset.x, corePosition.y + bob + BodyOffset.y, 0f);
+            rig.localRotation = Quaternion.Euler(0f, 0f, Lean + sway + ExtraLean);
+        }
+        if (arm != null)
+        {
+            // 어깨 점이 제자리에 남도록 돌린다: p' = R(p - S) + S
+            Quaternion turn = Quaternion.Euler(0f, 0f, ArmAngle);
+            Vector3 shoulder = shoulderPosition;
+            arm.localRotation = turn;
+            arm.localPosition = shoulder - turn * shoulder;
+        }
+        if (blade != null)
+        {
+            Vector2 hand = HandLocal;
+            blade.localPosition = new Vector3(hand.x, hand.y, 0f);
+            blade.localRotation = Quaternion.Euler(0f, 0f, BladeAngle);
+            blade.localScale = new Vector3(1f, BladeLength, 1f);
+        }
+        bool front = Blade3D && BladeInFront;
+        if (front != bladeFrontApplied)
+        {
+            bladeFrontApplied = front;
+            for (int i = 0; i < bladeRenderers.Length; i++)
+                if (bladeRenderers[i] != null) bladeRenderers[i].sortingOrder = bladeBaseOrders[i] + (front ? bladeFrontOrderOffset : 0);
+        }
+        int count = SideCount;
+        for (int i = 0; i < count; i++) PlaceSide(i, count);
+        if (gear != null) gear.localRotation = Quaternion.Euler(0f, 0f, OrbitAngle * .5f);
+    }
+
+    // 3D 방향을 화면(오른쪽을 볼 때 x·y)에 투영해 각도·보이는 길이·앞뒤를 정한다.
+    private void Project3D()
+    {
+        BladeAngle = ProjectBlade(BladeDirection3D, BladeAngle, out float length, out bool front);
+        BladeLength = length;
+        BladeInFront = front;
+        bladeVelocity = 0f;
+    }
+
+    /// <summary>
+    /// 3D 칼 방향 d(오른쪽을 볼 때 x = 앞, y = 위, z = 화면 쪽)를 화면에 투영한 각도(도, 0 = 위)를 돌려준다.
+    /// length는 보이는 길이 비율(최소 minBladeLength), front는 화면 쪽(코어 앞에 그림)인지. 화면 쪽을 똑바로 가리키면 fallbackAngle을 쓴다.
+    /// 판정도 같은 투영을 써서 보이는 칼과 맞춘다.
+    /// </summary>
+    public float ProjectBlade(Vector3 d, float fallbackAngle, out float length, out bool front)
+    {
+        if (d.sqrMagnitude < 1e-8f) d = Vector3.up;
+        d.Normalize();
+        float flat = Mathf.Sqrt(d.x * d.x + d.y * d.y);
+        length = Mathf.Max(minBladeLength, flat);
+        front = d.z > .05f;
+        // 날 방향 (-sin A, cos A) = (x, y) / flat → A = atan2(-x, y)
+        return flat > 1e-3f ? Mathf.Atan2(-d.x, d.y) * Mathf.Rad2Deg : fallbackAngle;
+    }
+
+    /// <summary>팔 각도 armAngle(도)일 때 손 자리(Model 좌표): 어깨를 축으로 기본 손 자리를 돌린다.</summary>
+    public Vector2 HandLocalAt(float armAngle)
+    {
+        Vector2 offset = handPosition - shoulderPosition;
+        float rad = armAngle * Mathf.Deg2Rad;
+        float cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
+        return shoulderPosition + new Vector2(offset.x * cos - offset.y * sin, offset.x * sin + offset.y * cos);
+    }
+
+    /// <summary>오른쪽을 볼 때 기준 화면 각도(0 = 위)를 3D 방향(화면 평면, z = 0)으로 바꾼다.</summary>
+    public static Vector3 Direction3D(float angle)
+    {
+        Vector2 d = BladeLocalDirection(angle);
+        return new Vector3(d.x, d.y, 0f);
+    }
+
+    /// <summary>
+    /// 공전 각 orbit(도)의 작은 검 자리·기울기·앞뒤(코어 기준, 오른쪽을 볼 때). 세로축을 도는 원을 살짝 위에서 본 타원이고,
+    /// sin < 0인 반바퀴가 앞쪽(아래로 지나가며 코어 앞에 그림)이다. 칼끝은 아래(180도)이고 움직이는 쪽으로 조금 기운다.
+    /// </summary>
+    public static void CarouselPose(float orbit, Vector2 center, float radius, float depth, float tilt, float orbitSpeed,
+        out Vector2 position, out float angle, out bool front)
+    {
+        float rad = orbit * Mathf.Deg2Rad;
+        float sin = Mathf.Sin(rad), cos = Mathf.Cos(rad);
+        position = center + new Vector2(cos * radius, sin * depth);
+        front = sin < 0f;
+        // 화면에서 좌우로 움직이는 빠르기(-sin)에 비례해 진행 쪽으로 칼끝이 뒤처지게 기운다(오른쪽으로 갈 때 칼끝이 왼쪽 뒤로).
+        float travel = -sin * Mathf.Sign(orbitSpeed == 0f ? 1f : orbitSpeed);
+        angle = 180f - tilt * travel;
+    }
+
+    private void PlaceSide(int index, int count)
+    {
+        var side = sides[index];
+        if (side == null) return;
+        CarouselPose(OrbitAngle + index * 360f / count, orbitCenter, orbitRadius, orbitDepth, swordTilt, currentOrbitSpeed,
+            out Vector2 position, out float angle, out bool front);
+        side.localPosition = new Vector3(position.x, position.y, 0f);
+        side.localRotation = Quaternion.Euler(0f, 0f, angle);
+        if (sideFront == null || index >= sideFront.Length) return;
+        if (sideFront[index] == front && sideRenderers[index].Length > 0 && sideRenderers[index][0].sortingOrder == Order(index, 0, front)) return;
+        sideFront[index] = front;
+        for (int r = 0; r < sideRenderers[index].Length; r++)
+            if (sideRenderers[index][r] != null) sideRenderers[index][r].sortingOrder = Order(index, r, front);
+    }
+
+    private int Order(int index, int renderer, bool front) => sideBaseOrders[index][renderer] + (front ? frontOrderOffset : 0);
+
+    // 찌르기 직선만 EnemySwingTrail로 그린다(베기는 FencerSlashRibbon이 스스로 기록·표시한다).
+    private void UpdateTrail()
+    {
+        if (swingTrail == null) return;
+        swingTrail.arcAlpha = 0f;
+        swingTrail.thrust = ThrustEmitting ? 1f : 0f;
+    }
+
+    private void UpdateJet()
+    {
+        if (jet == null) return;
+        var emission = jet.emission;
+        emission.rateOverTime = jetRate * (1f + Mathf.Max(0f, JetBoost));
+    }
+
+    /// <summary>Model 좌표의 검 방향(0 = 위, + = 반시계).</summary>
+    public static Vector2 BladeLocalDirection(float angle)
+    {
+        float rad = angle * Mathf.Deg2Rad;
+        return new Vector2(-Mathf.Sin(rad), Mathf.Cos(rad));
+    }
+
+    /// <summary>Model 좌표(코어 원점, 오른쪽을 볼 때)의 점을 월드로 바꾼다. 좌우 반전·기울기·부유를 포함한다.</summary>
+    public Vector2 ModelPoint(Vector2 local) => model != null ? (Vector2)model.TransformPoint(local) : (Vector2)transform.position + local;
+
+    /// <summary>큰 검 위의 점(손에서 칼끝 쪽으로 distance칸, Model 좌표 기준 방향 angle)을 월드로 바꾼다.</summary>
+    public Vector2 BladePoint(float angle, float distance) => ModelPoint(HandLocal + BladeLocalDirection(angle) * distance);
+
+    /// <summary>Model 좌표의 방향을 월드 단위 벡터로 바꾼다(좌우 반전 포함).</summary>
+    public Vector2 ModelDirection(Vector2 local)
+    {
+        if (model == null) return local.normalized;
+        Vector2 world = model.TransformVector(local);
+        return world.sqrMagnitude > 1e-8f ? world.normalized : Vector2.right;
+    }
+
+    /// <summary>바닥에서 코어까지의 기본 높이(칸). 외형이 바닥에 붙지 않고 떠 있는 거리를 검증할 때 쓴다.</summary>
+    public float HoverHeight => corePosition.y - feetY;
+}

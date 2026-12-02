@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+// Fencer(펜서)의 전투 조합 하나. 앞 단계가 끝나면 바로 다음 단계가 이어진다(FencerComboRunner).
+[Serializable]
+public class FencerCombo
+{
+    [Tooltip("조합 이름(검증·기록용). 같은 조합이 연달아 나오면 무게를 줄입니다.")]
+    public string name;
+    [Tooltip("이 조합을 고르는 플레이어 수평 거리(칸) 범위입니다.")]
+    [Min(0f)] public float minDistanceX;
+    [Min(0f)] public float maxDistanceX = 99f;
+    [Tooltip("플레이어와의 높이 차(절댓값, 칸) 한계입니다.")]
+    [Min(0f)] public float maxDeltaY = 1.4f;
+    [Tooltip("같은 거리대 조합 사이에서 고를 무게입니다.")]
+    [Min(0f)] public float weight = 1f;
+    [Tooltip("차례로 실행할 패턴 abilityKey입니다.")]
+    public string[] steps = new string[0];
+
+    public FencerCombo() { }
+
+    public FencerCombo(string name, float minDistanceX, float maxDistanceX, float maxDeltaY, float weight, params string[] steps)
+    {
+        this.name = name;
+        this.minDistanceX = minDistanceX;
+        this.maxDistanceX = maxDistanceX;
+        this.maxDeltaY = maxDeltaY;
+        this.weight = weight;
+        this.steps = steps;
+    }
+}
+
+// Fencer(펜서)의 전투 흐름을 정하는 규칙. 순찰·간 보기 후보만 다룬다(빠르게 근접·2연타·돌진 찌르기·백스텝은 조합의 단계로만 실행된다).
+// - 전투 밖(순찰 중·스폰 직후 첫 선택)에서 감지 범위(시야 포함)에 플레이어가 들어오면 간 보기로 전투에 들어간다.
+//   전투 중에는 더 넓은 해제 범위를 벗어날 때만 순찰로 돌아간다.
+// - 공격은 조합으로 한다: 빠르게 근접 → 2연타 → 뒤로 빠르게 물러나기처럼 단계를 잇는다. 조합은 거리대(가까움·중간·멀리)마다
+//   여러 개를 두고 무게로 고르며, 같은 조합이 연달아 나오면 무게를 줄인다. 첫 단계가 쿨타임이면 그 조합은 고르지 않는다
+//   (이후 단계는 쿨타임을 무시하고 잇는다).
+// - 간 보기 실행 중(자리 넘김 확인)에는 너무 가까울 때와 멀 때(돌진 거리)만 조합으로 넘긴다. 중간 거리 조합은 간 보기를 마친 뒤 고른다.
+// - 조합이 끝나면 간 보기로 돌아간다(그때 너무 가까우면 가까운 조합을 바로 고른다).
+[CreateAssetMenu(menuName = "Enemy/Ai Pattern Rules/Fencer Engagement Rule")]
+public class FencerEngagementRuleSO : AiPatternRuleSO
+{
+    [Header("Ability Keys")]
+    [SerializeField] private string patrolAbilityKey = "Fencer.Patrol";
+    [SerializeField] private string stalkAbilityKey = "Fencer.Stalk";
+    [SerializeField] private string dashInAbilityKey = "Fencer.DashIn";
+    [SerializeField] private string slashAbilityKey = "Fencer.SlashCombo";
+    [SerializeField] private string lungeAbilityKey = "Fencer.Lunge";
+    [SerializeField] private string backstepAbilityKey = "Fencer.Backstep";
+
+    [Header("Detection")]
+    [Tooltip("순찰 중 이 범위(적 중심 기준 수평·수직, 칸) 안에서 플레이어를 보면 전투에 들어갑니다.")]
+    [SerializeField, Min(0f)] private float detectDistanceX = 9f;
+    [SerializeField, Min(0f)] private float detectDistanceY = 3.5f;
+    [Tooltip("전투 중에는 이 범위를 벗어날 때만 순찰로 돌아갑니다(감지 범위보다 넓게 두어 경계에서 오가지 않게 합니다).")]
+    [SerializeField, Min(0f)] private float disengageDistanceX = 13f;
+    [SerializeField, Min(0f)] private float disengageDistanceY = 5f;
+    [Tooltip("켜면 감지할 때 적과 플레이어 사이가 지형으로 막혀 있으면 감지하지 않습니다.")]
+    [SerializeField] private bool requireLineOfSight = true;
+    [Tooltip("켜면 바닥에 닿아 있을 때만 전환합니다(넉백으로 떠 있는 동안에는 지금 패턴을 유지).")]
+    [SerializeField] private bool requireGrounded = true;
+
+    [Header("Distance Bands")]
+    [Tooltip("간 보기 중 이 거리(수평·수직, 칸) 안으로 붙으면 바로 가까운 조합을 고릅니다.")]
+    [SerializeField, Min(0f)] private float tooCloseDistanceX = 1.8f;
+    [SerializeField, Min(0f)] private float tooCloseDistanceY = 1.5f;
+    [Tooltip("간 보기 중 이 거리(칸)보다 멀어지면 먼 조합을 고릅니다. 돌진 찌르기로 시작하는 조합은 아래 돌진 경로 조건도 봅니다.")]
+    [SerializeField, Min(0f)] private float farDistanceX = 5.6f;
+    [Tooltip("돌진 찌르기로 시작할 수 있는 최대 수평 거리(칸)와 높이 차 한계(칸)입니다.")]
+    [SerializeField, Min(0f)] private float lungeMaxDistanceX = 9.5f;
+    [SerializeField, Min(0f)] private float lungeMaxDeltaY = .9f;
+    [Tooltip("돌진 경로를 확인하는 높이(적 중심 기준, 칸)입니다. 이 높이에서 플레이어 쪽 수평 광선이 막히면 돌진으로 시작하지 않습니다.")]
+    [SerializeField] private float lungeLineOffsetY;
+
+    [Header("Combos")]
+    [Tooltip("공격 조합 목록입니다. 거리가 맞고 첫 단계가 준비된 조합 중에서 무게로 고릅니다.")]
+    [SerializeField] private List<FencerCombo> combos = DefaultCombos();
+    [Tooltip("직전에 쓴 조합의 무게 배율입니다(같은 조합이 연달아 나오는 것을 줄입니다).")]
+    [SerializeField, Range(0f, 1f)] private float repeatWeightScale = .35f;
+
+    public float DetectDistanceX => detectDistanceX;
+    public float DisengageDistanceX => disengageDistanceX;
+    public float TooCloseDistanceX => tooCloseDistanceX;
+    public float FarDistanceX => farDistanceX;
+    public float LungeMaxDistanceX => lungeMaxDistanceX;
+    public IReadOnlyList<FencerCombo> Combos => combos;
+
+    /// <summary>기본 조합(가까움 0~1.8칸, 중간 1.8~5.6칸, 멀리 5.6~9.5칸).</summary>
+    public static List<FencerCombo> DefaultCombos()
+    {
+        const string dash = "Fencer.DashIn", slash = "Fencer.SlashCombo", lunge = "Fencer.Lunge", back = "Fencer.Backstep";
+        return new List<FencerCombo>
+        {
+            new("물러나기", 0f, 1.8f, 1.5f, 1f, back),
+            new("베고 물러나기", 0f, 1.8f, 1.4f, 1.2f, slash, back),
+            new("물러났다 찌르기", 0f, 1.8f, .9f, .8f, back, lunge),
+            new("붙어서 베기", 1.8f, 5.6f, 1.4f, 1.2f, dash, slash),
+            new("붙어서 베고 물러나기", 1.8f, 5.6f, 1.4f, 1f, dash, slash, back),
+            new("물러났다 찌르기(중거리)", 1.8f, 5.6f, .9f, .5f, back, lunge),
+            new("돌진 찌르기", 5.6f, 9.5f, .9f, 1f, lunge),
+            new("멀리서 붙어 베기", 5.6f, 9.5f, 1.4f, .9f, dash, slash),
+            new("찌르고 물러나기", 5.6f, 9.5f, .9f, .6f, lunge, back),
+        };
+    }
+
+    /// <summary>조합 목록을 기본값으로 되돌린다(생성 도구가 overwrite일 때 쓴다).</summary>
+    public void ResetCombosToDefault() => combos = DefaultCombos();
+
+    public override bool CanHandle(AiPatternContext context, AiAbility candidate)
+    {
+        if (candidate == null) return false;
+        string key = candidate.AbilityKey;
+        return key == patrolAbilityKey || key == stalkAbilityKey;
+    }
+
+    public override AiAbility Resolve(AiPatternContext context, AiAbility candidate)
+    {
+        if (context == null || context.Brain == null || candidate == null) return candidate;
+        var brain = context.Brain;
+        var controller = context.Controller;
+        Transform player = context.PlayerTransform;
+        if (controller == null) return candidate;
+        if (requireGrounded && !controller.IsGrounded) return candidate;
+        var runner = controller.GetComponent<FencerComboRunner>();
+
+        AiAbility running = brain.current != null && brain.current.IsRunning ? brain.current : null;
+        bool patrolling = running != null && running.AbilityKey == patrolAbilityKey;
+        bool inCombat = running != null ? !patrolling : IsCombatKey(brain.LastAbilityKey);
+
+        bool hasPlayer = player != null && player.gameObject.activeInHierarchy;
+        Vector2 delta = hasPlayer ? (Vector2)(player.position - controller.transform.position) : Vector2.zero;
+        bool engaged = hasPlayer && (inCombat
+            ? Mathf.Abs(delta.x) <= disengageDistanceX && Mathf.Abs(delta.y) <= disengageDistanceY
+            : IsDetected(controller, delta));
+        if (!engaged)
+        {
+            if (runner != null) runner.Clear();
+            return Pick(brain, patrolAbilityKey, candidate);
+        }
+
+        // 전투 밖에서 발견(순찰 중이든 스폰 직후 첫 선택이든): 먼저 간 보기로 태세를 잡는다(바로 공격·후퇴하지 않는다).
+        if (!inCombat) return Pick(brain, stalkAbilityKey, candidate);
+
+        bool tooClose = Mathf.Abs(delta.x) <= tooCloseDistanceX && Mathf.Abs(delta.y) <= tooCloseDistanceY;
+        if (running != null)
+        {
+            // 간 보기 실행 중: 너무 가까울 때와 멀 때만 조합으로 넘긴다.
+            if (tooClose || Mathf.Abs(delta.x) >= farDistanceX)
+            {
+                var first = StartCombo(controller, brain, runner, delta);
+                if (first != null) return first;
+            }
+            return Pick(brain, stalkAbilityKey, candidate);
+        }
+
+        // 다음 패턴을 고를 때: 간 보기를 마쳤으면 거리에 맞는 조합, 조합을 막 마쳤으면 간 보기(너무 가까우면 가까운 조합).
+        if (brain.LastAbilityKey == stalkAbilityKey || tooClose)
+        {
+            var first = StartCombo(controller, brain, runner, delta);
+            if (first != null) return first;
+        }
+        return Pick(brain, stalkAbilityKey, candidate);
+    }
+
+    // 조합을 골라 진행을 맡기고 첫 단계 패턴을 돌려준다. 고를 조합이 없으면 null.
+    private AiAbility StartCombo(EnemyController controller, AiBrain brain, FencerComboRunner runner, Vector2 delta)
+    {
+        var combo = PickCombo(controller, brain, delta, runner != null ? runner.LastCombo : null, UnityEngine.Random.value);
+        if (combo == null) return null;
+        var first = brain.GetAbilityByKey(combo.steps[0]);
+        if (first == null) return null;
+        if (runner != null) runner.Begin(combo.name, combo.steps);
+        return first;
+    }
+
+    /// <summary>
+    /// 지금 거리·높이에서 쓸 수 있는 조합 중 하나를 고른다(roll 0~1로 무게 구간을 고른다 — 검증이 같은 값을 넣어 결과를 확인할 수 있다).
+    /// 상태를 바꾸지 않는다.
+    /// </summary>
+    public FencerCombo PickCombo(EnemyController controller, AiBrain brain, Vector2 delta, string lastCombo, float roll)
+    {
+        if (combos == null || brain == null) return null;
+        float total = 0f;
+        foreach (var combo in combos)
+            if (IsUsable(combo, controller, brain, delta)) total += Weight(combo, lastCombo);
+        if (total <= 0f) return null;
+        float target = Mathf.Clamp01(roll) * total;
+        FencerCombo last = null;
+        foreach (var combo in combos)
+        {
+            if (!IsUsable(combo, controller, brain, delta)) continue;
+            float weight = Weight(combo, lastCombo);
+            if (weight <= 0f) continue;
+            last = combo;
+            if (target < weight) return combo;
+            target -= weight;
+        }
+        return last;
+    }
+
+    private float Weight(FencerCombo combo, string lastCombo)
+        => combo.weight * (!string.IsNullOrEmpty(lastCombo) && combo.name == lastCombo ? repeatWeightScale : 1f);
+
+    /// <summary>거리·높이·첫 단계 준비·(돌진으로 시작하면) 돌진 경로를 본다.</summary>
+    public bool IsUsable(FencerCombo combo, EnemyController controller, AiBrain brain, Vector2 delta)
+    {
+        if (combo == null || combo.steps == null || combo.steps.Length == 0 || combo.weight <= 0f) return false;
+        float distanceX = Mathf.Abs(delta.x);
+        if (distanceX < combo.minDistanceX || distanceX > combo.maxDistanceX || Mathf.Abs(delta.y) > combo.maxDeltaY) return false;
+        foreach (string step in combo.steps)
+            if (brain.GetAbilityByKey(step) == null) return false;
+        var first = brain.GetAbilityByKey(combo.steps[0]);
+        if (!first.IsReady()) return false;
+        if (combo.steps[0] == lungeAbilityKey && controller != null && !IsLungeWindow(controller, delta)) return false;
+        return true;
+    }
+
+    /// <summary>순찰 중 감지 조건(범위·시야). 검증·Tool 미리보기용으로도 쓴다(상태를 바꾸지 않는다).</summary>
+    public bool IsDetected(EnemyController controller, Vector2 delta)
+    {
+        if (Mathf.Abs(delta.x) > detectDistanceX || Mathf.Abs(delta.y) > detectDistanceY) return false;
+        if (!requireLineOfSight || controller.Motor == null || delta.sqrMagnitude < .0001f) return true;
+        float distance = delta.magnitude;
+        return controller.Motor.RaycastEnvironment(controller.transform.position, delta / distance, distance).collider == null;
+    }
+
+    /// <summary>돌진 찌르기로 시작할 수 있는 거리·높이·경로인지.</summary>
+    public bool IsLungeWindow(EnemyController controller, Vector2 delta)
+    {
+        float distanceX = Mathf.Abs(delta.x);
+        if (distanceX > lungeMaxDistanceX || Mathf.Abs(delta.y) > lungeMaxDeltaY) return false;
+        if (controller.Motor == null || distanceX < .0001f) return true;
+        Vector2 line = (Vector2)controller.transform.position + Vector2.up * lungeLineOffsetY;
+        return controller.Motor.RaycastEnvironment(line, delta.x > 0f ? Vector2.right : Vector2.left, distanceX).collider == null;
+    }
+
+    private bool IsCombatKey(string key)
+        => !string.IsNullOrEmpty(key) && (key == stalkAbilityKey || key == dashInAbilityKey || key == slashAbilityKey
+            || key == lungeAbilityKey || key == backstepAbilityKey);
+
+    // 원하는 패턴이 없거나 준비되지 않았으면 원래 후보를 그대로 둔다(지금 실행 중인 패턴이면 그대로 이어진다).
+    private static AiAbility Pick(AiBrain brain, string key, AiAbility fallback)
+    {
+        var ability = brain.GetAbilityByKey(key);
+        if (ability == null) return fallback;
+        return ability == brain.current || ability.IsReady() ? ability : fallback;
+    }
+}

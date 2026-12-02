@@ -1,0 +1,105 @@
+using UnityEngine;
+
+// Fencer 패턴들이 함께 쓰는 이동 판단 도우미. 이동은 controller.Velocity만 바꾸고, 지형 질의는 모두 기존 모터(RaycastMotor2D)를 쓴다.
+public static class FencerMotion
+{
+    /// <summary>플레이어 쪽을 바라보고 그 방향(+1 오른쪽, -1 왼쪽)을 돌려준다. 플레이어가 없거나 바로 위·아래면 지금 방향을 유지한다.</summary>
+    public static int FacePlayer(EnemyController controller)
+    {
+        int direction = controller.Facing >= 0 ? 1 : -1;
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        if (player != null)
+        {
+            float dx = player.transform.position.x - controller.transform.position.x;
+            if (Mathf.Abs(dx) > .01f) direction = dx > 0f ? 1 : -1;
+        }
+        controller.FacingUpdate(direction);
+        return direction;
+    }
+
+    /// <summary>플레이어까지의 수평 거리(칸). 플레이어가 없으면 무한대.</summary>
+    public static float PlayerDistanceX(EnemyController controller)
+    {
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        return player != null ? Mathf.Abs(player.transform.position.x - controller.transform.position.x) : float.PositiveInfinity;
+    }
+
+    /// <summary>플레이어 x − 적 x(칸, 부호 있음). 플레이어가 없으면 NaN.</summary>
+    public static float PlayerOffsetX(EnemyController controller)
+    {
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        return player != null ? player.transform.position.x - controller.transform.position.x : float.NaN;
+    }
+
+    /// <summary>
+    /// 계획해 둔 이동(돌진·백스텝·2연타 전진)을 이어 가도 되는지. 계획(ClearDistance)이 이미 같은 깊이의 바닥을 확인했으므로,
+    /// 공중(계획한 작은 턱을 내려가는 중)이면 이어 가고 바닥에서는 진행 방향 발밑에 바닥이 있을 때만 이어 간다.
+    /// </summary>
+    public static bool CanContinue(EnemyController controller, int direction, float lookAhead, float depth)
+    {
+        if (!controller.IsGrounded) return true;
+        return controller.Motor == null || controller.Motor.HasFloorAhead(direction, lookAhead, depth);
+    }
+
+    /// <summary>바닥에 서 있을 때 direction 쪽으로 걸어도 발판 끝에서 떨어지지 않는지. 공중이면 false(지상 적은 공중에서 스스로 움직이지 않는다).</summary>
+    public static bool CanStep(EnemyController controller, int direction, float lookAhead, float depth)
+    {
+        if (!controller.IsGrounded) return false;
+        return controller.Motor == null || controller.Motor.HasFloorAhead(direction, lookAhead, depth);
+    }
+
+    /// <summary>
+    /// direction 쪽으로 wanted칸 움직일 때 벽·발판 끝에 막히지 않는 거리(칸)를 잰다.
+    /// 벽은 rayOrigin에서 수평 광선으로 찾고, 막는 점(앞 끝)이 frontOffset만큼 앞에 있다고 보고 wallMargin을 남긴다.
+    /// 바닥은 몸 앞 끝 아래를 probeStep 간격으로 확인해, floorDepth보다 깊게 끊기기 직전까지로 줄인다(공중이면 바닥은 보지 않는다).
+    /// floorDepth는 실행 중 발판 끝 판정(HasFloorAhead 깊이)과 같게 줘야 계획과 실제 멈춤이 맞는다.
+    /// hitsWall은 벽이 최종 제한일 때만 true다(발판 끝이 먼저 막으면 false).
+    /// </summary>
+    public static float ClearDistance(EnemyController controller, int direction, float wanted, Vector2 rayOrigin, float frontOffset,
+        float wallMargin, float probeStep, float floorDepth, out bool hitsWall, out Vector2 wallPoint)
+    {
+        hitsWall = false;
+        wallPoint = rayOrigin;
+        float limit = Mathf.Max(0f, wanted);
+        var motor = controller.Motor;
+        if (motor == null || limit <= 0f) return limit;
+        Vector2 dir = direction >= 0 ? Vector2.right : Vector2.left;
+        var wall = motor.RaycastEnvironment(rayOrigin, dir, limit + frontOffset + wallMargin);
+        if (wall.collider != null)
+        {
+            float wallLimit = Mathf.Max(0f, wall.distance - frontOffset - wallMargin);
+            if (wallLimit < limit)
+            {
+                limit = wallLimit;
+                hitsWall = true;
+                wallPoint = wall.point;
+            }
+        }
+        if (!controller.IsGrounded || probeStep <= 0f) return limit;
+        var box = controller.GetComponent<BoxCollider2D>();
+        float halfWidth = box != null ? box.size.x * .5f * Mathf.Abs(controller.transform.lossyScale.x) : .5f;
+        float feetY = box != null
+            ? controller.transform.position.y + (box.offset.y - box.size.y * .5f) * Mathf.Abs(controller.transform.lossyScale.y)
+            : controller.transform.position.y;
+        Vector2 feet = new(controller.transform.position.x, feetY);
+        for (float s = probeStep; s <= limit + .001f; s += probeStep)
+        {
+            var floor = motor.RaycastFloorBelow(feet + dir * (halfWidth + s), .1f, Mathf.Max(.05f, floorDepth));
+            if (floor.collider == null)
+            {
+                limit = Mathf.Max(0f, s - probeStep);
+                hitsWall = false;
+                break;
+            }
+        }
+        return limit;
+    }
+
+    /// <summary>방향이 있는 효과는 오른쪽 기준으로 만들고, 왼쪽을 볼 때 뒤집어 재생한다.</summary>
+    public static void Play(FeedbackPlayer player, FeedbackDataSO feedback, Vector2 position, int direction, EnemyController owner)
+    {
+        if (feedback == null || player == null) return;
+        var rotation = direction >= 0 ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
+        player.PlayExact(feedback, position, rotation, owner);
+    }
+}

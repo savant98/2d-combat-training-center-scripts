@@ -80,6 +80,9 @@ public sealed partial class EnemyBalanceWindow
             case "missileDamageInfo.damage": return "유도탄 직격 피해";
             case "missileExplosionDamageInfo.damage": return "유도탄 폭발 피해";
             case "drillDamageInfo.damage": return "드릴 피해";
+            case "slash1DamageInfo.damage": return "1타 피해";
+            case "slash2DamageInfo.damage": return "2타 피해";
+            case "lungeDamageInfo.damage": return "돌진 찌르기 피해";
             case "spikeDamageInfo.damage": return "드릴 가시 피해";
             case "thrustDamageInfo.damage": return "드릴 찌르기 피해";
             case "fragmentDamageInfo.damage": return "스크랩 파편 피해";

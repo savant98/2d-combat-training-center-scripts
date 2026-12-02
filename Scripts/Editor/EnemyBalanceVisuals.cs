@@ -51,7 +51,13 @@ public static class EnemyBalanceVisuals
         canvas.Circle(new Vector2(32, 33), 26f, 1.25f, new Color(color.r, color.g, color.b, .20f));
 
         // Pioneer: 드릴 분출은 충격파, 슬래그 포격은 폭탄, 땅속 습격은 땅파기, 드릴 찌르기는 드릴 발사 그림을 쓴다(돌진은 기본 돌진 그림).
-        if (kind.Contains("eruption")) DrawWave(canvas, color);
+        // Fencer: 2연타는 'slash'보다, 빠르게 근접·돌진 찌르기·백스텝·간 보기는 일반 돌진·순간이동 판정보다 먼저 본다.
+        if (kind.Contains("slashcombo")) DrawSlashCombo(canvas, color);
+        else if (kind.Contains("dashin")) DrawDashIn(canvas, color);
+        else if (kind.Contains("lunge")) DrawLunge(canvas, color);
+        else if (kind.Contains("backstep")) DrawBackstep(canvas, color);
+        else if (kind.Contains("stalk")) DrawStalk(canvas, color);
+        else if (kind.Contains("eruption")) DrawWave(canvas, color);
         else if (kind.Contains("mortar") || kind.Contains("barrage")) DrawBomb(canvas, color);
         else if (kind.Contains("breach")) DrawBurrow(canvas, color);
         // Driller: 땅파기는 'jump'·'patrol'보다, 드릴 발사는 'shot'보다 먼저 판정한다.
@@ -275,6 +281,68 @@ public static class EnemyBalanceVisuals
         c.Line(new Vector2(41, 26), new Vector2(41, 40), 2.5f, color);
         c.Line(new Vector2(45, 29), new Vector2(47, 36), 1.4f, color);
         c.Line(new Vector2(49, 30.5f), new Vector2(51, 35.5f), 1.4f, color);
+    }
+
+    // 칼끝을 앞(오른쪽 위)으로 겨눈 검과, 그 아래 앞뒤로 오가는 스텝 화살표(거리를 두고 간을 본다).
+    private static void DrawStalk(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .6f);
+        c.Line(new Vector2(20, 30), new Vector2(46, 50), 4f, color);
+        c.Line(new Vector2(15, 38), new Vector2(25, 23), 3f, color);
+        c.Line(new Vector2(20, 30), new Vector2(13, 25), 3f, color);
+        Arrow(c, new Vector2(29, 13), new Vector2(13, 13), faint, 2.5f);
+        Arrow(c, new Vector2(35, 13), new Vector2(51, 13), faint, 2.5f);
+    }
+
+    // 위에서 앞으로 내려베는 큰 호와, 이어서 아래에서 위로 올려베는 작은 호(두 번 벤다).
+    private static void DrawSlashCombo(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .6f);
+        c.Arc(new Vector2(28, 30), 22, -25, 120, 3f, color);
+        c.Arc(new Vector2(34, 30), 13, -60, 75, 2.5f, faint);
+        c.Line(new Vector2(24, 26), new Vector2(46, 14), 4f, color);
+        c.Line(new Vector2(22, 20), new Vector2(27, 31), 3f, color);
+        c.Disc(new Vector2(52, 48), 2.6f, color);
+        c.Disc(new Vector2(52, 39), 2.6f, color);
+    }
+
+    // 칼끝을 정면으로 눕힌 검과 뒤쪽 속도선(멀리서 돌진해 찌른다).
+    private static void DrawLunge(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .55f);
+        c.Line(new Vector2(22, 33), new Vector2(54, 33), 4f, color);
+        c.Line(new Vector2(22, 24), new Vector2(22, 42), 3f, color);
+        c.Line(new Vector2(22, 33), new Vector2(15, 33), 3f, color);
+        c.Line(new Vector2(54, 33), new Vector2(47, 38), 2.5f, color);
+        c.Line(new Vector2(54, 33), new Vector2(47, 28), 2.5f, color);
+        c.Line(new Vector2(5, 23), new Vector2(16, 23), 2f, faint);
+        c.Line(new Vector2(3, 43), new Vector2(14, 43), 2f, faint);
+        c.Line(new Vector2(7, 33), new Vector2(12, 33), 2f, faint);
+    }
+
+    // 앞 위로 겨눈 광선검과 앞으로 겹친 화살 머리 두 개(빠르게 파고든다). 눕힌 검(돌진 찌르기)·뒤 화살표(백스텝)와 구별된다.
+    private static void DrawDashIn(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .55f);
+        c.Line(new Vector2(13, 22), new Vector2(38, 40), 4f, color);
+        c.Line(new Vector2(8, 18.5f), new Vector2(13, 22), 5f, color);
+        for (int i = 0; i < 2; i++)
+        {
+            float x = 36 + i * 9;
+            var tone = i == 0 ? faint : color;
+            c.Line(new Vector2(x, 27), new Vector2(x + 8, 18), 3f, tone);
+            c.Line(new Vector2(x + 8, 18), new Vector2(x, 9), 3f, tone);
+        }
+    }
+
+    // 앞으로 겨눈 검과 뒤로 향한 화살표, 앞쪽으로 뿜는 역추진(붙으면 빠르게 물러난다).
+    private static void DrawBackstep(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .55f);
+        c.Line(new Vector2(30, 40), new Vector2(52, 47), 3.5f, color);
+        c.Line(new Vector2(27, 46), new Vector2(33, 34), 2.5f, color);
+        Arrow(c, new Vector2(36, 19), new Vector2(9, 19), color, 3.5f);
+        for (int i = 0; i < 3; i++) c.Disc(new Vector2(42 + i * 5, 17 + (i % 2) * 4), 1.7f, faint);
     }
 
     private static void DrawShot(IconCanvas c, Color color)
