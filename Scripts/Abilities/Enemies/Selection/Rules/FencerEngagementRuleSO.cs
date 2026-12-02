@@ -39,6 +39,9 @@ public class FencerCombo
 //   (이후 단계는 쿨타임을 무시하고 잇는다).
 // - 간 보기 실행 중(자리 넘김 확인)에는 너무 가까울 때와 멀 때(돌진 거리)만 조합으로 넘긴다. 중간 거리 조합은 간 보기를 마친 뒤 고른다.
 // - 조합이 끝나면 간 보기로 돌아간다(그때 너무 가까우면 가까운 조합을 바로 고른다).
+// - 비행형(SkyFencer, 2026-12-02)은 같은 규칙을 패턴 키·거리·조합만 바꿔 쓰고, 두 선택 기능을 켠다(지상 펜서는 기본값 꺼짐이라 동작이 같다).
+//   무리 감지(useFlockDetection): Drone처럼 EnemyFlockMember의 감지(생성 자리 기준 거리, 던전 즉시 교전·무리 공유)로 전투에 들어가고 순찰로 돌아가지 않는다.
+//   대각선 돌진(diagonalLunge): 돌진 찌르기로 시작할 조건을 플레이어 쪽 직선(거리·각도·지형)으로 본다.
 [CreateAssetMenu(menuName = "Enemy/Ai Pattern Rules/Fencer Engagement Rule")]
 public class FencerEngagementRuleSO : AiPatternRuleSO
 {
@@ -74,6 +77,13 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     [Tooltip("돌진 경로를 확인하는 높이(적 중심 기준, 칸)입니다. 이 높이에서 플레이어 쪽 수평 광선이 막히면 돌진으로 시작하지 않습니다.")]
     [SerializeField] private float lungeLineOffsetY;
 
+    [Header("Flight (Sky Fencer)")]
+    [Tooltip("켜면 비행 적처럼 무리 감지(EnemyFlockMember — 생성 자리 기준 감지 거리, 던전 즉시 교전·무리 감지 공유)로 전투에 들어가고, 한 번 감지하면 순찰로 돌아가지 않습니다. 끄면 위 감지·해제 범위(지상 펜서)를 씁니다.")]
+    [SerializeField] private bool useFlockDetection;
+    [Tooltip("켜면 돌진 찌르기로 시작할 조건을 플레이어 쪽 대각선으로 봅니다: 직선 거리 ≤ lungeMaxDistanceX, 수평 기준 각도 ≤ lungeMaxAngle, 그 직선이 지형에 막히지 않음. 끄면 수평 광선(지상 펜서)입니다.")]
+    [SerializeField] private bool diagonalLunge;
+    [SerializeField, Range(0f, 89f)] private float lungeMaxAngle = 65f;
+
     [Header("Combos")]
     [Tooltip("공격 조합 목록입니다. 거리가 맞고 첫 단계가 준비된 조합 중에서 무게로 고릅니다.")]
     [SerializeField] private List<FencerCombo> combos = DefaultCombos();
@@ -85,6 +95,9 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     public float TooCloseDistanceX => tooCloseDistanceX;
     public float FarDistanceX => farDistanceX;
     public float LungeMaxDistanceX => lungeMaxDistanceX;
+    public bool UseFlockDetection => useFlockDetection;
+    public bool DiagonalLunge => diagonalLunge;
+    public float LungeMaxAngle => lungeMaxAngle;
     public IReadOnlyList<FencerCombo> Combos => combos;
 
     /// <summary>기본 조합(가까움 0~1.8칸, 중간 1.8~5.6칸, 멀리 5.6~9.5칸).</summary>
@@ -107,6 +120,9 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
 
     /// <summary>조합 목록을 기본값으로 되돌린다(생성 도구가 overwrite일 때 쓴다).</summary>
     public void ResetCombosToDefault() => combos = DefaultCombos();
+
+    /// <summary>조합 목록을 바꾼다(비행형 생성 도구가 overwrite일 때 쓴다).</summary>
+    public void SetCombos(List<FencerCombo> list) => combos = list ?? new List<FencerCombo>();
 
     public override bool CanHandle(AiPatternContext context, AiAbility candidate)
     {
@@ -131,9 +147,13 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
 
         bool hasPlayer = player != null && player.gameObject.activeInHierarchy;
         Vector2 delta = hasPlayer ? (Vector2)(player.position - controller.transform.position) : Vector2.zero;
-        bool engaged = hasPlayer && (inCombat
-            ? Mathf.Abs(delta.x) <= disengageDistanceX && Mathf.Abs(delta.y) <= disengageDistanceY
-            : IsDetected(controller, delta));
+        bool engaged;
+        if (useFlockDetection && hasPlayer && controller.TryGetComponent(out EnemyFlockMember member))
+            engaged = member.TryDetectPlayer(player.position);
+        else
+            engaged = hasPlayer && (inCombat
+                ? Mathf.Abs(delta.x) <= disengageDistanceX && Mathf.Abs(delta.y) <= disengageDistanceY
+                : IsDetected(controller, delta));
         if (!engaged)
         {
             if (runner != null) runner.Clear();
@@ -229,11 +249,26 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     /// <summary>돌진 찌르기로 시작할 수 있는 거리·높이·경로인지.</summary>
     public bool IsLungeWindow(EnemyController controller, Vector2 delta)
     {
+        if (diagonalLunge) return IsDiagonalLungeWindow(controller, delta);
         float distanceX = Mathf.Abs(delta.x);
         if (distanceX > lungeMaxDistanceX || Mathf.Abs(delta.y) > lungeMaxDeltaY) return false;
         if (controller.Motor == null || distanceX < .0001f) return true;
         Vector2 line = (Vector2)controller.transform.position + Vector2.up * lungeLineOffsetY;
         return controller.Motor.RaycastEnvironment(line, delta.x > 0f ? Vector2.right : Vector2.left, distanceX).collider == null;
+    }
+
+    // 비행형: 플레이어까지 직선 거리·수평 기준 각도·그 직선의 지형을 본다(모터 광선 1회).
+    private bool IsDiagonalLungeWindow(EnemyController controller, Vector2 delta)
+    {
+        float distance = delta.magnitude;
+        if (distance > lungeMaxDistanceX) return false;
+        if (distance < .0001f) return true;
+        if (Mathf.Atan2(Mathf.Abs(delta.y), Mathf.Abs(delta.x)) * Mathf.Rad2Deg > lungeMaxAngle) return false;
+        if (controller.Motor == null) return true;
+        Vector2 line = (Vector2)controller.transform.position + Vector2.up * lungeLineOffsetY;
+        Vector2 toPlayer = (Vector2)controller.transform.position + delta - line;
+        float length = toPlayer.magnitude;
+        return length < .0001f || controller.Motor.RaycastEnvironment(line, toPlayer / length, length).collider == null;
     }
 
     private bool IsCombatKey(string key)

@@ -20,6 +20,9 @@ using UnityEngine;
 // Model 아래 표시 노드만 움직인다. 본체·부품의 Scale은 바꾸지 않는다.
 // - 이동 구간 제한: 패턴이 정한 이동 구간(LimitTravel)을 고정 틱마다 넘지 않게 Velocity.x만 줄인다. 실행 순서 -50이라
 //   CharacterController2D.FixedUpdate(모터 이동)보다 먼저 돈다(Jumper TumblePatrol과 같은 방식). 위치는 직접 바꾸지 않는다.
+//   비행형(SkyFencer)은 LimitTravel2D로 정한 방향의 속도 성분만 같은 방식으로 줄인다.
+// - 비행형(SkyFencer, 2026-12-02): 기본 자세의 큰 검 각도(restBladeAngle — 칼끝을 아래로 늘어뜨림)와 월드 방향 겨눔(BladeWorldAim — 기울어진
+//   몸에서도 칼이 대각선 돌진 방향을 가리킴)을 쓴다. 지상 펜서는 기본값(0·꺼짐)이라 동작이 같다.
 // 실행 순서 -50: LateUpdate도 EnemySwingTrail(100)·FixedMotionPresentation(99)·외곽 대비 선(300)보다 먼저 같은 프레임 자세를 쓴다.
 [DefaultExecutionOrder(-50)]
 public sealed class FencerRig : MonoBehaviour
@@ -83,6 +86,8 @@ public sealed class FencerRig : MonoBehaviour
     [SerializeField, Min(.1f)] private float bladeLengthReturn = 6f;
     [Tooltip("3D 모드가 아닐 때 팔 각도가 목표(기본 0)로 돌아오는 빠르기(1/초, 지수 감쇠)입니다.")]
     [SerializeField, Min(.1f)] private float armReturn = 12f;
+    [Tooltip("기본 자세(겨눔 없음)의 큰 검 각도(도)입니다. 0 = 칼끝 위(지상 펜서). 비행형은 칼끝을 아래로 늘어뜨립니다(예: -150).")]
+    [SerializeField] private float restBladeAngle;
 
     [Header("Small Swords (carousel)")]
     [Tooltip("순찰·대기 공전 속도(도/초)입니다. 패턴이 OrbitSpeed를 주면 그 값을 쓴다.")]
@@ -128,6 +133,15 @@ public sealed class FencerRig : MonoBehaviour
     public float ArmTarget { get; set; }
     /// <summary>이동 속도에 따른 기울기 배율(0~1). 베는 동안 줄여 긴 칼끝이 기울기로 바닥까지 내려가지 않게 한다.</summary>
     public float LeanScale { get; set; } = 1f;
+    /// <summary>
+    /// 부유 흔들림(위아래 떠 있음·진자 흔들림) 배율 목표(0~1). 실제 배율은 HoverFadeTime초에 걸쳐 따라간다.
+    /// 비행형 대각선 찌르기는 겨눔부터 0으로 두어 기체가 자세를 고정한 채 계획한 경로(HandWorldAtPose)대로 찌른다.
+    /// </summary>
+    public float HoverScale { get; set; } = 1f;
+    /// <summary>true면 큰 검이 월드 방향(BladeWorldDirection)을 가리키도록 바라보는 방향·몸 기울기를 빼서 각도를 정한다(3D 모드가 아닐 때, 비행형 대각선 찌르기).</summary>
+    public bool BladeWorldAim { get; set; }
+    /// <summary>BladeWorldAim일 때 큰 검이 가리킬 월드 방향.</summary>
+    public Vector2 BladeWorldDirection { get; set; } = Vector2.right;
 
     // ---- 상태(읽기 전용)
     public float BladeAngle { get; private set; }
@@ -138,6 +152,10 @@ public sealed class FencerRig : MonoBehaviour
     /// <summary>지금 팔(어깨 관절) 각도(도).</summary>
     public float ArmAngle { get; private set; }
     public float Lean { get; private set; }
+    /// <summary>마지막으로 적용한 몸(Rig 노드) 기울기(도): 속도 기울기 + 진자 흔들림 + ExtraLean.</summary>
+    public float Tilt { get; private set; }
+    /// <summary>기본 자세의 큰 검 각도(도).</summary>
+    public float RestBladeAngle => restBladeAngle;
     public float OrbitAngle { get; private set; }
     public float CurrentOrbitSpeed => currentOrbitSpeed;
     public bool InCombat { get; private set; }
@@ -176,6 +194,9 @@ public sealed class FencerRig : MonoBehaviour
 
     private float leanVelocity, bladeVelocity, currentOrbitSpeed;
     private float bobPhase, swayPhase;
+    // 부유 흔들림의 실제 배율(HoverScale을 따라간다)
+    private float hoverScale = 1f;
+    private const float HoverFadeTime = .25f;
     private AiBrain brain;
     private EnemyHealth health;
     private bool swingEmitting;
@@ -187,10 +208,11 @@ public sealed class FencerRig : MonoBehaviour
     private SpriteRenderer[] bladeRenderers = new SpriteRenderer[0];
     private int[] bladeBaseOrders = new int[0];
     private bool bladeFrontApplied;
-    // 이동 구간 제한
-    private bool travelLimited;
+    // 이동 구간 제한(travel2D면 travelFrom2D에서 travelAxis2D 방향 성분만 제한)
+    private bool travelLimited, travel2D;
     private float travelFromX, travelDistance;
     private int travelDirection = 1;
+    private Vector2 travelFrom2D, travelAxis2D = Vector2.right;
 
     public bool TravelLimited => travelLimited;
     /// <summary>검증용: 피격 출렁임을 받은 횟수.</summary>
@@ -240,8 +262,9 @@ public sealed class FencerRig : MonoBehaviour
     private void OnEnable()
     {
         ResetPose();
+        hoverScale = 1f;
         swingEmitting = false;
-        BladeAngle = 0f;
+        BladeAngle = restBladeAngle;
         BladeLength = 1f;
         BladeInFront = false;
         ArmAngle = 0f;
@@ -275,14 +298,16 @@ public sealed class FencerRig : MonoBehaviour
     /// <summary>기본 자세(겨눔 없음·공전·부유)로 목표를 되돌린다. 현재 각도는 스프링으로 따라온다.</summary>
     public void ResetPose()
     {
-        BladeTarget = 0f;
+        BladeTarget = restBladeAngle;
         BladeDirect = false;
+        BladeWorldAim = false;
         OrbitSpeed = -1f;
         BodyOffset = Vector2.zero;
         ExtraLean = 0f;
         JetBoost = 0f;
         ThrustEmitting = false;
         LeanScale = 1f;
+        HoverScale = 1f;
         Blade3D = false;
         ArmTarget = 0f;
         travelLimited = false;
@@ -293,8 +318,19 @@ public sealed class FencerRig : MonoBehaviour
     public void LimitTravel(float fromX, int direction, float distance)
     {
         travelLimited = true;
+        travel2D = false;
         travelFromX = fromX;
         travelDirection = direction >= 0 ? 1 : -1;
+        travelDistance = Mathf.Max(0f, distance);
+    }
+
+    /// <summary>비행형: from에서 direction 쪽으로 distance칸까지만 움직이게 한다. 고정 틱마다 그 방향 속도 성분이 남은 거리를 넘지 않게 줄인다.</summary>
+    public void LimitTravel2D(Vector2 from, Vector2 direction, float distance)
+    {
+        travelLimited = true;
+        travel2D = true;
+        travelFrom2D = from;
+        travelAxis2D = direction.sqrMagnitude > 1e-8f ? direction.normalized : Vector2.right;
         travelDistance = Mathf.Max(0f, distance);
     }
 
@@ -304,6 +340,14 @@ public sealed class FencerRig : MonoBehaviour
     private void FixedUpdate()
     {
         if (!travelLimited || controller == null) return;
+        if (travel2D)
+        {
+            float progress = Vector2.Dot((Vector2)transform.position - travelFrom2D, travelAxis2D);
+            float allowed2D = Mathf.Max(0f, travelDistance - progress) / Time.fixedDeltaTime;
+            float along2D = Vector2.Dot(controller.Velocity, travelAxis2D);
+            if (along2D > allowed2D) controller.Velocity -= travelAxis2D * (along2D - allowed2D);
+            return;
+        }
         float done = (transform.position.x - travelFromX) * travelDirection;
         float allowed = Mathf.Max(0f, travelDistance - done) / Time.fixedDeltaTime;
         float along = controller.Velocity.x * travelDirection;
@@ -340,7 +384,7 @@ public sealed class FencerRig : MonoBehaviour
         // 전투 상태는 패턴이 실행 중일 때만 갱신한다. 패턴이 끝나고 다음 패턴을 고르기 전 프레임에는 직전 상태를 유지해,
         // 간 보기가 '순찰에서 막 들어왔는지'를 바르게 판단한다(전투 중 다시 시작한 간 보기는 태세 소리를 내지 않는다).
         var current = brain != null ? brain.current : null;
-        if (current != null && current.IsRunning) InCombat = !(current is GroundPatrolAbility);
+        if (current != null && current.IsRunning) InCombat = !(current is GroundPatrolAbility) && !(current is SkyFencerPatrolAbility);
         Step(dt);
         ApplyPose();
         UpdateTrail();
@@ -356,6 +400,7 @@ public sealed class FencerRig : MonoBehaviour
         float orbitGoal = OrbitSpeed >= 0f ? OrbitSpeed : idleOrbitSpeed;
         currentOrbitSpeed = Mathf.Lerp(currentOrbitSpeed, orbitGoal, 1f - Mathf.Exp(-orbitSpeedResponse * dt));
         OrbitAngle = Mathf.Repeat(OrbitAngle + currentOrbitSpeed * dt, 360f);
+        hoverScale = Mathf.MoveTowards(hoverScale, Mathf.Clamp01(HoverScale), dt / HoverFadeTime);
 
         int steps = Mathf.Max(1, Mathf.CeilToInt(dt / .016f));
         float h = dt / steps;
@@ -391,12 +436,20 @@ public sealed class FencerRig : MonoBehaviour
         if (rig != null)
         {
             float time = Time.time;
-            float bob = bobAmplitude * Mathf.Sin(time * Mathf.PI * 2f / bobPeriod + bobPhase);
+            float bob = bobAmplitude * hoverScale * Mathf.Sin(time * Mathf.PI * 2f / bobPeriod + bobPhase);
             // 이동·공격 중에는 진자 흔들림을 줄인다(기울기 스프링이 움직임을 맡는다).
-            float calm = Mathf.Clamp01(1f - Mathf.Abs(Lean) / 6f) * (InCombat ? .5f : 1f);
+            float calm = Mathf.Clamp01(1f - Mathf.Abs(Lean) / 6f) * (InCombat ? .5f : 1f) * hoverScale;
             float sway = swayDegrees * calm * Mathf.Sin(time * Mathf.PI * 2f / swayPeriod + swayPhase);
             rig.localPosition = new Vector3(corePosition.x + BodyOffset.x, corePosition.y + bob + BodyOffset.y, 0f);
-            rig.localRotation = Quaternion.Euler(0f, 0f, Lean + sway + ExtraLean);
+            Tilt = Lean + sway + ExtraLean;
+            rig.localRotation = Quaternion.Euler(0f, 0f, Tilt);
+        }
+        // 월드 방향 겨눔: 화면에 그 방향이 되도록 좌우 반전·몸 기울기를 뺀 각도로 둔다(BladeLocalDirection(A + Tilt)가 반전 전 방향).
+        if (BladeWorldAim && !Blade3D)
+        {
+            Vector2 aim = BladeWorldDirection.sqrMagnitude > 1e-8f ? BladeWorldDirection.normalized : Vector2.right;
+            BladeAngle = BladeTarget = Mathf.Atan2(-aim.x * Facing, aim.y) * Mathf.Rad2Deg - Tilt;
+            bladeVelocity = 0f;
         }
         if (arm != null)
         {
@@ -523,6 +576,17 @@ public sealed class FencerRig : MonoBehaviour
 
     /// <summary>Model 좌표(코어 원점, 오른쪽을 볼 때)의 점을 월드로 바꾼다. 좌우 반전·기울기·부유를 포함한다.</summary>
     public Vector2 ModelPoint(Vector2 local) => model != null ? (Vector2)model.TransformPoint(local) : (Vector2)transform.position + local;
+
+    /// <summary>
+    /// 몸 기울기 tilt(도)·몸 오프셋 bodyOffset일 때 기본 팔 자세 손의 월드 위치(위아래 떠 있음·흔들림 제외).
+    /// 비행형 대각선 찌르기가 실행 자세(기수를 숙인 몸)로 경로를 미리 잴 때 쓴다.
+    /// </summary>
+    public Vector2 HandWorldAtPose(float tilt, Vector2 bodyOffset)
+    {
+        float rad = tilt * Mathf.Deg2Rad, cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
+        Vector2 local = corePosition + bodyOffset + new Vector2(handPosition.x * cos - handPosition.y * sin, handPosition.x * sin + handPosition.y * cos);
+        return (Vector2)transform.position + new Vector2(local.x * Facing, local.y);
+    }
 
     /// <summary>큰 검 위의 점(손에서 칼끝 쪽으로 distance칸, Model 좌표 기준 방향 angle)을 월드로 바꾼다.</summary>
     public Vector2 BladePoint(float angle, float distance) => ModelPoint(HandLocal + BladeLocalDirection(angle) * distance);

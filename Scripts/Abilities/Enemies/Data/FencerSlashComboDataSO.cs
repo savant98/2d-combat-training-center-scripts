@@ -53,7 +53,8 @@ public class FencerSlashComboDataSO : EnemyAbilityDataSO
     [Min(0f)] public float stopDistance = 2f;
     [Tooltip("1타 전진 거리의 최소·최대(칸)입니다.")]
     [Min(0f)] public float minAdvance = .2f;
-    [Min(0f)] public float maxAdvance = 3.4f;
+    // 2026-12-03 사용자 요청: 1타 이동 범위를 줄였다(최대 3.4 → 1.2칸).
+    [Min(0f)] public float maxAdvance = 1.2f;
     [Tooltip("2타 동안 더 나아가는 거리(칸)입니다.")]
     [Min(0f)] public float cut2Advance = .35f;
     [Min(0f)] public float ledgeLookAhead = .1f;
