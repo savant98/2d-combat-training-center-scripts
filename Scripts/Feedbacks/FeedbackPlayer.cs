@@ -252,26 +252,29 @@ public class FeedbackPlayer : MonoBehaviour
             StartCoroutine(ReturnWhenFinished(prefab, obj, data.lifeTime));
         }
 
+        // 9차(2026-12-03): 위치 기반 음소거 자리(Player가 보지 않는 연구소 서버 홀 등)면 소리와 화면 흔들림, 히트스톱, 화면 효과를 내지 않는다.
+        bool worldMuted = SoundManager.IsWorldMuted(pos);
+
         // Sound
         var sound = soundOverride ?? data.sound;
-        if (sound != null && sound.clip != null)
+        if (!worldMuted && sound != null && sound.clip != null)
             SoundManager.Instance?.PlaySound(sound, pos);
 
         // Shake
-        if (data.shakeIntensity > 0f)
+        if (!worldMuted && data.shakeIntensity > 0f)
         {
             RequestShake(data.shakeIntensity, pos, data.shakeDuration);
         }
 
         // Time
-        if (data.useHitStop)
+        if (!worldMuted && data.useHitStop)
         {
             if (GameTimeController.Instance != null)
                 GameTimeController.Instance.PlayHitStop(data.hitStopScale, data.hitStopDuration);
         }
 
         // PostProcessing
-        if (data.postFX != null)
+        if (!worldMuted && data.postFX != null)
         {
             StartCoroutine(PlayPostProcessing(data.postFX));
         }

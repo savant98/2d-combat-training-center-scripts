@@ -38,7 +38,12 @@ public class ParabolicDashAbility : AiAbility
             controller.OnLanded -= HandleCenterLanding;
             controller.OnLanded += HandleCenterLanding;
         }
-        else playerPos = GameManager.Instance.Player.transform.position;
+        else
+        {
+            // 서버 방어 습격 적은 재정의 대상(서버)을 향해 뛴다.
+            var aim = EnemyTargeting.TargetOf(controller);
+            playerPos = aim != null ? aim.position : transform.position;
+        }
         controller.FacingUpdate(playerPos.x - transform.position.x > 0 ? 1 : -1);
     }
     protected override void OnExecuteStart()

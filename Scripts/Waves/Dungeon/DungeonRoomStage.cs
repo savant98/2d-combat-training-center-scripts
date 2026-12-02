@@ -130,6 +130,73 @@ public sealed class DungeonRoomStage
     /// <summary>Prop이 부서졌다(방 id, 방 데이터 props 번호).</summary>
     public event Action<int, int> PropBroken;
 
+    /// <summary>
+    /// 연구소 상시 서버 홀(2026-11-30): 이 무대가 방 셀을 바꿀 때(ShowRoom) 함께 켜 둘 셀(다른 무대가 세워 둔 서버 홀). null이면 기존 그대로.
+    /// 서버 홀은 원점, 다른 방은 원격 오프셋에 서므로 두 셀 묶음은 겹치지 않는다.
+    /// </summary>
+    public WaveMapCell[] PinnedCells
+    {
+        get => pinnedCells;
+        set { pinnedCells = value; pinnedUnions.Clear(); }
+    }
+    private WaveMapCell[] pinnedCells;
+    private readonly Dictionary<int, WaveMapCell[]> pinnedUnions = new Dictionary<int, WaveMapCell[]>();
+
+    // 방 셀 + 늘 켜 둘 셀(방마다 한 번 합쳐 둔다).
+    private WaveMapCell[] CellsFor(DungeonRoomData room)
+    {
+        if (pinnedCells == null || pinnedCells.Length == 0) return room.cells;
+        if (pinnedUnions.TryGetValue(room.Id, out var cached) && cached != null) return cached;
+        var union = new WaveMapCell[room.cells.Length + pinnedCells.Length];
+        Array.Copy(room.cells, union, room.cells.Length);
+        Array.Copy(pinnedCells, 0, union, room.cells.Length, pinnedCells.Length);
+        pinnedUnions[room.Id] = union;
+        return union;
+    }
+
+    /// <summary>지금 세운 방의 배경 요청을 다시 보낸다(상시 서버 홀로 돌아왔을 때 — 다른 방이 바꿔 둔 배경을 되돌린다).</summary>
+    public void ReapplyBackdrop()
+    {
+        if (Room != null) ApplyBackdrop(Room);
+    }
+
+    /// <summary>방 데이터 props 번호로 세운 Prop의 GameObject(없거나 풀로 돌아갔으면 null).</summary>
+    public GameObject PropObject(int propIndex)
+    {
+        foreach (var placed in props)
+        {
+            if (placed.index != propIndex) continue;
+            if (placed.entity != null) return placed.entity.isActiveAndEnabled && placed.entity.PoolLease == placed.lease ? placed.entity.gameObject : null;
+            return placed.loose;
+        }
+        return null;
+    }
+
+    /// <summary>세운 Prop(살아 있는 것)에서 T 컴포넌트를 모두 모은다(results는 비우지 않고 더한다). 서버 코어·격리 해치·수신기 찾기용.</summary>
+    public void FindInProps<T>(List<T> results) where T : class
+    {
+        foreach (var placed in props)
+        {
+            GameObject go = placed.entity != null
+                ? (placed.entity.isActiveAndEnabled && placed.entity.PoolLease == placed.lease ? placed.entity.gameObject : null)
+                : placed.loose;
+            if (go == null) continue;
+            foreach (var found in go.GetComponentsInChildren<T>(true)) if (found != null) results.Add(found);
+        }
+    }
+
+    /// <summary>T 컴포넌트를 가진 세운 Prop의 방 데이터 props 번호(없으면 -1).</summary>
+    public int PropIndexOf(Component component)
+    {
+        if (component == null) return -1;
+        foreach (var placed in props)
+        {
+            GameObject go = placed.entity != null ? placed.entity.gameObject : placed.loose;
+            if (go != null && component.transform.IsChildOf(go.transform)) return placed.index;
+        }
+        return -1;
+    }
+
     /// <param name="terrain">셀을 바꿀 지형(없으면 셀 교체를 건너뛴다).</param>
     /// <param name="origin">Wave 생성 기준점의 월드 위치(spawnRoot.position).</param>
     /// <param name="looseParent">풀 개체가 아닌 Prop을 둘 부모(방 내용이 없어질 때 함께 없어진다).</param>
@@ -161,7 +228,7 @@ public sealed class DungeonRoomStage
         if (room == null) return;
         Room = room;
         State = state;
-        if (showCells && terrain != null) terrain.ShowRoom(room.cells, roomPoint);
+        if (showCells && terrain != null) terrain.ShowRoom(CellsFor(room), roomPoint);
         // 셀을 바꾼 직후(관 통과 덮개 아래) 방 배경을 맞춘다. 연결 공간은 ShowRoom이 방금 다시 찾았다.
         ApplyBackdrop(room);
         var at = origin();
@@ -475,7 +542,7 @@ public sealed class DungeonRoomStage
         State = held.state;
         if (showCells && Room != null)
         {
-            if (terrain != null) terrain.ShowRoom(Room.cells, roomPoint);
+            if (terrain != null) terrain.ShowRoom(CellsFor(Room), roomPoint);
             ApplyBackdrop(Room);
         }
         else

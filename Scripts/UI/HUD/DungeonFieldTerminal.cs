@@ -35,6 +35,16 @@ using UnityEngine.InputSystem;
 ///   열림 연출이 끝나고 닫는 중이 아닐 때만 DeviceRoot·ScreenClip CanvasGroup의 blocksRaycasts를 켠다(Prefab 값은 false). 닫힐 때·비활성 때 끌기·hover를 초기화한다.
 ///   바닥줄 '[TAB] 닫기  [방향키/드래그] 이동  [휠] 확대/축소  [Z] 현재 방'(가운뎃점 대신 '/'). 기존 키보드(방향키·Z·Tab·Esc)는 그대로다.
 ///   V6: 정보 판은 계기판형 DungeonTerminalStatusPanel에 맡긴다(Refresh·PlayIntro·Advance 위임). 패널이 없는 옛 Prefab이면 3~4차 글자 경로를 그대로 쓴다.
+/// - 연구소(2026-11-30, optical-lab DESIGN §6-3): 원본이 선택 인터페이스 <see cref="IDungeonServerSource"/>도 구현하고 서버가 있으면(HasServer) 선택지 'CCTV'를 연다.
+///   지도 판 머리줄의 CCTV 칩(<see cref="DungeonCctvView"/> — 메뉴에서 구역 지도 위 ↑로 고르거나 클릭)으로 <see cref="TerminalState.Cctv"/>에 들어가면 지도 판 자리에
+///   서버 홀 CCTV 화면을 덮고(머리줄 제목 '서버 홀 CCTV', 지도 조작 버튼 숨김·무시), ESC나 칩 다시 클릭으로 메뉴(구역 지도)에 돌아온다.
+///   단말기를 열 때와 CCTV로 바꿀 때 원본 RequestCctvFrame()을 부른다(열면 게임이 멈추므로 영상은 그 순간 장면). 연출 시계는 실제 시간이고, 레이 판정은 칩 hit Image만 켠다.
+///   서버가 없는 던전(전투훈련)·일반 Wave에서는 칩이 숨고 메뉴 이동·키·마우스 동작은 이전과 같다.
+/// - 연구소 3차(2026-12-01, DESIGN_V3 §6 — 사용자 3차 지적 6 '지금은 버튼 위치 찾기가 힘들어'): CCTV 버튼을 지도 머리줄 칩에서 정보 판 아래 재시작·포기 줄로 옮겼다
+///   (같은 ActionButton 모양·높이·글자 크기, 서버가 있는 던전에서만 보임). 줄 배치는 서버가 있으면 [CCTV 130][WAVE 재시작 163][훈련 포기 163](간격 8),
+///   없으면 지금처럼 [재시작 230][포기 230](간격 12) — x 20..492(<see cref="LayoutActionRow"/>). 키보드 가로 순서 = 구역 지도 → CCTV → 재시작 → 포기,
+///   구역 지도에서 ↓ = 줄 첫 칸(CCTV — 없으면 재시작), 줄에서 ↑ = 구역 지도. CCTV 화면이면 버튼 글자 '구역 지도' + 지도 아이콘(누르면 지도로).
+///   마우스는 DungeonFieldTerminalPointer Role.Cctv. 범례: 송신기·수신기 칸 삭제, 원격 콘솔 칸(연구소에서만), 텔레포트 칸은 연구소에도 보인다(3차 텔레포트).
 /// Prefab(Assets/Resources/UI/DungeonFieldTerminal.prefab)은 tools/Unity/DungeonFieldTerminalSetup.cs가 만든다.
 /// </summary>
 [DisallowMultipleComponent]
@@ -50,6 +60,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         Menu = 0,
         MapDetail = 1,
         ConfirmPopup = 2,
+        /// <summary>연구소: 지도 판 자리에 서버 홀 CCTV 화면(서버가 있을 때만).</summary>
+        Cctv = 3,
     }
 
     /// <summary>하단 동작 버튼 키보드 선택 항목(던전: 상세 맵·재시작·포기, 일반 Wave: 재시작·포기).</summary>
@@ -58,6 +70,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         Map = 0,
         Restart = 1,
         GiveUp = 2,
+        /// <summary>연구소: 지도 판 머리줄 CCTV 칩(서버가 있을 때만 — 구역 지도에서 ↑).</summary>
+        Cctv = 3,
     }
 
     /// <summary>확인 팝업 대상 동작.</summary>
@@ -172,6 +186,21 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     [SerializeField] private string exitWhereLabel = "시작 방";
     [SerializeField] private string leverLabel = "레버";
 
+    [Header("연구소 CCTV(서버가 있을 때만 — 비어 있으면 없음)")]
+    [SerializeField] private DungeonCctvView cctvView;
+    [Tooltip("지도 판 머리줄 제목 글자(구역 지도 ↔ CCTV 제목)")]
+    [SerializeField] private TMP_Text mapTitleText;
+    [SerializeField] private string mapTitle = "구역 지도";
+    [SerializeField] private string cctvTitle = "서버 홀 CCTV";
+    [SerializeField] private string cctvFooter = "[TAB] 닫기  [ESC] 메뉴";
+    [Tooltip("연구소 3차: 재시작·포기 줄 왼쪽의 CCTV 버튼(같은 ActionButton 모양 — 서버가 있을 때만 보임)")]
+    [SerializeField] private RectTransform cctvButtonRoot;
+    [SerializeField] private DungeonTerminalGaugeGraphic cctvButtonGraphic;
+    [SerializeField] private TMP_Text cctvButtonLabel;
+    [Tooltip("CCTV 버튼 글자: 지도일 때 / CCTV 화면일 때(누르면 지도로)")]
+    [SerializeField] private string cctvButtonText = "CCTV";
+    [SerializeField] private string cctvButtonBackText = "구역 지도";
+
     [Header("UI 사운드(기존 Menu 공용 Feedback)")]
     [SerializeField] private FeedbackDataSO openFeedback;
     [SerializeField] private FeedbackDataSO moveFeedback;
@@ -190,6 +219,11 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     private IDungeonExitSource exitSource;
     private IDungeonPlayerHeadingSource headingSource;
     private IWaveTerminalSource waveSource;
+    // 연구소: 서버 원본(CCTV)·칩 hover·원본 변화 알림·머리줄 제목 글자 두 벌(한 번만 만든다)
+    private IDungeonServerSource serverSource;
+    private bool cctvHover, serverChanged, cctvWasAvailable;
+    private string mapTitleShown = "", cctvTitleShown = "";
+    private string cctvButtonShown = "CCTV", cctvButtonBackShown = "";
     private int facing = 1;
     private bool currentLabelVisible;
     private InputAction toggleAction;
@@ -329,6 +363,23 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     public FeedbackDataSO ConfirmFeedback => confirmFeedback;
     public FeedbackDataSO CancelFeedback => cancelFeedback;
     public FeedbackDataSO LastUiFeedback => lastUiFeedback;
+    /// <summary>연구소: 서버 원본(IDungeonServerSource, 없으면 null)·CCTV 화면 부품·머리줄 제목 글자.</summary>
+    public IDungeonServerSource ServerSource => serverSource;
+    public DungeonCctvView CctvView => cctvView;
+    public TMP_Text MapTitleText => mapTitleText;
+    /// <summary>연구소: 지금 CCTV를 쓸 수 있는지(던전 · CCTV 부품 있음 · 서버 있음).</summary>
+    public bool CctvAvailable => !IsWaveMode && cctvView != null && ServerAlive() && serverSource.HasServer;
+    public bool CctvHover => cctvHover;
+    /// <summary>연구소 3차: 재시작·포기 줄의 CCTV 버튼(루트·그래픽·글자).</summary>
+    public RectTransform CctvButtonRoot => cctvButtonRoot;
+    public DungeonTerminalGaugeGraphic CctvButtonGraphic => cctvButtonGraphic;
+    public TMP_Text CctvButtonLabel => cctvButtonLabel;
+    public RectTransform RestartButtonRoot => restartButtonRoot;
+    public RectTransform GiveUpButtonRoot => giveUpButtonRoot;
+    /// <summary>
+    /// 연구소 3차: 정보 판 아래 버튼 줄(x = 정보 판 왼쪽 기준). 버튼 2칸(재시작·포기) = 폭 230·간격 12, 서버가 있으면 3칸(CCTV 130·재시작·포기 163, 간격 8) — 모두 x 20..492.
+    /// </summary>
+    public const float ActionRowLeft = 20f, TwoButtonWidth = 230f, TwoButtonGap = 12f, CctvButtonWidth = 130f, ThreeButtonWidth = 163f, ThreeButtonGap = 8f;
 
     private void Awake() => EnsureInit();
 
@@ -360,6 +411,20 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             currentLabel.text = DungeonUiText.Static(currentLabelText);
             currentLabel.enabled = false;
         }
+        // 연구소: 머리줄 제목 두 벌(구역 지도·CCTV)은 한 번만 만든다. CCTV 화면은 꺼 둔다.
+        mapTitleShown = DungeonUiText.Static(mapTitle);
+        cctvTitleShown = DungeonUiText.Static(cctvTitle);
+        if (mapTitleText != null) mapTitleText.text = mapTitleShown;
+        if (cctvView != null)
+        {
+            cctvView.EnsureInit();
+            cctvView.Hide();
+        }
+        // 연구소 3차: CCTV 버튼 글자 두 벌은 한 번만 만든다(상태가 바뀔 때 할당하지 않게). 버튼은 서버가 있을 때만 켠다.
+        cctvButtonShown = DungeonUiText.Static(cctvButtonText);
+        cctvButtonBackShown = DungeonUiText.Static(cctvButtonBackText);
+        if (cctvButtonLabel != null) cctvButtonLabel.text = cctvButtonShown;
+        if (cctvButtonRoot != null && cctvButtonRoot.gameObject.activeSelf) cctvButtonRoot.gameObject.SetActive(false);
         ApplyPresentation(0f);
         ApplyRaycast();
         if (controlsGraphic != null) controlsGraphic.SetControls(0, 1, -1, false, false);
@@ -406,8 +471,29 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (mapSource is IDungeonThreatSource threats) BindThreat(threats);
         if (mapSource is IDungeonExitSource exits) BindExit(exits);
         if (mapSource is IDungeonPlayerHeadingSource heading) headingSource = heading;
+        if (mapSource is IDungeonServerSource server) BindServer(server);
         MarkDirty();
     }
+
+    /// <summary>연구소: 서버 원본을 연결한다(CCTV — 같은 원본이면 그대로). CCTV 화면 부품에도 넘긴다.</summary>
+    public void BindServer(IDungeonServerSource server)
+    {
+        EnsureInit();
+        if (ReferenceEquals(serverSource, server)) return;
+        if (serverSource != null) serverSource.ServerChanged -= OnServerChanged;
+        serverSource = server;
+        if (serverSource != null) serverSource.ServerChanged += OnServerChanged;
+        if (cctvView != null)
+        {
+            if (serverSource != null) cctvView.Bind(serverSource);
+            else cctvView.Unbind();
+        }
+        serverChanged = true;
+        MarkDirty();
+    }
+
+    // 서버 값·HasServer가 바뀌었다(열려 있으면 다음 Advance에서 CCTV 칩 보임만 다시 맞춘다 — 지도 모델은 다시 만들지 않는다).
+    private void OnServerChanged() => serverChanged = true;
 
     void IDungeonDetailView.Bind(IDungeonDetailSource details) => BindDetail(details);
     void IDungeonObjectiveView.Bind(IDungeonObjectiveSource objectives) => BindObjectives(objectives);
@@ -447,6 +533,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         detailSource = details;
         if (detailSource != null) detailSource.DetailChanged += MarkDirty;
         if (details is IDungeonPlayerHeadingSource heading) headingSource = heading;
+        if (details is IDungeonServerSource server) BindServer(server);
         silhouettes.Clear();
         MarkDirty();
     }
@@ -528,6 +615,9 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         BindObjectives(null);
         if (threatSource != null) threatSource.ThreatChanged -= OnThreatChanged;
         BindExit(null);
+        if (serverSource != null) serverSource.ServerChanged -= OnServerChanged;
+        serverSource = null;
+        if (cctvView != null) cctvView.Unbind();
         if (waveSource != null) waveSource.WaveStateChanged -= MarkDirty;
         source = null;
         detailSource = null;
@@ -601,15 +691,29 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             }
             else
             {
-                if (step.x < 0f) SelectAction((ActionChoice)Mathf.Max((int)ActionChoice.Map, (int)selectedAction - 1));
-                else if (step.x > 0f) SelectAction((ActionChoice)Mathf.Min((int)ActionChoice.GiveUp, (int)selectedAction + 1));
-                else if (step.y < 0f && selectedAction == ActionChoice.Map) SelectAction(ActionChoice.Restart);
+                // 던전 메뉴: 왼쪽 구역 지도 → 정보 판 아래 버튼 줄 [CCTV(연구소 3차 — 서버가 있을 때)] [재시작] [포기].
+                // ←·→ = 그 가로 순서(끝에서 멈춤), 구역 지도에서 ↓ = 줄 첫 칸, 줄에서 ↑ = 구역 지도.
+                if (step.x != 0f) SelectAction(StepAction(selectedAction, step.x > 0f ? 1 : -1));
+                else if (step.y < 0f && selectedAction == ActionChoice.Map) SelectAction(CctvAvailable ? ActionChoice.Cctv : ActionChoice.Restart);
                 else if (step.y > 0f && selectedAction != ActionChoice.Map) SelectAction(ActionChoice.Map);
             }
             return;
         }
+        // 연구소: CCTV 화면에서는 방향키를 쓰지 않는다(지도 이동 없음).
+        if (state == TerminalState.Cctv) return;
         // 상세 맵 탐색 모드: 화면 px 기준 한 걸음(확대해도 한 번에 수백 px씩 튀지 않게)
         PanBy(step * (panStepPixels / Mathf.Max(1f, view.pitch)));
+    }
+
+    // 던전 메뉴 가로 순서: 구역 지도 → [CCTV(서버가 있을 때만)] → 재시작 → 포기(끝에서 멈춤 — CCTV가 없으면 건너뛴다).
+    private ActionChoice StepAction(ActionChoice from, int dir)
+    {
+        bool cctv = CctvAvailable;
+        int i = from switch { ActionChoice.Map => 0, ActionChoice.Cctv => 1, ActionChoice.Restart => 2, _ => 3 } + dir;
+        if (i == 1 && !cctv) i += dir;
+        i = Mathf.Clamp(i, 0, 3);
+        if (i == 1 && !cctv) i = dir > 0 ? 2 : 0;
+        return i switch { 0 => ActionChoice.Map, 1 => ActionChoice.Cctv, 2 => ActionChoice.Restart, _ => ActionChoice.GiveUp };
     }
 
     /// <summary>지도를 단위 칸 기준으로 옮긴다(방향키·검증). 화면 맞춤만 다시 한다(모델 재생성 없음 — 할당 없음).</summary>
@@ -641,11 +745,91 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
                 case ActionChoice.GiveUp:
                     RequestGiveUpConfirm();
                     break;
+                case ActionChoice.Cctv:
+                    EnterCctv();
+                    break;
             }
             return;
         }
+        // 연구소: CCTV 화면에서 Z는 쓰지 않는다(ESC = 메뉴).
+        if (state == TerminalState.Cctv) return;
         Recenter();
         PlayUiFeedback(confirmFeedback);
+    }
+
+    /// <summary>연구소: CCTV 화면으로 들어간다(서버가 있는 던전 — 메뉴·상세 맵에서). 원본 RequestCctvFrame()을 부르고 지도 판 자리에 CCTV를 덮는다.</summary>
+    public bool EnterCctv() => EnterCctv(true);
+
+    private bool EnterCctv(bool playFeedback)
+    {
+        if (!isOpen || isClosing || IsWaveMode || state == TerminalState.ConfirmPopup || !CctvAvailable) return false;
+        if (state == TerminalState.Cctv) return true;
+        EndPointerDrag();
+        state = TerminalState.Cctv;
+        selectedAction = ActionChoice.Cctv;
+        cctvView.RequestFrame();
+        cctvView.Show();
+        UpdateActionButtons();
+        UpdateControls();
+        UpdateFooterText();
+        UpdateMapTitle();
+        if (playFeedback) PlayUiFeedback(confirmFeedback);
+        return true;
+    }
+
+    /// <summary>연구소: CCTV 화면에서 메뉴(구역 지도)로 돌아온다(단말기는 닫지 않는다 — 선택은 CCTV 칩에 남는다).</summary>
+    public bool ExitCctv() => ExitCctv(true);
+
+    private bool ExitCctv(bool playFeedback)
+    {
+        if (!isOpen || state != TerminalState.Cctv) return false;
+        state = TerminalState.Menu;
+        selectedAction = CctvAvailable ? ActionChoice.Cctv : ActionChoice.Map;
+        if (cctvView != null) cctvView.Hide();
+        UpdateActionButtons();
+        UpdateControls();
+        UpdateFooterText();
+        UpdateMapTitle();
+        if (playFeedback) PlayUiFeedback(cancelFeedback);
+        return true;
+    }
+
+    /// <summary>연구소: CCTV 버튼 클릭(3차: 재시작·포기 줄 버튼의 DungeonFieldTerminalPointer Role.Cctv가 넘긴다) — 지도 ↔ CCTV 전환. 받았으면 true.</summary>
+    public bool PressCctvButton()
+    {
+        if (!AcceptsPointer || IsWaveMode || state == TerminalState.ConfirmPopup || !CctvAvailable) return false;
+        return state == TerminalState.Cctv ? ExitCctv() : EnterCctv();
+    }
+
+    /// <summary>연구소: CCTV 버튼에 마우스가 올라감·나감(밝게 그리기 + 이동 UI 사운드).</summary>
+    public void SetCctvHover(bool on)
+    {
+        if (cctvHover == on) return;
+        cctvHover = on;
+        UpdateActionButtons();
+        if (on && AcceptsPointer && CctvAvailable && state != TerminalState.ConfirmPopup) PlayUiFeedback(moveFeedback);
+    }
+
+    // 연구소: 지도 판 머리줄 제목(구역 지도 ↔ 서버 홀 CCTV) — 상태가 바뀔 때만.
+    private void UpdateMapTitle()
+    {
+        if (mapTitleText == null) return;
+        string want = state == TerminalState.Cctv ? cctvTitleShown : mapTitleShown;
+        if (mapTitleText.text != want) mapTitleText.text = want;
+    }
+
+    // 연구소: 서버가 생기거나 사라지면 CCTV 칩 보임을 맞추고, CCTV를 쓸 수 없게 되면 화면에서 나온다(열려 있는 동안 — 지도 모델은 그대로).
+    private void SyncCctvAvailability()
+    {
+        bool available = CctvAvailable;
+        if (!available && state == TerminalState.Cctv) ExitCctv(false);
+        if (!available && selectedAction == ActionChoice.Cctv) selectedAction = ActionChoice.Map;
+        if (available != cctvWasAvailable)
+        {
+            cctvWasAvailable = available;
+            LayoutActionRow();
+            UpdateActionButtons();
+        }
     }
 
     private void PlayUiFeedback(FeedbackDataSO feedback)
@@ -661,7 +845,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     private bool EnterMapDetail(bool playFeedback)
     {
-        if (!isOpen || isClosing || IsWaveMode || state == TerminalState.ConfirmPopup) return false;
+        if (!isOpen || isClosing || IsWaveMode || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv) return false;
         if (state == TerminalState.MapDetail) return true;
         state = TerminalState.MapDetail;
         selectedAction = ActionChoice.Map;
@@ -689,7 +873,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>하단 동작 버튼 키보드 선택 항목을 바꾼다.</summary>
     public void SelectAction(ActionChoice choice)
     {
-        if (IsWaveMode && choice == ActionChoice.Map) choice = ActionChoice.Restart;
+        if (IsWaveMode && (choice == ActionChoice.Map || choice == ActionChoice.Cctv)) choice = ActionChoice.Restart;
+        if (choice == ActionChoice.Cctv && !CctvAvailable) choice = ActionChoice.Map;
         if (selectedAction == choice) return;
         selectedAction = choice;
         UpdateActionButtons();
@@ -725,7 +910,10 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     {
         if (!isOpen || isClosing || target == ConfirmTarget.None) return false;
         EndPointerDrag();
+        // 연구소: CCTV 화면에서 재시작·포기를 누르면 화면을 끄고 팝업을 띄운다(취소하면 메뉴 — 지도).
+        if (state == TerminalState.Cctv && cctvView != null) cctvView.Hide();
         state = TerminalState.ConfirmPopup;
+        UpdateMapTitle();
         confirmTarget = target;
         confirmYes = false;   // 실수 방지를 위해 최초 포커스는 항상 '아니오'
         confirmYesHover = false;
@@ -885,7 +1073,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>지도를 화면 px(지도 영역 로컬)만큼 끈다 — 지도가 포인터를 따라 움직인다.</summary>
     public void PointerPan(Vector2 localDelta)
     {
-        if (!AcceptsPointer || model == null) return;
+        if (!AcceptsPointer || model == null || state == TerminalState.Cctv) return;
         pan -= localDelta / Mathf.Max(1f, view.pitch);
         RefitView();
     }
@@ -893,7 +1081,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>휠 한 칸 = 한 단계(위 = 확대). wheelCooldown 안의 다음 칸은 무시한다. 바뀌었으면 true.</summary>
     public bool PointerScroll(float delta)
     {
-        if (!AcceptsPointer || state == TerminalState.ConfirmPopup || IsWaveMode || Mathf.Abs(delta) < 1e-3f) return false;
+        if (!AcceptsPointer || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv || IsWaveMode || Mathf.Abs(delta) < 1e-3f) return false;
         if (state == TerminalState.Menu) EnterMapDetail(false);
         if (clock - lastWheel < wheelCooldown) return false;
         lastWheel = clock;
@@ -905,7 +1093,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>끌기 시작(지도 영역 로컬 점).</summary>
     public void BeginPointerDrag(Vector2 local)
     {
-        if (!AcceptsPointer || state == TerminalState.ConfirmPopup || IsWaveMode) return;
+        if (!AcceptsPointer || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv || IsWaveMode) return;
         if (state == TerminalState.Menu) EnterMapDetail(false);
         dragging = true;
         dragLast = local;
@@ -931,7 +1119,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>버튼 클릭(DungeonFieldTerminalMapGraphic.ControlZoomOut·ControlZoomIn·ControlRecenter). 받았으면 true.</summary>
     public bool PressControl(int index)
     {
-        if (!AcceptsPointer || state == TerminalState.ConfirmPopup || IsWaveMode) return false;
+        if (!AcceptsPointer || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv || IsWaveMode) return false;
         if (state == TerminalState.Menu) EnterMapDetail(false);
         switch (index)
         {
@@ -952,7 +1140,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>버튼에 마우스가 올라감·나감(밝게 그리기 + 이동 UI 사운드).</summary>
     public void SetControlHover(int index, bool on)
     {
-        bool entered = on && controlHover != index && AcceptsPointer && state != TerminalState.ConfirmPopup && !IsWaveMode;
+        bool entered = on && controlHover != index && AcceptsPointer && state != TerminalState.ConfirmPopup && state != TerminalState.Cctv && !IsWaveMode;
         if (on) controlHover = index;
         else if (controlHover == index) controlHover = -1;
         UpdateControls();
@@ -1006,7 +1194,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>상세 맵 버튼 클릭.</summary>
     public bool PressMapButton()
     {
-        if (!AcceptsPointer || IsWaveMode || state == TerminalState.ConfirmPopup) return false;
+        if (!AcceptsPointer || IsWaveMode || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv) return false;
         return EnterMapDetail();
     }
 
@@ -1029,9 +1217,11 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         bool menuFocused = isOpen && !isClosing && state == TerminalState.Menu;
 
         bool mapReady = isOpen && !isClosing && !IsWaveMode;
-        bool mapHovered = mapReady && mapButtonHover && state != TerminalState.ConfirmPopup;
+        bool cctvState = state == TerminalState.Cctv;
+        bool mapHovered = mapReady && mapButtonHover && state != TerminalState.ConfirmPopup && !cctvState;
         bool mapSelected = mapReady && menuFocused && selectedAction == ActionChoice.Map;
-        bool mapDetail = mapReady && state == TerminalState.MapDetail;
+        // 연구소: CCTV 화면도 지도 판 자리를 쓰는 깊이라 활성 테두리(Detail)를 그린다.
+        bool mapDetail = mapReady && (state == TerminalState.MapDetail || cctvState);
         bool mapFocused = mapSelected || mapDetail;
         if (mapActiveFrame != null)
         {
@@ -1044,10 +1234,12 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         }
         if (mapButtonLabel != null)
         {
-            string tag = mapDetail ? (mapLabel + " 이동") : (mapSelected || mapHovered ? (mapLabel + " [Z]") : mapLabel);
+            // 연구소: CCTV 화면에서는 '상세 맵' 안내를 비운다(머리줄 제목이 '서버 홀 CCTV'로 바뀐다).
+            string tag = cctvState ? "" : mapDetail ? (mapLabel + " 이동") : (mapSelected || mapHovered ? (mapLabel + " [Z]") : mapLabel);
             mapButtonLabel.text = DungeonUiText.Static(tag);
             mapButtonLabel.color = ActionLabelColor(mapReady, mapFocused || mapHovered);
         }
+        UpdateCctvButton(menuFocused, mapReady, cctvState);
 
         bool restartReady = CanRestart;
         bool restartHovered = restartReady && restartHover && state != TerminalState.ConfirmPopup;
@@ -1064,6 +1256,27 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             giveUpButtonGraphic.SetButtonStyle(giveUpReady, giveUpHovered, giveUpFocused, DungeonTerminalGaugeGraphic.ToneDanger, DungeonTerminalGaugeGraphic.IconGiveUp);
         if (giveUpButtonLabel != null)
             giveUpButtonLabel.color = ActionLabelColor(giveUpReady, giveUpFocused || giveUpHovered);
+    }
+
+    // 연구소 3차: 재시작·포기 줄의 CCTV 버튼 — 서버가 있을 때만 보이고(비활성·파괴 도중에는 활성 상태를 바꾸지 않는다), 메뉴에서 골랐거나 CCTV 화면이면 밝게.
+    // CCTV 화면이면 글자 '구역 지도' + 지도 아이콘(누르면 지도로 돌아간다). 모양은 재시작·포기와 같은 ActionButton(청록 톤).
+    private void UpdateCctvButton(bool menuFocused, bool mapReady, bool cctvState)
+    {
+        bool available = CctvAvailable;
+        if (cctvButtonRoot != null && cctvButtonRoot.gameObject.activeSelf != available && gameObject.activeInHierarchy) cctvButtonRoot.gameObject.SetActive(available);
+        bool ready = mapReady && available;
+        bool focused = ready && menuFocused && selectedAction == ActionChoice.Cctv;
+        bool hovered = ready && cctvHover && state != TerminalState.ConfirmPopup;
+        bool active = ready && cctvState;
+        if (cctvButtonGraphic != null)
+            cctvButtonGraphic.SetButtonStyle(available, hovered, focused || active, DungeonTerminalGaugeGraphic.ToneCyan, active ? DungeonTerminalGaugeGraphic.IconMap : DungeonTerminalGaugeGraphic.IconCctv);
+        if (cctvButtonLabel != null)
+        {
+            string want = active ? cctvButtonBackShown : cctvButtonShown;
+            if (cctvButtonLabel.text != want) cctvButtonLabel.text = want;
+            Color c = ActionLabelColor(available, focused || hovered || active);
+            if (cctvButtonLabel.color != c) cctvButtonLabel.color = c;
+        }
     }
 
     private static Color ActionLabelColor(bool ready, bool highlighted) =>
@@ -1101,6 +1314,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         {
             TerminalState.ConfirmPopup => confirmFooter,
             TerminalState.MapDetail when !IsWaveMode => footer,
+            TerminalState.Cctv when !IsWaveMode => cctvFooter,
             _ => IsWaveMode ? waveFooter : menuFooter,
         };
         footerText.text = DungeonUiText.Static(raw);
@@ -1109,8 +1323,11 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     private void UpdateControls()
     {
         if (controlsGraphic == null) return;
-        bool ready = isOpen && !isClosing && model != null && state != TerminalState.ConfirmPopup;
+        bool cctv = state == TerminalState.Cctv;
+        bool ready = isOpen && !isClosing && model != null && state != TerminalState.ConfirmPopup && !cctv;
         controlsGraphic.SetControls(zoomLevel, zoomCount, ready ? controlHover : -1, ready && zoomLevel < zoomCount - 1, ready && zoomLevel > 0);
+        // 연구소: CCTV 화면에서는 지도 조작 버튼을 숨긴다(누름도 무시 — PressControl).
+        controlsGraphic.canvasRenderer.SetAlpha(cctv ? 0f : 1f);
     }
 
     // 열림 연출이 끝나고 닫는 중이 아닐 때만 레이 판정을 켠다(Prefab 값은 false).
@@ -1126,6 +1343,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (!isOpen || isClosing) return;
         if (state == TerminalState.ConfirmPopup) { CancelConfirmPopup(); return; }
         if (state == TerminalState.MapDetail) { ExitMapDetail(); return; }
+        if (state == TerminalState.Cctv) { ExitCctv(); return; }
         Close();
     }
 
@@ -1197,13 +1415,19 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         giveUpHover = false;
         confirmYesHover = false;
         confirmNoHover = false;
+        cctvHover = false;
         state = TerminalState.Menu;
         selectedAction = IsWaveMode ? ActionChoice.Restart : ActionChoice.Map;   // 던전에서는 반드시 '상세 맵'이 최초 선택
         confirmTarget = ConfirmTarget.None;
         confirmYes = false;
         if (confirmPopupRoot != null && confirmPopupRoot.activeSelf) confirmPopupRoot.SetActive(false);
         if (presentation != null) presentation.SetActive(true);
+        if (cctvView != null) cctvView.Hide();
+        serverChanged = false;
+        cctvWasAvailable = CctvAvailable;
+        ApplyLegendMask();
         RebuildAll();
+        UpdateMapTitle();
         if (panelMotion != null) panelMotion.Open();
         if (statusPanel != null) statusPanel.PlayIntro();
         if (live)
@@ -1214,7 +1438,36 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             ownsPause = true;
             PlayUiFeedback(openFeedback);
         }
+        // 연구소: 서버가 있으면 열 때 CCTV 영상을 한 번 그려 둔다(게임이 멈춘 그 순간 장면 — CCTV로 바꿀 때 다시 그린다).
+        if (CctvAvailable) cctvView.RequestFrame();
         BeginTransition(1f, OpenDuration);
+    }
+
+    // 범례: 이 던전에 있는 표식 칸만 보이고 왼쪽부터 다시 늘어놓는다 — 전투훈련에는 서버·원격 콘솔 칸이 없다.
+    // 연구소 2차: 목표가 전투 구역 제압(목표 레버 표식 없음)이면 레버 칸도 뺀다(샘플 칸은 삭제).
+    // 연구소 3차: 송신기·수신기 칸 삭제·원격 콘솔 칸 추가, 텔레포트가 생겨 연구소에도 텔레포트 칸을 보인다. 5차: 방어 장치·방어막 칸(연구소에서만).
+    // 글자는 생성 도구가 칩 i 자리에 둔 LegendLabel{i}를 켜고 끄며 옮긴다(칩 가운데 + DungeonMapMesh.LegendLabelOffset).
+    private void ApplyLegendMask()
+    {
+        if (legendGraphic == null) return;
+        int mask = DungeonMapMesh.LegendAll;
+        bool lab = !IsWaveMode && ServerAlive() && serverSource.HasServer;
+        if (!lab) mask &= ~((1 << DungeonMapMesh.LegendServer) | (1 << DungeonMapMesh.LegendConsole) | (1 << DungeonMapMesh.LegendDefense) | (1 << DungeonMapMesh.LegendShield));
+        else
+        {
+            var levers = ObjectiveAlive() && objectiveSource.HasObjective ? objectiveSource.ObjectiveMarkers : null;
+            if (levers == null || levers.Count == 0) mask &= ~(1 << DungeonMapMesh.LegendLever);
+        }
+        legendGraphic.LegendMask = mask;
+        var root = legendGraphic.rectTransform;
+        float spacing = legendGraphic.LegendSpacing;
+        for (int i = 0; i < DungeonMapMesh.LegendChips; i++)
+        {
+            if (!(root.Find("LegendLabel" + i) is RectTransform label)) continue;
+            bool on = (mask & (1 << i)) != 0;
+            if (label.gameObject.activeSelf != on) label.gameObject.SetActive(on);
+            if (on) label.anchoredPosition = new Vector2(DungeonMapMesh.LegendChipX(i, spacing, mask) + DungeonMapMesh.LegendLabelOffset, label.anchoredPosition.y);
+        }
     }
 
     public void Close()
@@ -1229,6 +1482,9 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         giveUpHover = false;
         confirmYesHover = false;
         confirmNoHover = false;
+        cctvHover = false;
+        // 연구소: CCTV 화면이면 바로 끄고 지도로 접는다(머리줄 제목·안내·조작 버튼이 메뉴 모습과 맞게).
+        if (state == TerminalState.Cctv && cctvView != null) cctvView.Hide();
         state = TerminalState.Menu;
         confirmTarget = ConfirmTarget.None;
         confirmYes = false;
@@ -1237,6 +1493,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         BeginTransition(0f, CloseDuration);
         UpdateControls();
         UpdateActionButtons();
+        UpdateMapTitle();
     }
 
     /// <summary>연출 없이 바로 닫고 입력·일시정지를 돌려준다. hide가 false면 표시 루트의 활성 상태는 그대로 둔다(비활성·파괴 도중).</summary>
@@ -1264,11 +1521,15 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         giveUpHover = false;
         confirmYesHover = false;
         confirmNoHover = false;
+        cctvHover = false;
         state = TerminalState.Menu;
         selectedAction = ActionChoice.Map;
         confirmTarget = ConfirmTarget.None;
         confirmYes = false;
         if (hide && confirmPopupRoot != null && confirmPopupRoot.activeSelf) confirmPopupRoot.SetActive(false);
+        // 연구소: CCTV 화면을 끄고 머리줄 제목을 되돌린다(비활성·파괴 도중이면 활성 상태는 그대로).
+        if (cctvView != null) cctvView.Hide(hide);
+        UpdateMapTitle();
         if (mapActiveFrame != null) mapActiveFrame.canvasRenderer.SetAlpha(0f);
         ApplyRaycast();
         UpdateControls();
@@ -1377,8 +1638,15 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         else if (isOpen && fitRect != null && fitRect.rect.size != lastFitSize) ApplyPresentation(progress);
         if (!isOpen) return;
         if (dirty) RebuildAll();
+        if (serverChanged)
+        {
+            serverChanged = false;
+            SyncCctvAvailability();
+        }
         UpdatePlayer();
         if (statusPanel != null) statusPanel.Advance(deltaTime);
+        // 연구소: CCTV 화면 연출(잡음·간섭 띠·REC·시각 — 실제 시간).
+        if (state == TerminalState.Cctv && cctvView != null) cctvView.Advance(deltaTime);
     }
 
     private bool FloorActive() => SourceAlive() && source.HasFloor && source.Rooms != null && source.Rooms.Count > 0;
@@ -1410,33 +1678,46 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     private void ApplyModeLayout()
     {
         bool waveMode = IsWaveMode;
+        // 연구소: CCTV를 쓸 수 없게 됐으면(일반 Wave·서버 없음) 화면에서 나오고 선택을 지도로.
+        SyncCctvAvailability();
         if (waveMode)
         {
             if (state == TerminalState.MapDetail) state = TerminalState.Menu;
-            if (selectedAction == ActionChoice.Map) selectedAction = ActionChoice.Restart;
+            if (selectedAction == ActionChoice.Map || selectedAction == ActionChoice.Cctv) selectedAction = ActionChoice.Restart;
         }
         if (mapPanelRoot != null && mapPanelRoot.gameObject.activeSelf == waveMode)
             mapPanelRoot.gameObject.SetActive(!waveMode);
         if (waveBriefing != null) waveBriefing.gameObject.SetActive(waveMode);
         FitContent(waveMode);
         if (waveMode) RefreshBriefing();
-        if (restartButtonRoot != null)
-        {
-            const float rx = 20f, rw = 230f;
-            if (Mathf.Abs(restartButtonRoot.anchoredPosition.x - rx) > .01f)
-                restartButtonRoot.anchoredPosition = new Vector2(rx, restartButtonRoot.anchoredPosition.y);
-            if (Mathf.Abs(restartButtonRoot.sizeDelta.x - rw) > .01f)
-                restartButtonRoot.sizeDelta = new Vector2(rw, restartButtonRoot.sizeDelta.y);
-        }
-        if (giveUpButtonRoot != null)
-        {
-            const float gx = 262f, gw = 230f;
-            if (Mathf.Abs(giveUpButtonRoot.anchoredPosition.x - gx) > .01f)
-                giveUpButtonRoot.anchoredPosition = new Vector2(gx, giveUpButtonRoot.anchoredPosition.y);
-            if (Mathf.Abs(giveUpButtonRoot.sizeDelta.x - gw) > .01f)
-                giveUpButtonRoot.sizeDelta = new Vector2(gw, giveUpButtonRoot.sizeDelta.y);
-        }
+        LayoutActionRow();
         UpdateFooterText();
+    }
+
+    /// <summary>
+    /// 정보 판 아래 버튼 줄 배치(연구소 3차): 서버가 있으면 [CCTV 130][재시작 163][포기 163](간격 8), 없으면 [재시작 230][포기 230](간격 12) — x 20..492.
+    /// 값이 같으면 건드리지 않는다(할당 없음).
+    /// </summary>
+    private void LayoutActionRow()
+    {
+        if (CctvAvailable && cctvButtonRoot != null)
+        {
+            PlaceRowButton(cctvButtonRoot, ActionRowLeft, CctvButtonWidth);
+            PlaceRowButton(restartButtonRoot, ActionRowLeft + CctvButtonWidth + ThreeButtonGap, ThreeButtonWidth);
+            PlaceRowButton(giveUpButtonRoot, ActionRowLeft + CctvButtonWidth + ThreeButtonWidth + ThreeButtonGap * 2f, ThreeButtonWidth);
+        }
+        else
+        {
+            PlaceRowButton(restartButtonRoot, ActionRowLeft, TwoButtonWidth);
+            PlaceRowButton(giveUpButtonRoot, ActionRowLeft + TwoButtonWidth + TwoButtonGap, TwoButtonWidth);
+        }
+    }
+
+    private static void PlaceRowButton(RectTransform rt, float x, float width)
+    {
+        if (rt == null) return;
+        if (Mathf.Abs(rt.anchoredPosition.x - x) > .01f) rt.anchoredPosition = new Vector2(x, rt.anchoredPosition.y);
+        if (Mathf.Abs(rt.sizeDelta.x - width) > .01f) rt.sizeDelta = new Vector2(width, rt.sizeDelta.y);
     }
 
     private void FitContent(bool waveMode)
@@ -1846,6 +2127,13 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     {
         if (waveSource == null) return false;
         if (waveSource is UnityEngine.Object unityObject && unityObject == null) { waveSource = null; return false; }
+        return true;
+    }
+
+    private bool ServerAlive()
+    {
+        if (serverSource == null) return false;
+        if (serverSource is UnityEngine.Object unityObject && unityObject == null) { serverSource = null; return false; }
         return true;
     }
 }

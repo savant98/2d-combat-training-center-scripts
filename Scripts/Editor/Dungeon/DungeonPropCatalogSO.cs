@@ -13,6 +13,23 @@ using UnityEngine;
 /// - 에셋이 아직 없으면 <see cref="DefaultEntries"/>(초기값)로 만든 메모리 사본을 쓴다(검사·Tool은 그대로 동작한다). 초기값은 생성 도구가 에셋을 처음 만들 때만 쓰며,
 ///   그 뒤의 정본은 에셋이다(Inspector에서 고친다).
 /// - 새 Prop을 만들면 Prefab(루트 DungeonProp + WaveEnvironmentTool) 다음에 이 카탈로그에 한 줄을 더한다(생성 도구 Run이 없는 항목을 추정값으로 더하고 알린다).
+/// - 연구소(Lab 테마, 2026-11-30 광학병기훈련 연구소 리메이크): 연구소 Prop 시드(<see cref="LabEntries"/>),
+///   Lab 테마 금지 목록(<see cref="LabForbiddenPrefabs"/>), 도달성 검사의 이동 장치(<see cref="Transit"/> — 견인 광선), 받침 고체 줄 수(baseRows).
+///   옛 광학 테마(OpticalLab)의 '목표 자리 생략' 특례(omitObjectiveSlots)는 없앴다.
+///   2차(2026-12-01, DESIGN_V2.md §3·§7): 서버 코어·귀환 수신기·연구동 기밀문·방어판·광자 다리·샘플 보관 장치 항목을 지우고(<see cref="LabRetiredPrefabs"/> — 생성 도구가 에셋에서 정리),
+///   서버 겸 출구 문 LabServerGate(출구 자리 전용 실물 — 템플릿에 직접 두지 않음)·방어 필드 LabShieldField(2×1)·연구소 경로 크레인 LabPathCrane(경로 크레인 Variant — 방마다 1개)을 더했다.
+///   포탑은 3×3, 목표 자리 표식은 Lab 테마 금지(W1 목표 = 방 제압).
+///   3차(2026-12-01, DESIGN_V3.md §3·§5·§7): 귀환 송신기 LabReturnBeacon을 지우고(<see cref="LabRetiredPrefabs"/>), 원격 방어 콘솔 LabRemoteConsole(2×2 바닥 — consoleKind)·
+///   서버 홀 방어 장치 LabDefenseGatling·LabDefenseLaser(3×3)·LabDefenseEmp(3×2 — 7차에 삭제)·연구소 텔레포트 중계기 LabTeleportPad(6×4 — DungeonTeleportPad Variant,
+///   Lab 테마는 원본 텔레포트를 금지)를 더했다. 포탑은 받침(PropTurretMount — 포탑 Enemy를 냄)이라 배치 설정·위상 키가 없다.
+///   4차(2026-12-02): 파괴형 충돌 None(사용자 결정), 방어 필드 토글(배치 키 fieldRadius만)·방어 장치 무한 사용·서버 홀 권장 수(게틀링 4·레이저포 2·전격 2·방어 필드 6~8)를 안내 문구에 반영했다.
+///   5차(같은 날 — 사용자: '방어막과 서버 방어 시설을 한군데 모으지 말고 없는 방에도'): 방어 장치 3종은 서버 홀 전용이 아니다(일반 전투 방마다 1개쯤 — Player가 장치에서 직접 조종,
+///   360도 회전) — 표시 이름에서 '(서버 홀)'을 빼고, 서버 홀 권장 수를 3차 값(게틀링 2·레이저포 1·전격 1·방어 필드 2~4)으로 되돌린 안내 문구로 바꿨다.
+///   6차(같은 날 — 사용자: '서버를 지키는 원격 조종 콘솔을 템플릿 방에 최소 하나씩'): 원격 콘솔 안내를 W1 방마다 무기 원격 1개 이상·템플릿당 2개(무기 1 + 지원 1)·
+///   W1 분포 게틀링 6·레이저 5·전격 5·방어막 1·회복 1로 바꿨다(검사 규칙 L4).
+///   7차(같은 날 — 사용자: '수류탄 방어시설은 이제 삭제하고, 그 자리를 게틀링건이나 레이져포로'): 전격 수류탄 발사기 LabDefenseEmp 시드를 지우고 <see cref="LabRetiredPrefabs"/>에 넣었다
+///   (생성 도구가 Prefab이 지워진 항목을 에셋에서 정리하고, 빌더·검사기는 남은 배치를 게틀링·레이저포로 바꾸라고 알린다). 원격 콘솔 안내에서 전격 원격(consoleKind 2)을 빼고
+///   W1 분포를 게틀링 11·레이저포 10·방어막 1·회복 1로, 레이저포 안내의 서버 홀 수를 2기로 바꿨다.
 /// </summary>
 public sealed class DungeonPropCatalogSO : ScriptableObject
 {
@@ -33,6 +50,14 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
     public enum Group { Decoration, Platform, Breakable, Trap, Facility, Marker, Other }
     public static readonly string[] GroupLabels = { "장식", "플랫폼", "파괴", "함정", "시설", "표식", "기타" };
     public const int Rotation0 = 1, Rotation0And180 = 1 | 4, RotationAll = 15;
+    /// <summary>
+    /// 도달성 검사(DungeonTemplateValidation 도달성 v4-2)에서 장치가 만드는 이동. 순서·값을 바꾸지 않는다(에셋에 int로 저장).
+    /// Beam = 견인 광선(회전 방향 0 위·1 왼쪽·2 아래·3 오른쪽으로 발사기 옆 칸부터 길이만큼, 폭 = 발사기 긴 변 — 들어간 몸을 끝까지 실어 나름). 차지 칸은 늘지 않는다.
+    /// Bridge(값 2) = 옛 광자 다리 — 연구소 2차(2026-12-01)에 장치를 지웠다. 값만 남기고(에셋 int 호환) 검사는 이동 장치로 보지 않는다(다시 쓰지 않는다).
+    /// </summary>
+    public enum Transit { None, Beam, Bridge }
+    /// <summary>연구소 테마 폴더 이름(Assets/Data/Dungeon/Templates/Lab)과 연구소 Prefab 이름 머리.</summary>
+    public const string LabTheme = "Lab", LabPrefix = "Lab";
 
     [Serializable]
     public sealed class Entry
@@ -60,6 +85,10 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         [Tooltip("천장 설치(Mount.Ceiling)를 차지 칸 윗줄 위로 최대 몇 칸까지 찾는지(사슬로 매다는 Prop — 사이 칸은 비어 있어야 함). 0이면 바로 위(기존).")]
         public int ceilingReach;
         [Tooltip("끄면 템플릿에 직접 두지 않는 실물(목표 SO가 세운다 — 검사 오류·템플릿 편집기 팔레트에서 숨김).")] public bool templateAllowed = true;
+        [Tooltip("충돌 Base의 고체 줄 수(아랫줄부터 — 0·1 = 1줄).")] public int baseRows;
+        [Tooltip("도달성 검사의 이동 장치(견인 광선 Beam — Bridge는 지운 광자 다리라 쓰지 않는다). 차지 칸은 늘지 않는다.")] public Transit transit;
+        [Tooltip("이동 길이 설정 키(견인 광선 beamLength).")] public string transitKey = "";
+        [Tooltip("이동 길이 기본값(설정 키 값이 없을 때, 칸).")] public float transitDefault;
         [TextArea(1, 3)] public string note = "";
 
         public Group Group => kind switch
@@ -74,6 +103,8 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         };
         public char Letter => string.IsNullOrEmpty(letter) ? '?' : letter[0];
         public bool HasLength => !string.IsNullOrEmpty(lengthKey);
+        /// <summary>충돌 Base의 고체 줄 수(최소 1).</summary>
+        public int BaseRows => Mathf.Max(1, baseRows);
         public bool Allows(int rotation) => (allowedRotations & (1 << Normalize(rotation))) != 0 || allowedRotations == 0;
         /// <summary>허용 회전 중 from 다음(반시계 90°씩) 회전. 허용 회전이 하나뿐이면 그것.</summary>
         public int NextAllowed(int from)
@@ -99,7 +130,6 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
     {
         [Tooltip("템플릿 폴더 이름(Assets/Data/Dungeon/Templates/<테마>).")] public string theme = "";
         [Tooltip("이 테마 템플릿에 둘 수 없는 Prefab 이름(검사 오류·템플릿 편집기 팔레트에서 숨김).")] public string[] forbiddenPrefabs = Array.Empty<string>();
-        [Tooltip("전투 방의 실물 목표 자리 요구를 끕니다. 방 제압 자체가 목표인 테마에 사용합니다.")] public bool omitObjectiveSlots;
         [TextArea(1, 3)] public string reason = "";
     }
 
@@ -140,9 +170,6 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         }
         return false;
     }
-    public bool OmitsObjectiveSlots(string theme) => !string.IsNullOrEmpty(theme) &&
-        themes != null && themes.Any(rule => rule != null && rule.theme == theme && rule.omitObjectiveSlots);
-
     public bool HiddenInTemplateTool(GameObject prefab) => prefab != null && hiddenInTemplateTool != null && Array.IndexOf(hiddenInTemplateTool, prefab.name) >= 0;
     public IEnumerable<string> Names(Kind kind) => (entries ?? new List<Entry>()).Where(e => e != null && e.kind == kind).Select(e => e.prefabName);
 
@@ -308,7 +335,30 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             forbiddenPrefabs = new[] { "DungeonPropLaserWelderArm", "DungeonPropLaserEmitter", "LaserEmitterCell" },
             reason = "전투 훈련(Combat 테마) 템플릿에는 레이저(소형 레이저·용접 팔·옛 사출기)를 두지 않습니다(6차 T6 — 피스톤·증기·접속함 등으로 대체).",
         },
+        new ThemeRule
+        {
+            theme = LabTheme,
+            forbiddenPrefabs = LabForbiddenPrefabs(),
+            reason = LabThemeReason,
+        },
     };
+    /// <summary>Lab 테마 규칙 이유(3차 시드 — DungeonPropCatalogSetup이 2차 시드 문구 그대로인 규칙을 이 값으로 바꾼다).</summary>
+    public const string LabThemeReason = "연구소(Lab 테마) 템플릿에는 연구소 Prop과 공용 던전 항목(출입구·출구/도착 자리·생성 구역·수리대·점프대)만 둡니다 — 경로 크레인은 LabPathCrane(방마다 1개), "
+        + "고정 크레인은 LabGrappleNode, 레이저는 LabLaserEmitter, 텔레포트는 LabTeleportPad(원본 DungeonTeleportPad의 연구소 Variant)를 씁니다. 목표 자리 표식(W1 목표가 방 제압이라 쓰지 않음)·"
+        + "레버·공장 장식·플랫폼·파괴형·함정(피스톤·톱날·가시·증기·분쇄기·낙석·용접 팔)·컨베이어는 두지 않습니다(DESIGN_V3 §7).";
+    /// <summary>
+    /// 연구소(Lab 테마)에서도 쓰는 공용 던전 항목. 나머지 기본 테마 시드 항목은 Lab 금지 목록에 든다(2차: 목표 자리 표식 DungeonObjectiveSlot은 금지 — W1 목표가 방 제압,
+    /// 3차: 텔레포트 원본 DungeonTeleportPad도 금지 — 연구소 Variant LabTeleportPad를 쓴다).
+    /// </summary>
+    public static readonly string[] LabNeutralPrefabs = { "DungeonPipeDoor", "DungeonExitSlot", "DungeonArrivalSlot", "DungeonSpawnZone", "DungeonPropRepairStation", "JumpPadCell" };
+    /// <summary>
+    /// 연구소(Lab 테마) 금지 목록(DESIGN §7·DESIGN_V2 §7·DESIGN_V3 §7): 기본 테마 시드 항목 중 공용 항목(<see cref="LabNeutralPrefabs"/>)을 뺀 전부 — 경로 크레인 원본(Lab은 LabPathCrane)·텔레포트 원본(Lab은 LabTeleportPad)·
+    /// 기본 고정 크레인(Lab은 LabGrappleNode)·목표 자리 표식·레버·출구 문 실물(Lab은 목표 SO가 출구 자리에 LabServerGate를 세움)·공장 장식·플랫폼·파괴형·
+    /// 함정(피스톤·톱날·가시·증기·분쇄기·낙석·용접 팔·기본 소형 레이저 — Lab은 LabLaserEmitter)·컨베이어·장식 레일 + 옛 사출기 LaserEmitterCell.
+    /// </summary>
+    public static string[] LabForbiddenPrefabs() => DefaultEntries().Select(e => e.prefabName)
+        .Where(name => !name.StartsWith(LabPrefix, StringComparison.Ordinal) && Array.IndexOf(LabNeutralPrefabs, name) < 0)
+        .Append("LaserEmitterCell").Distinct().ToArray();
     static Entry E(string name, string display, Kind kind, Mount mount, Collision collision, int w, int h, int rotations, char letter)
         => new Entry { prefabName = name, displayName = display, kind = kind, mount = mount, collision = collision, size = new Vector2Int(w, h), allowedRotations = rotations, letter = letter.ToString() };
     public static List<Entry> DefaultEntries()
@@ -338,15 +388,15 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             E("DungeonPropControlDesk", "관제 책상", Kind.Platform, Mount.Floor, Collision.Solid, 3, 1, R0, 'd'),
             E("DungeonPropScrapHeap", "폐자재 더미", Kind.Platform, Mount.Any, Collision.Solid, 3, 2, R0, 'n'),
             E("DungeonPropShutterGate", "셔터", Kind.Platform, Mount.Floor, Collision.Solid, 1, 3, R0, 'I'),
-            // 파괴(중력형은 중력형 위에 쌓지 않는다)
-            E("DungeonPropScrapCrate", "폐자재 상자", Kind.Destructible, Mount.Floor, Collision.Solid, 1, 1, R0, 'X'),
+            // 파괴(중력형은 중력형 위에 쌓지 않는다 — 4차 2026-12-02 사용자 결정: 부서지는 Prop은 서거나 막히는 충돌이 없다 → 충돌 None)
+            E("DungeonPropScrapCrate", "폐자재 상자", Kind.Destructible, Mount.Floor, Collision.None, 1, 1, R0, 'X'),
             E("DungeonPropSupplyRack", "보급 랙", Kind.Destructible, Mount.Floor, Collision.None, 2, 2, R0, 'R'),
-            E("DungeonPropReinforcedCrate", "강화 상자", Kind.Destructible, Mount.Floor, Collision.Solid, 2, 2, R0, 'x'),
-            E("DungeonPropPalletStack", "팔레트 더미", Kind.Destructible, Mount.Floor, Collision.OneWay, 2, 1, R0, 'l'),
+            E("DungeonPropReinforcedCrate", "강화 상자", Kind.Destructible, Mount.Floor, Collision.None, 2, 2, R0, 'x'),
+            E("DungeonPropPalletStack", "팔레트 더미", Kind.Destructible, Mount.Floor, Collision.None, 2, 1, R0, 'l'),
             E("DungeonPropPartsBin", "부품 통", Kind.Destructible, Mount.Floor, Collision.None, 1, 1, R0, 'o'),
             E("DungeonPropToolCabinet", "공구 캐비닛", Kind.Destructible, Mount.Floor, Collision.None, 1, 2, R0, 'i'),
-            E("DungeonPropGlassPartition", "유리 칸막이", Kind.Destructible, Mount.Floor, Collision.Solid, 1, 3, R0, '|'),
-            E("DungeonPropBreakableGrate", "파괴 격자", Kind.Destructible, Mount.Any, Collision.OneWay, 2, 1, R0, 'g'),
+            E("DungeonPropGlassPartition", "유리 칸막이", Kind.Destructible, Mount.Floor, Collision.None, 1, 3, R0, '|'),
+            E("DungeonPropBreakableGrate", "파괴 격자", Kind.Destructible, Mount.Any, Collision.None, 2, 1, R0, 'g'),
             // 함정
             E("DungeonPropSteamVent", "증기 배출구", Kind.Trap, Mount.Rot, Collision.None, 1, 1, RA, 'S'),
             E("DungeonPropShredderIntake", "분쇄 투입구", Kind.Trap, Mount.Floor, Collision.None, 2, 2, R0, 'w'),
@@ -413,6 +463,116 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         Of("DungeonArrivalSlot").note = "6차 T11: 다음 Wave 시작 방의 도착 문 자리(출구 자리와 같은 5×6 뒤 벽 규격 · 시작 방 템플릿에 1개).";
         Of("DungeonPropLaserEmitter").note = "6차 T6: 1칸 소형 Prop 레이저(회전 0 위 · 1 왼쪽 · 2 아래 · 3 오른쪽으로 쏨 — 붙는 면은 반대쪽). 전투 훈련 테마에서는 금지.";
         Of("DungeonPipeDoor").note = "좌우 바깥 벽 3칸 중 안쪽 2칸(회전 0 = 오른쪽 벽, 180° = 왼쪽 벽).";
+        list.AddRange(LabEntries());
+        return list;
+    }
+
+    /// <summary>
+    /// 연구소 2차(2026-12-01 — DESIGN_V2 §5)에 지운 Prop: 서버 코어·귀환 수신기·연구동 기밀문(→ 서버 겸 출구 문 LabServerGate), 방어판(→ 방어 필드 LabShieldField),
+    /// 광자 다리·샘플 보관 장치(삭제). 3차(DESIGN_V3 §3.2): 귀환 송신기(송신기·수신기 이동 삭제 — 원격 콘솔·텔레포트로).
+    /// 7차(2026-12-02 사용자 — 전격 수류탄 방어 시설 삭제): 전격 수류탄 발사기 LabDefenseEmp(→ 그 자리는 방어 게틀링·방어 레이저포).
+    /// 생성 도구(DungeonPropCatalogSetup.Run)가 Prefab이 지워진 항목을 에셋에서 정리하고, 빌더·검사기는 사양·템플릿에 남은 이름을 <see cref="LabRetiredHint"/>와 함께 오류로 알린다.
+    /// </summary>
+    public static readonly string[] LabRetiredPrefabs = { "LabServerCore", "LabReturnReceiver", "LabExitGate", "LabShieldPanel", "LabLightBridge", "LabSampleContainment", "LabReturnBeacon", "LabDefenseEmp" };
+    /// <summary>지운 연구소 Prop이 무엇으로 바뀌었는지(빌더·검사기 안내 — DESIGN_V2 §3·§5, DESIGN_V3 §3.2, 7차).</summary>
+    public static string LabRetiredHint(string prefabName) => prefabName switch
+    {
+        "LabShieldPanel" => "방어 필드 LabShieldField(2×1 — 반구 돔)로 바꾸세요",
+        "LabLightBridge" => "지우고 그 연결은 경로 크레인(LabPathCrane)·견인 광선·발판으로 잇으세요",
+        "LabSampleContainment" => "지우세요(W1 목표는 방 제압 — 목표 자리 표식도 두지 않습니다)",
+        "LabReturnBeacon" => "지우세요(3차 — 송신기·수신기 이동을 없앴습니다). 서버 방어는 원격 콘솔 LabRemoteConsole(consoleKind)과 서버 홀 방어 장치가 맡고, "
+            + "방 사이 지름길은 텔레포트 LabTeleportPad(꼬리표 TeleportHub·TeleportNode)입니다",
+        "LabReturnReceiver" => "지우세요(3차 — 서버 문의 수신기도 없앴습니다)",
+        "LabDefenseEmp" => "지우고 그 자리에 방어 게틀링 LabDefenseGatling 또는 방어 레이저포 LabDefenseLaser를 두세요(7차 2026-12-02 사용자 — 전격 수류탄 방어 시설 삭제)",
+        _ => "서버·출구 문은 서버 홀 출구 자리(DungeonExitSlot)에 서는 서버 겸 출구 문 LabServerGate 하나로 합쳤습니다 — 지우고 출구 자리를 홀 바닥 가운데 놓으세요",
+    };
+
+    /// <summary>
+    /// 연구소(Lab 테마) Prop 시드(2026-11-30 — DESIGN §4, 2차 2026-12-01 — DESIGN_V2 §3, 3차 같은 날 — DESIGN_V3 §3·§5: 한글 이름·종류·설치면·충돌·크기·허용 회전·위험 범위·이동 장치).
+    /// Prefab은 Assets/Prefabs/Environment/DungeonProps/Lab/.
+    /// 크기는 생성 도구 Run이 Prefab의 WaveEnvironmentTool 점유 칸과 맞춘다(Prefab이 정본).
+    /// </summary>
+    public static List<Entry> LabEntries()
+    {
+        const int R0 = Rotation0, RA = RotationAll;
+        var list = new List<Entry>
+        {
+            // 시설(상호작용·이동)
+            E("LabServerGate", "서버 게이트(실물)", Kind.Interactive, Mount.Back, Collision.None, 5, 6, R0, ']'),
+            E("LabShieldField", "방어 필드 발생기", Kind.Interactive, Mount.Floor, Collision.None, 2, 1, R0, '['),
+            // 3차(DESIGN_V3 §3.3·§3.4·§5): 원격 방어 콘솔·연구소 텔레포트 중계기(DungeonTeleportPad Variant — 같은 성질)·방어 장치(5차: 서버 홀 전용이 아니다 — 표시 이름에서 '(서버 홀)'을 뺐다,
+            // 7차 2026-12-02: 전격 수류탄 발사기 LabDefenseEmp를 지워 게틀링·레이저포 2종 — LabRetiredPrefabs)
+            E("LabRemoteConsole", "원격 방어 콘솔", Kind.Interactive, Mount.Floor, Collision.None, 2, 2, R0, '$'),
+            E("LabTeleportPad", "연구소 텔레포트 중계기", Kind.Interactive, Mount.Floor, Collision.Base, 6, 4, R0, 'T'),
+            E("LabDefenseGatling", "방어 게틀링", Kind.Interactive, Mount.Floor, Collision.None, 3, 3, R0, '%'),
+            E("LabDefenseLaser", "방어 레이저포", Kind.Interactive, Mount.Floor, Collision.None, 3, 3, R0, '{'),
+            E("LabTractorBeam", "견인 광선 발사기", Kind.Mobility, Mount.Rot, Collision.None, 2, 1, RA, '}'),
+            E("LabPathCrane", "연구소 경로 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'y'),
+            E("LabGrappleNode", "자기 그래플 노드", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'k'),
+            // 함정(포탑 받침 3×3 — 3차: 포탑 Enemy를 낸다 · 광학 시험 사출기)
+            E("LabTurretFloor", "지상 포탑", Kind.Trap, Mount.Floor, Collision.None, 3, 3, R0, 'f'),
+            E("LabTurretCeiling", "천장 포탑", Kind.Trap, Mount.Ceiling, Collision.None, 3, 3, R0, ';'),
+            E("LabLaserEmitter", "광학 시험 사출기", Kind.Trap, Mount.Rot, Collision.None, 1, 1, RA, '/'),
+            // 파괴형(적재 구역 — 4차 2026-12-02: 충돌 None, 그냥 부서지는 Prop)
+            E("LabStorageCrate", "보관 상자", Kind.Destructible, Mount.Floor, Collision.None, 1, 1, R0, '1'),
+            E("LabEquipmentCase", "장비 케이스", Kind.Destructible, Mount.Floor, Collision.None, 2, 2, R0, '2'),
+            E("LabSpecimenTank", "표본 수조", Kind.Destructible, Mount.Floor, Collision.None, 1, 3, R0, '3'),
+            E("LabServerRack", "서버 랙", Kind.Destructible, Mount.Floor, Collision.None, 1, 2, R0, '4'),
+            E("LabSupplyCart", "장비 카트", Kind.Destructible, Mount.Floor, Collision.None, 2, 1, R0, '5'),
+            // 플랫폼
+            E("LabPanelPlatform", "패널 발판", Kind.Platform, Mount.Any, Collision.OneWay, 3, 1, R0, '_'),
+            E("LabLabBench", "실험대", Kind.Platform, Mount.Floor, Collision.Solid, 3, 2, R0, '('),
+            // 장식
+            E("LabSiegeHatch", "격리 해치", Kind.Decoration, Mount.Any, Collision.None, 3, 3, R0, '<'),
+            E("LabSecurityCamera", "감시 카메라", Kind.Decoration, Mount.Any, Collision.None, 1, 1, RA, ':'),
+            E("LabMonitorWall", "모니터 벽", Kind.Decoration, Mount.Any, Collision.None, 4, 3, R0, '6'),
+            E("LabObservationWindow", "관측창", Kind.Decoration, Mount.Any, Collision.None, 6, 4, R0, '7'),
+            E("LabOpticsBench", "광학 실험대", Kind.Decoration, Mount.Floor, Collision.None, 4, 2, R0, '8'),
+            E("LabWarningSign", "경고 표지", Kind.Decoration, Mount.Any, Collision.None, 2, 2, R0, '9'),
+            E("LabCableTray", "케이블 트레이", Kind.Decoration, Mount.Any, Collision.None, 4, 1, R0, '0'),
+        };
+        Entry Of(string name) => list.First(e => e.prefabName == name);
+        // 중력형 파괴 Prop(표본 수조는 고정)
+        foreach (var name in new[] { "LabStorageCrate", "LabEquipmentCase", "LabServerRack", "LabSupplyCart" }) Of(name).gravity = true;
+        // 포탑 받침: 조준 사격이라 고정 위험 모양은 없다(차지 칸만 — v4-5 묶음·T10 간격은 그대로 받는다). 3차: 받침(PropTurretMount)은 배치 설정이 없어 위상 키도 없다
+        // (포탑 Enemy의 사격 박자는 패턴 SO — 묶음 안전 경로는 사이 안전 칸 4로).
+        foreach (var name in new[] { "LabTurretFloor", "LabTurretCeiling" }) { var turret = Of(name); turret.danger = Danger.None; turret.phaseKey = ""; }
+        // 광학 시험 사출기 = 소형 레이저 사출기 Variant(흰 하우징): 광선 위험·위상·예고(Prefab 기본 0.2초 — 템플릿은 0.5초 이상으로 둔다).
+        var laser = Of("LabLaserEmitter"); laser.danger = Danger.Ray; laser.phaseKey = "welderOffset"; laser.warningKey = "welderCharge"; laser.warningDefault = .2f;
+        // 이동 장치(도달성 검사 — 차지 칸은 늘지 않는다). 경로 크레인(LabPathCrane)은 컴포넌트(PropCraneHook)로 크레인 간선이 된다.
+        var beam = Of("LabTractorBeam"); beam.transit = Transit.Beam; beam.transitKey = "beamLength"; beam.transitDefault = 12f;
+        // 템플릿에 직접 두지 않는 실물(목표 SO가 출구 자리에 세운다)
+        Of("LabServerGate").templateAllowed = false;
+        Of("LabServerGate").note = "서버 겸 출구 문(DungeonPropExitGate Variant) 실물은 목표 SO(LabRoomClearObjective exitPrefab)가 서버 홀 출구 자리에 세웁니다 — "
+            + "템플릿에는 DungeonExitSlot(5×6)을 홀 바닥 가운데 놓으세요(맵 층 직접 배치 금지).";
+        Of("LabShieldField").note = "↑로 펴는 반구 방어 필드(5차 사용자 결정 — 예전처럼 fieldHold(기본 8초) 동안 서 있다가 접히고 fieldCooldown(기본 3초) 재사용 대기, 받침 게이지 8칸이 남은 유지 시간·대기 진행을 보인다; 반지름 fieldRadius 2.5~5·기본 3.5칸): "
+            + "발생기 위 바닥 가운데를 중심으로 펼쳐져 모든 적 공격(탄·레이저·Bomber 폭탄 — DESIGN_V3 §3.7)을 막는다. "
+            + "돔 안이 엄호 자리가 되게 양옆 2칸씩 서는 바닥을 두고 돔 안에 고체를 두지 않는다. "
+            + "서버 홀 2~4개(5차 — 3차 값으로 되돌림), 일반 전투 방마다 1~2개(5차 사용자 결정 — 서버 홀에만 모으지 않는다, 없으면 권장 알림).";
+        Of("LabTractorBeam").note = "회전 0 위·1 왼쪽·2 아래·3 오른쪽으로 쏜다(붙는 면은 반대쪽). 광선 칸(발사기 옆부터 beamLength칸, 폭 2)은 고체와 겹치지 않게.";
+        Of("LabPathCrane").note = "DungeonPropCraneHook Variant(기능·설정 키 동일 — cranePathCount·cranePath{i}X/Y·craneSpeed·zipRadius, 경로 규칙 v4-3·T10도 같다). "
+            + "연구소 방마다 정확히 1개(관리자 시험장 제외) — 방의 한쪽 끝(출입구 쪽)에서 반대쪽 끝까지(가로 방 좌↔우·세로 방 아래↔위·네모/L 대각).";
+        Of("LabGrappleNode").note = "DungeonPropCraneAnchor Variant(기능 동일) — 템플릿당 0~2개, 일부 템플릿에만. 방의 끝과 끝을 잇는 이동은 LabPathCrane.";
+        Of("LabTurretFloor").note = "포탑 받침 3×3(PropTurretMount — 방을 세우면 포탑 Enemy LabSentryFloor(체력 90)를 등장 연출 없이 즉시 낸다, 방 클리어 조건에서 빠짐 — DESIGN_V3 §3.6). "
+            + "배치 설정 없음. 같은 받침 2~5기를 한 줄 등간격으로, 사이 안전 칸 4(간격 7칸), 방어 필드 엄호와 짝.";
+        Of("LabTurretCeiling").note = "포탑 받침 3×3(천장 — 포탑 Enemy LabSentryCeiling(체력 70)을 즉시 낸다, DESIGN_V3 §3.6). 천장 위 칸이 지형. 배치 설정 없음. "
+            + "같은 받침 2~5기를 한 줄 등간격으로, 차지 칸 사이 4칸.";
+        Of("LabLaserEmitter").note = "DungeonPropLaserEmitter Variant(흰 하우징) — 회전 0 위·1 왼쪽·2 아래·3 오른쪽으로 쏜다. 한 방 최대 2개·서로 10칸 이상, 대기 welderIdle 4.5초 이상·"
+            + "welderOffset으로 엇갈림, 예고 welderCharge 0.5초 이상. 광선이 고체에서 끝나게 두어 경로 크레인 길을 남긴다.";
+        Of("LabSiegeHatch").note = "서버 홀 습격대 출현 자리(hatchKind 0 지상 = 뒤 벽 · 1 공중 = 천장). 서버 홀 밖에서는 장식으로만 선다.";
+        Of("LabRemoteConsole").note = "원격 방어 콘솔(DESIGN_V3 §3.3) — 그 방을 제압한 뒤 ↑: consoleKind 0 게틀링·1 레이저포는 서버 홀 장치를 원격 조종(Player는 그 자리 — 4차: 무한히 쏜다, "
+            + "같은 종류 장치가 여럿이면 무기 교체 키로 바꾼다), 3 방어막 즉시 재생성·4 서버 회복은 바로 작동(이 둘만 콘솔마다 던전당 1회). "
+            + "7차(사용자 — 전격 수류탄 방어 시설 삭제): 값 2(전격 수류탄 원격)는 지웠다 — 남아 있으면 검사 오류(게틀링 0·레이저포 1로). "
+            + "W1 방마다(일반 방 + 휴식 방 — 서버 홀·W2 대기실·시험장 제외) 무기 원격 콘솔(0·1) 1개 이상(없으면 오류 — 6차), "
+            + "템플릿당 2개까지(무기 1 + 지원 1), W1 분포 게틀링 11·레이저포 10·방어막 1·회복 1(7차). 출입구 띠에서 3칸 이상 떨어진 서는 면, 서버 홀 금지.";
+        Of("LabTeleportPad").note = "DungeonTeleportPad Variant(연구소 외형 — 기능·크기 6×4·받침 1줄 고체·소리 같음). 꼬리표 TeleportHub(큰 방)·TeleportNode(작은 방 — 덧붙는 중계 노드)와 함께 "
+            + "맵 층에 둔다(전투훈련 텔레포트와 같은 배치·검사 규칙 — 위는 비우고, 생성 구역과 겹치지 않고, 다른 상호작용 지점과 3.5칸). Lab 테마는 원본 DungeonTeleportPad 금지.";
+        Of("LabDefenseGatling").note = "방어 게틀링(3×3 — 받침 고정, 머리가 360도로 돈다(5차), 과열 없이 무한 연사): 장치에서 ↑로 직접 조종(서버 홀 장치는 원격 콘솔(게틀링 원격)로도). "
+            + "서버 홀 바닥 좌우 2기(5차 — 3차 값) · 일반 전투 방마다 방어 장치 1개쯤(큰 방 2개까지, 종류는 방마다 섞어 — 5차 사용자 결정, 없으면 권장 알림). "
+            + "방을 넓게 보는 가운데·높은 서는 면이 좋다 — 서버 홀에서는 서버·격리 해치와 고체 없는 사선.";
+        Of("LabDefenseLaser").note = "방어 레이저포(3×3 — 충전 → 관통 사격, 머리가 360도로 돈다(5차), 재사용 대기 없음): 장치에서 ↑로 직접 조종(서버 홀 장치는 원격 콘솔(레이저포 원격)로도). "
+            + "서버 홀 2기(7차 — 지운 전격 수류탄 발사기 자리까지) · 일반 전투 방마다 방어 장치 1개쯤(종류는 방마다 섞어 — 5차 사용자 결정). "
+            + "관통이라 긴 통로·협곡·세로 갱도를 길게 보는 자리가 좋다 — 서버 홀에서는 서버·격리 해치와 고체 없는 사선.";
         return list;
     }
 }

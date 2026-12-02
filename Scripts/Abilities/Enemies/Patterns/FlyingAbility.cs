@@ -49,7 +49,8 @@ public abstract class FlyingAbility : AiAbility
     protected void AcquireTarget()
     {
         PlayerController player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        target = player != null ? player.transform : null;
+        // 서버 방어 습격 적처럼 대상 재정의가 있으면 그 대상을 노린다(이동 속도 기준은 그대로 Player).
+        target = EnemyTargeting.TargetOf(controller);
         if (player != playerMoveOwner || playerMove == null)
         {
             playerMove = player != null ? player.GetComponent<MoveAbility>() : null;

@@ -7,6 +7,7 @@ public enum TrainingFailReason
     Destroyed,   // 체력이 0이 됨
     HitLimit,    // 피격 한도를 넘어 성적이 미흡이 됨
     TimeLimit,   // 제한 시간을 넘어 성적이 미흡이 됨
+    ServerDestroyed, // 연구소 서버 방어: 서버 코어 본체가 파괴됨(2026-11-30)
 }
 
 // 무장 하나가 한 판 동안 낸 피해와 회복.

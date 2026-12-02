@@ -72,11 +72,11 @@ public class TumblePatrolAbility : AiAbility
     protected override void OnWindupStart()
     {
         // 처음 순찰할 때는 바라보던 방향으로 간다. 다른 패턴을 마치고 돌아오면 플레이어 쪽으로 출발한다.
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        var aim = EnemyTargeting.TargetOf(controller);
         int direction = controller.Facing >= 0 ? 1 : -1;
-        if ((patrolData.facePlayerAfterEachStep || returningFromOtherPattern && patrolData.facePlayerAfterOtherPattern) && player != null)
+        if ((patrolData.facePlayerAfterEachStep || returningFromOtherPattern && patrolData.facePlayerAfterOtherPattern) && aim != null)
         {
-            float deltaX = player.transform.position.x - transform.position.x;
+            float deltaX = aim.position.x - transform.position.x;
             if (Mathf.Abs(deltaX) > 0.01f)
                 direction = deltaX > 0f ? 1 : -1;
         }
@@ -271,8 +271,8 @@ public class TumblePatrolAbility : AiAbility
         }
         if (!controller.IsGrounded) return;
         awaitingFaceDirection = false;
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        float deltaX = player != null ? player.transform.position.x - transform.position.x : 0f;
+        var aim = EnemyTargeting.TargetOf(controller);
+        float deltaX = aim != null ? aim.position.x - transform.position.x : 0f;
         sampledFaceDirection = Mathf.Abs(deltaX) > .01f ? (deltaX > 0f ? 1 : -1) : patrolDirection;
         hasFaceDirection = true;
         if (phase == Phase.Rest)

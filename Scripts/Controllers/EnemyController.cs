@@ -18,6 +18,11 @@ public class EnemyController : CharacterController2D
     public string DisplayName => !string.IsNullOrWhiteSpace(displayName) ? displayName : name.Replace("(Clone)", string.Empty).Trim();
 
     public EnemyController Poolkey { get; set; }
+    /// <summary>
+    /// 노릴 대상 재정의(연구소 서버 방어 습격 적 -> 서버 조준점). null이면 Player를 노린다(EnemyTargeting.TargetOf).
+    /// 풀로 돌아갈 때(OnDisable) 비운다.
+    /// </summary>
+    public Transform TargetOverride { get; set; }
 
     // 자율훈련장과 전투 훈련은 외형이 같은 훈련 표적을 공유합니다.
     public string CodexId => name switch
@@ -188,6 +193,26 @@ public class EnemyController : CharacterController2D
         if (original != null)
             attackOverrides.Add(new KeyValuePair<AnimationClip, AnimationClip>(original, clip));
     }
+    /// <summary>서버 코어(ServerHealth)에 닿은 근접 판정 피해(같은 적은 ServerHealth.ContactInterval마다 한 번).</summary>
+    public void RequestTouchDamage(ServerHealth server, float dmg, bool isBodyContact = true)
+    {
+        dmg = isBodyContact ? ResolveBodyContactDamage(dmg) : ResolveContactDamage(dmg);
+        ApplyContactDamage(server, dmg);
+    }
+
+    internal void ApplyBodyContactStep(ServerHealth server, float capturedDamage)
+        => ApplyContactDamage(server, capturedDamage);
+
+    private void ApplyContactDamage(ServerHealth server, float dmg)
+    {
+        if (!CanDealContactDamage || server == null || !float.IsFinite(dmg) || dmg <= 0f) return;
+        damageInfo.damageType = DamageType.Normal;
+        damageInfo.damage = dmg;
+        server.TakeContactDamage(this, damageInfo, transform.position);
+    }
+
+    private void OnDisable() => TargetOverride = null;
+
     public void RequestTouchDamage(PlayerHealth player, float dmg, bool isBodyContact = true)
     {
         dmg = isBodyContact ? ResolveBodyContactDamage(dmg) : ResolveContactDamage(dmg);
@@ -299,7 +324,9 @@ public class EnemyController : CharacterController2D
         CanTouchDamageActive(true);
         enemyHealth.IsInvincible = false;
     }
-    public IEnumerator OnSpawn()
+    public IEnumerator OnSpawn() => OnSpawn(false);
+    // instant: 기본 등장 연출(마스크 드러남)을 건너뛰고 한 프레임 뒤 바로 움직인다(2026-12-01 연구소 서버 습격 - 격리 해치 문 연출이 등장을 맡는다).
+    public IEnumerator OnSpawn(bool instant)
     {
         motor.ResetOneWayState();
         spawnController.ResetSpawnSequence();
@@ -323,7 +350,13 @@ public class EnemyController : CharacterController2D
         if (teleporter != null)
             teleporter.Cancel();
 
-        yield return spawnController.PlaySpawnSequence();
+        if (instant)
+        {
+            // 등장 연출을 건너뛰어도 연출이 끝난 뒤의 표시 상태(마스크 해제)는 맞춘다 - 없으면 적이 보이지 않는다(2026-12-01 연구소 습격 적 버그).
+            spawnController.CompleteRevealInstantly();
+            yield return null;
+        }
+        else yield return spawnController.PlaySpawnSequence();
 
         ExitFreeze();
     }

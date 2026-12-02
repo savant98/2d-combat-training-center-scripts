@@ -99,7 +99,8 @@ public sealed class ScreenReadability : MonoBehaviour
         UpdateVeils(layers, camera);
     }
 
-    // 지금 방에 켜진 배경 Prefab(배경별 안개를 고르는 열쇠). 던전 벽면 키트(방 덮어쓰기)는 null → 기본 층.
+    // 지금 방에 켜진 배경 Prefab(배경별 안개를 고르는 열쇠). 던전 벽면 키트(방 덮어쓰기)는 그 키트 Prefab — backdropHazes에 없으면 기본 층이라
+    // 예전과 같고, 연구소 흰 벽면처럼 등록한 키트만 자기 안개를 쓴다(2026-11-30).
     // Wave별 배경(backgroundPrefab, WaveRoomBackground.SelectedPrefab) > 방 배경 교체(WaveDataSO.roomBackdrop) 순서다. Lobby 같은 Scene 배경은 null.
     private GameObject CurrentBackdrop()
     {
@@ -108,7 +109,7 @@ public sealed class ScreenReadability : MonoBehaviour
         var background = content.GetComponent<WaveRoomBackground>();
         if (background != null)
         {
-            if (background.HasRoomOverride) return null;
+            if (background.HasRoomOverride) return background.RoomWallPrefab;
             if (background.SelectedPrefab != null) return background.SelectedPrefab;
         }
         return host != null && host.Content != null ? host.ContentBackdrop : null;

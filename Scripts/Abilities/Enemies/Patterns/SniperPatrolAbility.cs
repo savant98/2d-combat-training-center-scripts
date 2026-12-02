@@ -48,6 +48,9 @@ public class SniperPatrolAbility : AiAbility
     private bool teleporting;
     private bool shotLineCached;
     private float nextShotLineCheck;
+    // 감지 중 마지막으로 정한 공격 위치(대형 칸 보정 뒤). 첫 사격 전 도착 판정에 쓴다.
+    private bool holdPointKnown;
+    private Vector2 lastHoldPoint;
     private bool[] rendererStates;
     private bool wasInvincible;
     private bool teleportRequested;
@@ -64,6 +67,14 @@ public class SniperPatrolAbility : AiAbility
     public EnemyFlock FormationFlock => formationFlock;
     public EnemyFlightNavigator Navigator => navigator;
     public bool HasAttackOverride => hasAttackOverride;
+    /// <summary>감지 중 마지막으로 정한 공격 위치(검사용). 아직 없으면 false.</summary>
+    public bool TryGetAttackPoint(out Vector2 point)
+    {
+        point = lastHoldPoint;
+        return holdPointKnown;
+    }
+    /// <summary>소환 뒤 첫 사격을 아직 하지 않아 공격 위치 도착을 기다리는 중인지(firstShotInPosition을 끄면 늘 false).</summary>
+    public bool FirstShotPending => PatrolData.firstShotInPosition && nextAbility is SniperLaserAbility shot && !shot.UsedSinceSpawn;
 
     private void Awake() => navigator = EnemyFlightNavigator.Attach(gameObject);
 
@@ -112,7 +123,21 @@ public class SniperPatrolAbility : AiAbility
     protected override void OnExecute(float t) => Patrol();
     protected override bool CanFinishExecute(float elapsed) =>
         !teleporting && HasTarget && elapsed >= attackWait
-        && nextAbility != null && (nextAbility is SniperLaserAbility shot ? shot.CanBeginShot && ShotLineReady(shot) : nextAbility.IsReady());
+        && nextAbility != null && (nextAbility is SniperLaserAbility shot ? shot.CanBeginShot && FirstShotInPosition() && ShotLineReady(shot) : nextAbility.IsReady());
+
+    // 10차(2026-12-03 사용자 — '최초 소환 직후 너무 멀리서 저격'): 첫 사격은 쿨타임 없이 순찰 대기(attackWait)만 지나면 시작되어
+    // 멀리 소환된 Sniper가 오는 길에 쐈다. 두 번째부터는 쿨타임 동안 공격 위치에 와서 쏘므로, 첫 사격도 공격 위치에 와야 시작한다.
+    // 공격 위치 = 지금 날아가는 유지 지점(대형 칸 보정 뒤)에서 firstShotArrivalRadius 안이거나, 그 지점보다 Player에 가깝다.
+    private bool FirstShotInPosition()
+    {
+        if (!FirstShotPending) return true;
+        if (!holdPointKnown || target == null) return false;
+        Vector2 position = transform.position;
+        Vector2 player = target.position;
+        float radius = PatrolData.firstShotArrivalRadius;
+        return (position - lastHoldPoint).sqrMagnitude <= radius * radius
+            || (position - player).sqrMagnitude <= (lastHoldPoint - player).sqrMagnitude;
+    }
 
     // 사격선이 지형에 막힌 동안은 레이저를 시작하지 않는다(5차 S1 — 벽에 헛사격하며 멈추지 않고 회피·재선정을 이어 간다).
     // 광선 하나라 순찰 SO attackCheckInterval(기본 0.1초)마다만 다시 묻는다. requireLineOfSight를 끄면 기존처럼 막혀도 쏜다.
@@ -160,13 +185,14 @@ public class SniperPatrolAbility : AiAbility
         ClearPostReloadTeleport();
         hasAttackOverride = false;
         holdCacheValid = false;
+        holdPointKnown = false;
     }
 
     // 같은 Player면 이동 속도 구성요소를 다시 찾지 않는다.
     private void AcquireTarget()
     {
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        target = player != null ? player.transform : null;
+        target = EnemyTargeting.TargetOf(controller);
         if (player != playerMoveOwner || playerMove == null)
         {
             playerMove = player != null ? player.GetComponent<MoveAbility>() : null;
@@ -233,6 +259,8 @@ public class SniperPatrolAbility : AiAbility
         SetFlockRole(detected ? EnemyFlockRole.Formation : EnemyFlockRole.LocalPatrol);
         if (detected && PatrolData.moveAsFlock && formationFlock != null)
             point = ProjectFormation(formationFlock.GetFormationPoint(flockMember, point, PatrolData.formationSpacing, PatrolData.formationHeightRatio), point);
+        lastHoldPoint = point;
+        holdPointKnown = detected;
 
         if (Time.time >= nextWanderTime)
         {
@@ -394,6 +422,9 @@ public class SniperPatrolAbility : AiAbility
         Vector2 anchor = player + Vector2.up * AvailableDistance(player, Vector2.up, PatrolData.playerOffset.y);
         float wantedDistance = Mathf.Max(PatrolData.playerOffset.x,
             Mathf.Abs(transform.position.x - player.x) + PatrolData.retreatExtraDistance);
+        // 10차: 첫 사격 전에는 기본 거리보다 멀리 물러나지 않는다(멀리 소환된 채 좌우 전환하면 그 먼 후퇴 자리가 공격 위치가 된다).
+        // 이미 기본 거리보다 멀면 후퇴 후보가 없어 순간이동하지 않고 계속 다가온다.
+        if (FirstShotPending) wantedDistance = PatrolData.playerOffset.x;
         float distance = AvailableDistance(anchor, Vector2.right * nextSide, wantedDistance);
         float otherDistance = AvailableDistance(anchor, Vector2.right * -nextSide, wantedDistance);
         Vector2 point = anchor + Vector2.right * (nextSide * distance);

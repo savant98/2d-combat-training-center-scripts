@@ -770,10 +770,11 @@ public partial class WaveEditorWindow : EditorWindow
         var view = brush != null ? brush.GetComponent<WaveTerrainCellView>() : null;
         var styles = data.cellMap.styles ?? Array.Empty<WaveCellStyle>();
         bool mapOneWay = view != null && view.kind == WaveCellKind.OneWayPlatform && data.cellMap.oneWayPrefab == view;
-        if (view != null && view.ownVisual && !mapOneWay)
+        if (view != null && !mapOneWay)
         {
+            // 그 셀 Prefab을 쓰는 스타일이 있으면 그 번호로 칠한다(자기 그림 셀, 그리고 연결 그림을 쓰는 테마 셀 — 연구소 LabPanelCell은 0번 스타일의 셀이다).
             for (int i = 0; i < styles.Length; i++) if (styles[i] != null && styles[i].prefab == view) return i;
-            return create ? EnsureStyle(view) : -1;
+            if (view.ownVisual) return create ? EnsureStyle(view) : -1;
         }
         bool own = fallback >= 0 && fallback < styles.Length && styles[fallback] != null && styles[fallback].prefab != null;
         return own ? Mathf.Min(1, styles.Length - 1) : fallback;

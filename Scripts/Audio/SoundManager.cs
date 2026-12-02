@@ -34,6 +34,12 @@ public class SoundManager : MonoBehaviour
     private readonly Dictionary<AudioSource, SoundBus> sourceBuses = new();
     private readonly Dictionary<AudioSource, Coroutine> returnRoutines = new();
     private readonly Dictionary<int, AudioClip> sfxExceptions = new();
+
+    // 9차(2026-12-03 사용자 요청): 위치 기반 음소거. 등록한 판정이 true를 돌려주는 자리의 효과음(SFX 버스)은 재생하지 않고,
+    // 그 자리의 반복음은 매 프레임 음소거한다(판정이 풀리면 다시 들린다). 연구소 서버 홀처럼 Player가 보지 않는 곳의 전투 소리를 끈다.
+    public static System.Func<Vector3, bool> WorldMuted;
+    public static bool IsWorldMuted(Vector3 position) => WorldMuted != null && WorldMuted(position);
+    private bool worldMuteApplied;
     private int nextSfxScope;
 
     // 차단은 중첩 가능하다. 모든 소유자가 허용한 Clip만 통과한다.
@@ -159,6 +165,7 @@ public class SoundManager : MonoBehaviour
             return null;
 
         AudioSource source = sfxPool.Dequeue();
+        source.mute = false; // 9차: 음소거된 반복음이 풀에 돌아온 소스를 다시 쓸 때
         activeSfxSources.Add(source);
         return source;
     }
@@ -218,7 +225,25 @@ public class SoundManager : MonoBehaviour
         return bgmPlaybackId;
     }
 
-    private void Update() => PromoteScheduledBgm();
+    private void Update()
+    {
+        PromoteScheduledBgm();
+        ApplyWorldMute();
+    }
+
+    // 9차: 재생 중인 효과음 반복음을 위치 기반 음소거 판정에 맞춘다(판정이 없어지면 한 번 모두 풀고 멈춘다).
+    private void ApplyWorldMute()
+    {
+        if (WorldMuted == null && !worldMuteApplied) return;
+        worldMuteApplied = WorldMuted != null;
+        foreach (var handle in loopHandleClips.Keys)
+        {
+            AudioSource source = handle != null ? handle.GetSource() : null;
+            if (source == null) continue;
+            bool mute = WorldMuted != null && sourceBuses.TryGetValue(source, out var bus) && bus == SoundBus.SFX && WorldMuted(source.transform.position);
+            if (source.mute != mute) source.mute = mute;
+        }
+    }
 
     private void PromoteScheduledBgm()
     {
@@ -440,6 +465,8 @@ public class SoundManager : MonoBehaviour
     {
         if (sound == null || sound.clip == null || IsSfxSuppressed(sound))
             return;
+        if (sound.bus == SoundBus.SFX && IsWorldMuted(position))
+            return;
 
         AudioClip clip = sound.clip;
 
@@ -505,6 +532,7 @@ public class SoundManager : MonoBehaviour
         source.spatialBlend = sound.spatialBlend;
         source.outputAudioMixerGroup = sound.bus == SoundBus.BGM ? bgmMixerGroup : sfxMixerGroup;
         source.loop = true;
+        source.mute = sound.bus == SoundBus.SFX && IsWorldMuted(position);
         source.Play();
 
         SoundHandle handle = new SoundHandle(source, this);

@@ -16,6 +16,11 @@ using UnityEngine;
 // 충돌·설치면·위험 범위는 카탈로그(DungeonPropCatalogSO)의 빌더 정의를 쓰고, 카탈로그에 없는 항목(회귀 고정물 등)은 Prefab 충돌체로 대신 센다.
 // 심각도는 Sink가 정한다: Firm = 빌더 오류 규칙(엄격이면 오류, 아니면 경고), Complete = 완성도 규칙(엄격이면 오류 — Completeness 표시), Advice = 권장(늘 경고).
 // 7차(DESIGN_V7): 낙석 구조물 규칙 'v7 낙석'은 DungeonTemplateValidation.Rules7.cs(이 진입점에서 부른다). 고정 크레인 경로 점 = DungeonCranePaths.HangFeet(V11 — 매달린 발).
+// 연구소(2026-11-30): Lab 테마 규칙은 DungeonTemplateValidation.RulesLab.cs(이 진입점에서 부른다). 도달성 탐색에는 카탈로그 이동 장치(견인 광선 — transit Beam)를
+// 테마와 무관하게 더했다(장치가 없는 템플릿은 결과가 같다). 충돌 Base는 카탈로그 baseRows 줄. 옛 광학 크레인·목표 자리 생략 특례는 지웠다.
+// 연구소 2차(2026-12-01 — DESIGN_V2 §7): 광자 다리(투사기에 닿으면 켜지는 OneWay 받침 — Model.Bridges·ExploreTransit)를 지웠고, 연구소 테마는 W1 목표가 방 제압이라
+// 전투 후보 목표 자리 수(v4-7)를 보지 않는다(목표 자리 표식은 Lab 테마 금지 — T6). 기본 테마(Combat) 결과는 바뀌지 않는다.
+// 연구소 3차(2026-12-01 — DESIGN_V3 §7): 도달성(v4-2)에 원격 콘솔·서버 홀 방어 장치의 사용 자리를 더했다(RulesLab IsLabStation — 이 장치가 없는 기본 테마 결과는 그대로).
 public static partial class DungeonTemplateValidation
 {
     /// <summary>검사 설정. null이면 <see cref="OptionsFor"/>(에셋 경로)로 정한다.</summary>
@@ -169,7 +174,10 @@ public static partial class DungeonTemplateValidation
                 {
                     case DungeonPropCatalogSO.Collision.Solid: model.PropSolids.UnionWith(item.Cells); break;
                     case DungeonPropCatalogSO.Collision.OneWay: for (int x = area.xMin; x < area.xMax; x++) model.PropOneWay.Add(new Vector2Int(x, area.yMax - 1)); break;
-                    case DungeonPropCatalogSO.Collision.Base: for (int x = area.xMin; x < area.xMax; x++) model.PropSolids.Add(new Vector2Int(x, area.yMin)); break;
+                    case DungeonPropCatalogSO.Collision.Base:
+                        for (int x = area.xMin; x < area.xMax; x++)
+                            for (int y = area.yMin; y < Mathf.Min(area.yMax, area.yMin + entry.BaseRows); y++) model.PropSolids.Add(new Vector2Int(x, y));
+                        break;
                 }
                 if (!string.IsNullOrEmpty(entry.padHeightKey))
                 {
@@ -211,13 +219,8 @@ public static partial class DungeonTemplateValidation
             {
                 route.Corners = DungeonCranePaths.Feet(item.Prefab, item.Root, settings);
                 if (route.Corners.Count == 0) route.Corners.Add(DungeonCranePaths.HomeFeet(item.Prefab, item.Root));
-                route.Points = PathSamples(DungeonCranePaths.Route(item.Prefab, route.Corners));
-                if (DungeonCranePaths.IsOpticalCrane(item.Prefab))
-                {
-                    route.Sweep.UnionWith(BodyCells(route.Corners[0]));
-                    route.Sweep.UnionWith(BodyCells(route.Corners[route.Corners.Count - 1]));
-                }
-                else foreach (var p in route.Points) route.Sweep.UnionWith(SweepCells(p));
+                route.Points = PathSamples(route.Corners);
+                foreach (var p in route.Points) route.Sweep.UnionWith(SweepCells(p));
             }
             else
             {
@@ -264,7 +267,7 @@ public static partial class DungeonTemplateValidation
         MetaRules(template, sink);
         ThemeRules(template, options?.Theme, sink);
         EncounterRules(template, model, sink);
-        PlacementRules(template, model, sink);
+        PlacementRules(template, model, sink, IsLabTheme(options));
         var cranes = CraneRoutes(model);
         var traps = model.Items.Where(i => i.Entry != null && i.Entry.kind == DungeonPropCatalogSO.Kind.Trap).ToList();
         Func<Vector2Int, bool> inside = model.HasRegion ? (Func<Vector2Int, bool>)model.Interior.Contains : c => !model.Blocked(c);
@@ -278,6 +281,7 @@ public static partial class DungeonTemplateValidation
             CraneTrapRules(cranes, traps, dangers, sink);
         }
         BreakableRules(template, model, sink);
+        if (IsLabTheme(options)) LabRules(template, model, cranes, traps, sink);   // 연구소(Lab 테마 — RulesLab)
         var stands = model.HasRegion ? ClearanceRule(model, sink) : new List<StandCell>();
         if (model.HasRegion) ReachRules(model, cranes, stands, sink);
     }
@@ -355,7 +359,7 @@ public static partial class DungeonTemplateValidation
     }
 
     // ── 배치(빌더 Inspect Prop 규칙 — 카탈로그 Prop) ──
-    static void PlacementRules(DungeonRoomTemplateSO template, Model model, Sink sink)
+    static void PlacementRules(DungeonRoomTemplateSO template, Model model, Sink sink, bool lab = false)
     {
         int counted = 0;
         var baseOwner = new Dictionary<Vector2Int, Placed>();
@@ -433,11 +437,12 @@ public static partial class DungeonTemplateValidation
         int low = template.sizeClass == DungeonRoomSize.Small ? 2 : 5;
         if (counted < low || counted > PropLimit) sink.Advice($"Prop {counted}개(표식 제외, 권장 {low}~{PropLimit} — 규칙 v4-11).");
         // 목표 자리 수(규칙 v4-7): 전투 후보 템플릿(일반 · 휴식 아님 · 시작 전용 아님)은 1~2개.
+        // 연구소 2차(lab): W1 목표가 방 제압(RoomClearObjectiveSO)이라 목표 자리를 쓰지 않는다 — 수는 보지 않고, 표식이 있으면 Lab 테마 금지(T6)가 알린다.
         sink.Rule = "v4-7 목표 자리";
         int slots = model.Items.Count(i => WavePrefabVisuals.IsDungeonObjectiveSlot(i.Prefab));
         bool startOnly = model.Items.Any(i => WavePrefabVisuals.IsDungeonExitSlot(i.Prefab));
         bool candidate = template.role == DungeonRoomRole.Normal && !template.HasTag(DungeonRoomTags.Rest) && !startOnly;
-        if (candidate && !DungeonPropCatalogSO.Active.OmitsObjectiveSlots(ThemeOf(AssetDatabase.GetAssetPath(template))) && (slots < 1 || slots > 2)) sink.Complete($"전투 후보 템플릿인데 목표 자리(4×6)가 {slots}개입니다(1~2개 — 규칙 v4-7).");
+        if (candidate && !lab && (slots < 1 || slots > 2)) sink.Complete($"전투 후보 템플릿인데 목표 자리(4×6)가 {slots}개입니다(1~2개 — 규칙 v4-7).");
     }
 
     // ── 함정 묶음(규칙 v4-5)·레이저 예고·함정 칸 금지 구역 ──
@@ -695,12 +700,14 @@ public static partial class DungeonTemplateValidation
     }
 
     // ── 도달성(규칙 v4-2 — 빌더 Explore): 걷기·1회 점프·점프대·크레인(경로 크레인은 양 끝 도크)으로 출입구·자리 표식·크레인·넉넉한 바닥에 닿는지 ──
+    //    연구소(2026-11-30): 카탈로그 이동 장치 — 견인 광선(들어간 자리부터 광선 끝까지 실려 가며 도중에 옆·점프로 빠짐)도 이동 수단이다(2차: 광자 다리는 지웠다).
     static void ReachRules(Model model, List<CraneRoute> cranes, List<StandCell> clearance, Sink sink)
     {
         sink.Rule = "v4-2 도달성";
-        var (stands, hangs) = Explore(model, model.StartCell, JumpRise, JumpReach, cranes);
+        var beams = BeamRoutes(TransitRoutes(model));
+        var (stands, hangs) = Explore(model, model.StartCell, JumpRise, JumpReach, cranes, beams);
         if (stands.Count == 0) return;   // 시작 좌표가 설 수 없는 자리면 실내 검사가 이미 알린다
-        var (stands2, hangs2) = Explore(model, model.StartCell, DoubleRise, DoubleReach, cranes);
+        var (stands2, hangs2) = Explore(model, model.StartCell, DoubleRise, DoubleReach, cranes, beams);
         var reached = Covered(stands);
         var reached2 = Covered(stands2);
         void Need(string label, bool ok1, bool ok2, int spawn, Vector2Int? cell)
@@ -718,6 +725,12 @@ public static partial class DungeonTemplateValidation
             var xs = Enumerable.Range(item.Area.xMin, Mathf.Max(1, item.Area.width - 1)).Select(x => new Vector2Int(x, item.Area.yMin)).ToArray();
             Need(item.Label, xs.Any(stands.Contains), xs.Any(stands2.Contains), item.Index, item.Area.position);
         }
+        // 연구소 3차(RulesLab IsLabStation): 원격 콘솔·서버 홀 방어 장치는 사용 자리(차지 칸 아랫줄에 선 몸 — 자리 표식과 같은 계산)에 닿아야 한다.
+        foreach (var item in model.Items.Where(IsLabStation))
+        {
+            var xs = Enumerable.Range(item.Area.xMin, Mathf.Max(1, item.Area.width - 1)).Select(x => new Vector2Int(x, item.Area.yMin)).ToArray();
+            Need(item.Label + " 사용 자리", xs.Any(stands.Contains), xs.Any(stands2.Contains), item.Index, item.Area.position);
+        }
         for (int i = 0; i < cranes.Count; i++)
         {
             int index = i;
@@ -727,6 +740,13 @@ public static partial class DungeonTemplateValidation
         {
             var cells = Enumerable.Range(x0, x1 - x0 + 1).Select(x => new Vector2Int(x, y)).ToArray();
             Need($"넉넉한 바닥 y {y} x {x0}~{x1}", cells.Any(reached.Contains), cells.Any(reached2.Contains), -1, cells[0]);
+        }
+        // 연구소: 견인 광선을 시작점에서 쓸 수 있는지(권장 — 들어갈 수 없는 장치는 이동 수단이 되지 않는다).
+        for (int b = 0; b < beams.Count; b++)
+        {
+            int index = cranes.Count + b;
+            if (hangs.Any(h => h.x == index) || hangs2.Any(h => h.x == index)) continue;
+            sink.Advice($"{beams[b].Label}: 시작점에서 견인 광선에 들어갈 수 없습니다(걷기·점프·점프대·크레인으로 — 규칙 v4-2 도달성).", 0, beams[b].Item.Index, beams[b].Item.Area.position);
         }
     }
 
@@ -798,13 +818,15 @@ public static partial class DungeonTemplateValidation
         cache[key] = clear;
         return clear;
     }
-    static (HashSet<Vector2Int> stands, HashSet<Vector2Int> hangs) Explore(Model m, Vector2Int start, int rise, int reach, List<CraneRoute> cranes)
+    // 연구소: beams = 견인 광선(hang 번호 x = 크레인 수 + 광선 번호, y = 광선 점 번호). 비우면(기본 테마) 예전과 같다.
+    static (HashSet<Vector2Int> stands, HashSet<Vector2Int> hangs) Explore(Model m, Vector2Int start, int rise, int reach, List<CraneRoute> cranes, List<TransitRoute> beams = null)
     {
         var stands = new HashSet<Vector2Int>();
         var hangs = new HashSet<Vector2Int>();
         var cache = new Dictionary<(int, int, int, int), bool>();
         var queue = new Queue<(bool hang, Vector2Int at)>();
         int minX = m.InteriorBox.xMin - 1, maxX = m.InteriorBox.xMax - 1;
+        beams ??= new List<TransitRoute>();
         int? s = Land(m, start.x, start.y);
         if (!s.HasValue) return (stands, hangs);
         void PushStand(Vector2Int n)
@@ -828,6 +850,31 @@ public static partial class DungeonTemplateValidation
                     if (hangs.Add(new Vector2Int(ci, k))) queue.Enqueue((true, new Vector2Int(ci, k)));
             }
         }
+        // 연구소: 견인 광선 들어가기 — 몸(2×2, 왼쪽 아래 (x, y))이 제자리에서 up칸까지 오르는 동안 광선 칸과 겹치면, 가장 가까운 광선 점부터 끝까지 실려 간다.
+        void Beams(int x, int y, int up)
+        {
+            for (int bi = 0; bi < beams.Count; bi++)
+            {
+                var beam = beams[bi];
+                for (int h = y; h <= y + up; h++)
+                {
+                    if (h > y && !Fits(m, x, h)) break;
+                    if (!beam.Cells.Contains(new Vector2Int(x, h)) && !beam.Cells.Contains(new Vector2Int(x + 1, h))
+                        && !beam.Cells.Contains(new Vector2Int(x, h + 1)) && !beam.Cells.Contains(new Vector2Int(x + 1, h + 1))) continue;
+                    var body = new Vector2(x + 1f, h);
+                    int entry = 0;
+                    float best = float.MaxValue;
+                    for (int k = 0; k < beam.Points.Count; k++)
+                    {
+                        float distance = (beam.Points[k] - body).sqrMagnitude;
+                        if (distance < best) { best = distance; entry = k; }
+                    }
+                    for (int k = entry; k < beam.Points.Count; k++)
+                        if (hangs.Add(new Vector2Int(cranes.Count + bi, k))) queue.Enqueue((true, new Vector2Int(cranes.Count + bi, k)));
+                    break;
+                }
+            }
+        }
         PushStand(new Vector2Int(start.x, s.Value));
         int guard = 0;
         while (queue.Count > 0 && guard++ < 200000)
@@ -841,6 +888,19 @@ public static partial class DungeonTemplateValidation
                     if (m.Pads.TryGetValue(c, out int padRise)) r = Mathf.Max(r, padRise);
                 foreach (var n in JumpMoves(m, at.x, at.y, r, reach)) PushStand(n);
                 Zips(new Vector2(at.x + 1, at.y + DungeonCranePaths.BodyLift), -1);
+                if (beams.Count > 0) Beams(at.x, at.y, r);
+            }
+            else if (at.x >= cranes.Count)
+            {
+                // 연구소: 견인 광선에 실린 몸(끝에서는 정지 비행) — 옆으로 빠져 떨어지기·점프로 이탈·크레인 붙기.
+                var feet = beams[at.x - cranes.Count].Points[at.y];
+                int xl = Mathf.FloorToInt(feet.x - .5f), yc = Mathf.FloorToInt(feet.y + 1e-4f);
+                if (Fits(m, xl, yc))
+                {
+                    foreach (var n in WalkMoves(m, xl, yc)) PushStand(n);
+                    foreach (var n in JumpMoves(m, xl, yc, rise, reach)) PushStand(n);
+                }
+                Zips(feet + Vector2.up * DungeonCranePaths.BodyLift, -1);
             }
             else
             {
@@ -899,7 +959,10 @@ public static partial class DungeonTemplateValidation
         {
             case DungeonPropCatalogSO.Collision.Solid: foreach (var c in CellsOf(area)) solid.Add(c); break;
             case DungeonPropCatalogSO.Collision.OneWay: for (int x = area.xMin; x < area.xMax; x++) support.Add(new Vector2Int(x, area.yMax - 1)); break;
-            case DungeonPropCatalogSO.Collision.Base: for (int x = area.xMin; x < area.xMax; x++) solid.Add(new Vector2Int(x, area.yMin)); break;
+            case DungeonPropCatalogSO.Collision.Base:
+                for (int x = area.xMin; x < area.xMax; x++)
+                    for (int y = area.yMin; y < Mathf.Min(area.yMax, area.yMin + entry.BaseRows); y++) solid.Add(new Vector2Int(x, y));
+                break;
         }
     }
 }

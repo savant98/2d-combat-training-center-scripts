@@ -9,6 +9,8 @@ using UnityEngine;
 /// 고속 구간에서는 아래로 지나가는 수직 잔상과 갱도 구조물, 음높이와 진동으로 속도를 느끼게 한다.
 /// 가장 어두울 때 방을 바꾸고 케이지와 카메라, 이동 구속 영역을 같은 양만큼 옮긴다.
 /// 실제 이동은 모터의 구속 영역으로 처리하고, 케이지와 카메라는 그 위치를 보간한다.
+/// 도착 구간에는 시작 방 바깥을 시작 방 지형 그림으로 채워(FieldElevatorSurround, 충돌 없음) 방 둘레가 비어 보이지 않고 암흑으로 이어지게 하며,
+/// 교장 카메라로 넘길 때(Releasing) 지운다.
 /// </summary>
 [DisallowMultipleComponent, DefaultExecutionOrder(98)]
 public sealed class FieldElevatorRide : MonoBehaviour
@@ -96,6 +98,10 @@ public sealed class FieldElevatorRide : MonoBehaviour
     public BoxCollider2D RideBounds => rideBounds;
     public GameObject Rig => rig;
     public FieldElevator Elevator => elevator;
+    /// <summary>도착 구간에 시작 방 바깥을 시작 방 지형 그림으로 채우는 장치(처음 도착할 때 Rig 아래에 만든다. 그 전에는 null).</summary>
+    public FieldElevatorSurround Surround => surround;
+    /// <summary>이번 이동에서 바깥 채움을 지우기 시작한 단계(정상 도착이면 Releasing). 아직 지우지 않았으면 Idle.</summary>
+    public Phase SurroundRemovedPhase { get; private set; } = Phase.Idle;
 
     private FieldElevator armed, source;
     private PlayerController player;
@@ -114,6 +120,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
     private float peakSpeed, shaftUrgency, arrivalProgress;
     private float shaftMinY, shaftMaxY;
     private bool parkPending;
+    private FieldElevatorSurround surround;
 
     // 이 이동이 맡은 것(정리할 때 되돌린다)
     private bool ownsUi, previousPause;
@@ -217,6 +224,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
         HoldSeconds = 0f;
         CarSpeed = 0f;
         LastRelocation = Vector3.zero;
+        SurroundRemovedPhase = Phase.Idle;
         rideRoutine = StartCoroutine(RideRoutine(context));
         return true;
     }
@@ -377,6 +385,8 @@ public sealed class FieldElevatorRide : MonoBehaviour
             for (var step = TravelUp(RushRampSeconds, t => rampDistance * t,
                 t => SetRushEffects(true, Mathf.SmoothStep(1f, 0f, t))); step.MoveNext();)
                 yield return step.Current;
+            // 차폐가 걷히기 직전(방 내용 불러오기·첫 방 준비가 끝난 뒤) 시작 방 바깥을 시작 방 지형 그림으로 채운다(도착 구간 동안만, 충돌 없음).
+            BuildSurround();
             SetRushEffects(false, 0f);
             CurrentPhase = Phase.Arriving;
             LandingY = ResolveLandingY();
@@ -511,6 +521,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
     private void Release()
     {
         CurrentPhase = Phase.Releasing;
+        RetireSurround();
         if (confined && player != null)
         {
             motor.ClearConfinement();
@@ -588,6 +599,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
         if (rideCamera != null) rideCamera.Priority = idlePriority;
         SetRushEffects(false, 0f);
         SetExteriorOpacity(0f);
+        ClearSurround();
         if (!IsRiding) CurrentPhase = Phase.Idle;
         if (!hierarchy) { parkPending = true; return; }
         parkPending = false;
@@ -1083,6 +1095,56 @@ public sealed class FieldElevatorRide : MonoBehaviour
 
     private static Rect Offset(Rect r, Vector2 by) => new Rect(r.position + by, r.size);
     private static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+
+    // ===================== 도착 구간 바깥 채움 =====================
+
+    // 시작 방 바깥(카메라 테두리 밖)을 시작 방 벽과 같은 지형 그림으로 채우고 멀어질수록 어둡게 한다(FieldElevatorSurround).
+    // 장식이므로 실패해도 이동은 계속한다(예외는 기록만 한다).
+    private void BuildSurround()
+    {
+        if (rig == null || host == null || host.Content == null || host.entryPoint == null) return;
+        if (!host.Content.TryGetComponent(out WaveCellTerrain terrain)) return;
+        try
+        {
+            if (surround == null)
+            {
+                var node = new GameObject("ArrivalSurround") { layer = rig.layer };
+                node.transform.SetParent(rig.transform, false);
+                surround = node.AddComponent<FieldElevatorSurround>();
+            }
+            surround.Build(terrain, host.entryPoint.position);
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e, this);
+            if (surround != null) surround.Clear();
+        }
+    }
+
+    // 도착 완료(Releasing)에 지운다. 이 프레임부터 Brain 출력이 교장 카메라 범위(던전 방은 셀 외접 테두리 안, 넓은 화면의 바깥 여백은
+    // 불투명 음영)에 갇혀 바깥이 보이지 않는다. 직전 화면(이동 카메라)에 그린 칸이 걸려 있었으면(카메라 지연·흔들림) 잠깐 투명하게 한 뒤 지운다.
+    private void RetireSurround()
+    {
+        if (surround == null || !surround.IsShown) return;
+        if (SurroundRemovedPhase == Phase.Idle) SurroundRemovedPhase = CurrentPhase;
+        var view = Camera.main;
+        surround.Retire(view != null ? ViewRect(view) : default);
+    }
+
+    // 장치를 끌 때(정상 종료·중단) 남은 채움을 바로 지운다.
+    private void ClearSurround()
+    {
+        if (surround == null) return;
+        if (surround.IsShown && SurroundRemovedPhase == Phase.Idle) SurroundRemovedPhase = CurrentPhase;
+        surround.Clear();
+    }
+
+    private static Rect ViewRect(Camera view)
+    {
+        float halfHeight = view.orthographicSize, halfWidth = halfHeight * view.aspect;
+        Vector2 center = view.transform.position;
+        return Rect.MinMaxRect(center.x - halfWidth, center.y - halfHeight, center.x + halfWidth, center.y + halfHeight);
+    }
 
     // ===================== 소리·흔들림 =====================
 

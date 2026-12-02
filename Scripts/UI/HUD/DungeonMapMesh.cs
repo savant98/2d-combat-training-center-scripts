@@ -39,6 +39,28 @@ using UnityEngine.UI;
 ///   꺾쇠·표지·화면 밖 화살). 난이도 '상급' 주황(#FF8C1F)과 색이 겹치므로 흰 꺾쇠 모양으로 구분한다. 지금 방 안의 미클리어 점은 그리지 않는다.
 ///   확대·축소: <see cref="FitFloor"/>의 선택 인자 zoomPitch(0이면 지금과 같음)와 단계 pitch 계산(<see cref="FullPitch"/>·<see cref="ZoomPitch"/>).
 ///   V6: 현장 단말기 정보 판이 지도와 같은 레버·출구 배지를 그리도록 공개 감싸기 <see cref="WriteObjectiveBadge"/>를 둔다(기하·색 그대로).
+/// - 연구소(2026-11-30, optical-lab DESIGN §6-4): 표식 3종 — 서버 코어(<see cref="DungeonDetailMarkerKind.ServerCore"/> = 육각 배지 + 육각 고리 + 밝은 코어),
+///   귀환 송신기(안테나 + 위쪽 화살)·귀환 수신기(고리 + 아래쪽 삼각형 — 3차에서 삭제), 서버는 쉴드 파랑(#3FA9FF).
+///   시작 방 흰 점이 서버 배지와 겹치면 방 왼쪽 위 구석으로 옮긴다.
+///   글자 길이가 달라 범례 칸 폭을 비율(<see cref="LegendChipX"/>)로 나눈다.
+/// - 연구소 2차(2026-12-01, optical-lab DESIGN_V2 §6 — 사용자 2차 지적 8·9·10):
+///   · 배지를 크고 명확하게(모든 던전 — 전투훈련 포함): 한 변 미니맵 16~24px·큰 지도 20~32px(<see cref="BadgeSide"/>), 바깥 어두운 테두리 → 역할 색 고리 → 어두운 바탕 원 →
+///     굵은 글리프(<see cref="BadgeEdgeWidth"/>·<see cref="BadgeRingWidth"/>·<see cref="BadgeInner"/>). 송신기 = 공간 터널 소용돌이 + 가운데 서버 육각. 범례 칩도 같은 크기(<see cref="LegendChipSize"/>).
+///   · 같은 방 안 배지가 겹치면 옆으로 비킨다(<see cref="LayoutBadges"/> — 표식 층·출구 안내 층·큰 지도가 같은 자리 규칙을 쓴다).
+///   · 서버 = 출구 문: 같은 자리의 Exit·ServerCore 표식은 해금 전 서버, 해금 뒤 출구만 그린다(<see cref="GateHidden"/> — 겹쳐 그리지 않음).
+///   · 샘플 기믹 삭제: 샘플 배지·범례 칸·1차 목표 모양 선택 접점을 지웠다(목표 배지는 늘 레버). 범례는 10칸(현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·송신기·수신기·현재 위치).
+/// - 연구소 3차(2026-12-01, optical-lab DESIGN_V3 §6 — 사용자 3차 지적 8):
+///   · 귀환 송신기·수신기 삭제(그 표식은 더 오지 않는다): 배지·송신기 → 수신기 점선·범례 칸을 지웠다(예전 값이 오면 '그 밖의 시설' 점).
+///   · 원격 방어 콘솔(<see cref="DungeonDetailMarkerKind.RemoteConsole"/> — index = 콘솔 종류 LabDefenseKind 0·1·3·4, toRoom = Prop 번호): 원 배지와 바깥 모양으로 구분되는
+///     모서리 깎인 사각(콘솔 화면) 배지 + 종류 글리프(게틀링 = 포신 3줄 + 뭉치, 레이저포 = 포신 + 광선 + 섬광, 방어막 = 방패, 회복 = 서버 육각 + 십자 — 7차 4종).
+///     고리는 중립 기능 파랑(회복 콘솔만 회복 초록), 1회 콘솔을 다 썼으면(states가 <see cref="IDungeonRemoteDefenseSource"/>도 구현하면 IsConsoleSpent(방, Prop 번호)) 흐린 고리·흐린 글리프.
+///     크기 규칙은 2차 그대로(미니맵 16~24·큰 지도 20~32). 범례 9칸(현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·원격 콘솔·현재 위치).
+/// - 연구소 5차(2026-12-02, 사용자 '방어시설을 미니맵 아이콘으로 확실하게 보여줘'): 방어 장치(<see cref="DungeonDetailMarkerKind.DefenseWeapon"/> — index = LabDefenseKind 0·1)는
+///   원 배지 + 흰 발광 고리를 위·아래·양옆에서 끊은 조준경 고리 + 원격 콘솔과 같은 종류 글리프(게틀링·레이저포 — 콘솔 ↔ 장치가 한눈에 이어진다),
+///   방어막 장치(<see cref="DungeonDetailMarkerKind.ShieldField"/>)는 원 배지(쉴드 파랑 고리) + 돔 글리프(흰 반원 호 + 흰 바닥 막대 + 파랑 발생기 반원).
+///   지금까지 '그 밖의 시설' 점이던 것을 원격 콘솔과 같은 크기 규칙의 배지로 그린다. 범례 11칸(… 원격 콘솔·방어 장치·방어막·현재 위치 — 평균 간격 68).
+/// - 연구소 7차(2026-12-02, 사용자 '수류탄 방어시설은 이제 삭제하고, 그 자리를 게틀링건이나 레이저포로'): 전격 수류탄(LabDefenseKind 값 2) 번개 글리프를 지웠다.
+///   삭제된 값 2를 포함해 모르는 종류는 게틀링 글리프로 그린다(콘솔·방어 장치 공통). 범례는 그대로 11칸(콘솔·방어 장치 칩의 대표 글리프 = 게틀링).
 /// </summary>
 public static class DungeonMapMesh
 {
@@ -149,9 +171,21 @@ public static class DungeonMapMesh
         public Color32 playerHalo = new Color32(43, 200, 226, 80);
         public Color32 playerHaloRing = new Color32(143, 244, 255, 200);
         public Color32 playerTail = new Color32(143, 244, 255, 255);
-        /// <summary>배지 한 변(px) = clamp(셀 px × 배율, 최소, 최대). 미니맵 11~16, 큰 지도 12~20.</summary>
-        public float miniBadgeScale = 1.8f, miniBadgeMin = 11f, miniBadgeMax = 16f;
-        public float floorBadgeScale = 4f, floorBadgeMin = 12f, floorBadgeMax = 20f;
+        /// <summary>
+        /// 배지 한 변(px) = clamp(셀 px × 배율, 최소, 최대). 연구소 2차(사용자 2차 지적 9 — 아이콘을 더 크고 명확하게, 판단값): 미니맵 16~24(1차 11~16)·큰 지도 20~32(1차 12~20).
+        /// 미니맵 셀 약 2.3~9px·큰 지도 셀 약 1.3~5.3px 범위에서 최소·최대에 닿도록 배율을 키웠다.
+        /// </summary>
+        public float miniBadgeScale = 2.7f, miniBadgeMin = 16f, miniBadgeMax = 24f;
+        public float floorBadgeScale = 6f, floorBadgeMin = 20f, floorBadgeMax = 32f;
+
+        // 연구소(2026-11-30): 서버 코어(3차: 귀환 송신기·수신기 점선 색 삭제)
+        /// <summary>서버 코어 배지 테두리·고리(쉴드 파랑 #3FA9FF — DESIGN §1 중립 기능)와 가운데 코어(밝은 청백).</summary>
+        public Color32 server = new Color32(63, 169, 255, 255);
+        public Color32 serverCore = new Color32(214, 240, 255, 255);
+        /// <summary>연구소 3차: 다 쓴 1회 원격 콘솔 글리프(흐린 회청 — 고리는 teleportDim).</summary>
+        public Color32 consoleSpent = new Color32(110, 128, 140, 190);
+        /// <summary>연구소 5차: 방어 장치 배지 고리(흰 발광 — 파랑 원격 콘솔·텔레포트, 앰버 레버·출구와 색으로 구분). 방어막 장치 고리는 server(쉴드 파랑).</summary>
+        public Color32 defenseRing = new Color32(236, 244, 255, 255);
 
         public static readonly Style Default = new Style();
     }
@@ -1194,7 +1228,23 @@ public static class DungeonMapMesh
         public int exitLamps, exitLampsLit;
         /// <summary>5차: 그린 배지 중 가장 작은 한 변(px, 없으면 0).</summary>
         public float minBadge;
+        /// <summary>연구소: 서버 코어 배지 수. 3차: 원격 콘솔 배지 수·그중 다 쓴 1회 콘솔(흐림) 수(귀환 송신기·수신기 삭제).</summary>
+        public int servers, consoles, consolesSpent;
+        /// <summary>연구소 5차: 방어 장치(게틀링·레이저포)·방어막 장치 배지 수.</summary>
+        public int defenseWeapons, shieldFields;
+        /// <summary>연구소 2차: 같은 방 안 다른 배지와 겹쳐 옆으로 비킨 배지 수.</summary>
+        public int moved;
         public int clipped;
+    }
+
+    /// <summary>
+    /// 연구소 3차: 원격 콘솔(방 room의 Prop 번호 propIndex)을 다 썼는지 — states가 <see cref="IDungeonRemoteDefenseSource"/>도 구현할 때만(선택 인터페이스), 아니면 false.
+    /// </summary>
+    public static bool ConsoleSpent(IDungeonDetailSource states, int room, int propIndex)
+    {
+        if (propIndex < 0 || !(states is IDungeonRemoteDefenseSource remote)) return false;
+        if (remote is UnityEngine.Object unityObject && unityObject == null) return false;
+        return remote.IsConsoleSpent(room, propIndex);
     }
 
     /// <summary>목표 진행 번호 index가 완료됐는지(표식 목록에서 찾는다. 없으면 false).</summary>
@@ -1207,12 +1257,13 @@ public static class DungeonMapMesh
     }
 
     /// <summary>
-    /// 지금 방 표식(5차 S9 — 셀 크기와 무관한 고정 크기 배지형 픽토그램, 셀 2.3~9px 방에서도 11~16px):
+    /// 지금 방 표식(5차 S9 — 셀 크기와 무관한 고정 크기 배지형 픽토그램, 셀 2.3~9px 방에서도 연구소 2차 16~24px):
     /// 연결된 출입구(실제 크기 2×3칸·최소 6×10px, 관 입구 플랜지 + 열림 = 밝은 청록 관 + 바깥 겹 꺾쇠, 잠김 = 빨강 몸통 + 셔터 줄 + 볼트, 봉인 = 빨강 테두리 + 경고 줄무늬;
     /// rooms가 있으면 출입구 위 이웃 방 정보 점), 텔레포트 링(짝 없으면 흐림 + 사선), 수리대(흰 배지 + 초록 십자), 레버(배전반 손잡이 — 완료 = 앰버 채움 + 녹색 표시등,
     /// rooms로 본 이 방이 미클리어면 흐림), 출구 문(문틀·볼트 + 위쪽 램프 = 레버 수·켜진 램프 = 완료 수, <see cref="ExitOpen"/>), 점프대(받침 + 겹 꺾쇠), 그 밖의 시설(작은 점).
     /// 7차 V2: 경로 크레인·고정 크레인 표식은 그리지 않는다(빈 case — '그 밖의 시설' 점으로도 떨어지지 않는다. 데이터는 계약대로 남는다).
     /// 배지는 영역 안으로 붙잡는다(잘리지 않게). states가 없으면 출입구는 열림으로 본다.
+    /// 연구소 2차: 배지 자리는 <see cref="LayoutBadges"/>(겹치면 옆으로 비킴), 서버 = 출구 문 자리는 <see cref="GateHidden"/>(해금 전 서버·뒤 출구) 규칙을 따른다.
     /// </summary>
     public static RoomMarkStats WriteRoomMarks(VertexHelper vh, DungeonRoomDetail detail, IDungeonDetailSource states, IReadOnlyList<DungeonObjectiveMarker> objectives,
                                                Rect area, RoomView view, Style style = null, bool drawDoors = true, IReadOnlyList<DungeonMapRoom> rooms = null)
@@ -1240,49 +1291,82 @@ public static class DungeonMapMesh
         var self = rooms != null ? Find(rooms, detail.id) : null;
         bool roomReady = self == null || self.cleared;
         ObjectiveCounts(states, objectives, out int objectiveDone, out int objectiveTotal);
-        if (detail.points != null)
-            foreach (var point in detail.points)
+        bool open = ExitOpen(states);
+        var points = detail.points;
+        if (points != null)
+        {
+            stats.moved = LayoutBadges(detail, area, view, side, true, open);
+            for (int k = 0; k < points.Length; k++)
             {
-                var c = view.ToScreen(point.local);
+                var point = points[k];
+                if (!IsBadge(point.kind))
+                {
+                    // 7차 V2: 크레인은 지도에 그리지 않는다('그 밖의 시설' 점으로도 떨어지지 않게 한다). 그 밖의 시설은 작은 점(원래 자리).
+                    if (point.kind == DungeonDetailMarkerKind.CranePath || point.kind == DungeonDetailMarkerKind.CraneAnchor) continue;
+                    float f = Mathf.Max(2.5f, cell * .9f);
+                    if (AddClipped(ref ctx, CenteredRect(view.ToScreen(point.local), f), style.facility)) stats.facilities++;
+                    continue;
+                }
+                if (!BadgeAt(detail, k, area, view, half, true, open, out var c)) continue;
+                bool drawn = false;
                 switch (point.kind)
                 {
                     case DungeonDetailMarkerKind.Teleport:
-                        if (TeleportBadge(ref ctx, ClampBadge(area, c, half), side, point.toRoom >= 0, style)) { stats.teleports++; NoteBadge(ref stats.minBadge, side); }
+                        drawn = TeleportBadge(ref ctx, c, side, point.toRoom >= 0, style);
+                        if (drawn) stats.teleports++;
                         break;
                     case DungeonDetailMarkerKind.Repair:
-                        if (RepairBadge(ref ctx, ClampBadge(area, c, half), side, style)) { stats.repairs++; NoteBadge(ref stats.minBadge, side); }
+                        drawn = RepairBadge(ref ctx, c, side, style);
+                        if (drawn) stats.repairs++;
                         break;
                     case DungeonDetailMarkerKind.Objective:
                         bool done = ObjectiveDone(objectives, detail.id, point.index);
-                        if (LeverBadge(ref ctx, ClampBadge(area, c, half), side, done, roomReady, style))
+                        drawn = LeverBadge(ref ctx, c, side, done, roomReady, style);
+                        if (drawn)
                         {
                             stats.objectives++;
                             if (done) stats.objectivesDone++;
-                            NoteBadge(ref stats.minBadge, side);
                         }
                         break;
+                    // 연구소: 서버 코어(해금 전 — 해금 뒤에는 같은 자리 출구). 3차: 원격 콘솔(종류 글리프, 다 쓴 1회 콘솔은 흐림)
+                    case DungeonDetailMarkerKind.ServerCore:
+                        drawn = ServerBadge(ref ctx, c, side, style);
+                        if (drawn) stats.servers++;
+                        break;
+                    case DungeonDetailMarkerKind.RemoteConsole:
+                        bool spent = ConsoleSpent(states, detail.id, point.toRoom);
+                        drawn = ConsoleBadge(ref ctx, c, side, point.index, spent, style);
+                        if (drawn)
+                        {
+                            stats.consoles++;
+                            if (spent) stats.consolesSpent++;
+                        }
+                        break;
+                    // 연구소 5차: 방어 장치(종류 글리프)·방어막 장치(돔)
+                    case DungeonDetailMarkerKind.DefenseWeapon:
+                        drawn = DefenseBadge(ref ctx, c, side, point.index, style);
+                        if (drawn) stats.defenseWeapons++;
+                        break;
+                    case DungeonDetailMarkerKind.ShieldField:
+                        drawn = ShieldFieldBadge(ref ctx, c, side, style);
+                        if (drawn) stats.shieldFields++;
+                        break;
                     case DungeonDetailMarkerKind.Exit:
-                        bool open = ExitOpen(states);
-                        if (ExitBadge(ref ctx, ClampBadge(area, c, half), side, open, objectiveDone, objectiveTotal, style, ref stats.exitLamps, ref stats.exitLampsLit))
+                        drawn = ExitBadge(ref ctx, c, side, open, objectiveDone, objectiveTotal, style, ref stats.exitLamps, ref stats.exitLampsLit);
+                        if (drawn)
                         {
                             stats.exits++;
                             if (open) stats.exitsOpen++;
-                            NoteBadge(ref stats.minBadge, side);
                         }
                         break;
-                    case DungeonDetailMarkerKind.CranePath:
-                    case DungeonDetailMarkerKind.CraneAnchor:
-                        // 7차 V2: 크레인은 지도에 그리지 않는다(빈 case를 남겨 default의 '그 밖의 시설' 점으로 떨어지지 않게 한다).
-                        break;
                     case DungeonDetailMarkerKind.JumpPad:
-                        if (JumpPadBadge(ref ctx, ClampBadge(area, c, half), side, style)) { stats.jumpPads++; NoteBadge(ref stats.minBadge, side); }
-                        break;
-                    default:
-                        float f = Mathf.Max(2.5f, cell * .9f);
-                        if (AddClipped(ref ctx, CenteredRect(c, f), style.facility)) stats.facilities++;
+                        drawn = JumpPadBadge(ref ctx, c, side, style);
+                        if (drawn) stats.jumpPads++;
                         break;
                 }
+                if (drawn) NoteBadge(ref stats.minBadge, side);
             }
+        }
         stats.clipped = ctx.clipped;
         stats.vertices = vh.currentVertCount - start;
         return stats;
@@ -1333,28 +1417,6 @@ public static class DungeonMapMesh
         }
     }
 
-    // 목표 표식: 완료 = 채운 네모 + 밝은 테두리, 미완료 = 테두리 + 가운데 손잡이(레버) 막대.
-    private static bool ObjectiveGlyph(ref Ctx ctx, Vector2 c, float size, bool done, Style style)
-    {
-        var r = CenteredRect(c, size);
-        var a = ctx.area;
-        if (r.xMin < a.xMin || r.xMax > a.xMax || r.yMin < a.yMin || r.yMax > a.yMax) { ctx.clipped++; return false; }
-        float t = Mathf.Max(1.2f, size * .16f);
-        if (done)
-        {
-            AddQuad(ctx.vh, r, style.objective);
-            return true;
-        }
-        var tint = style.objective;
-        AddQuad(ctx.vh, Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, r.yMin + t), tint);
-        AddQuad(ctx.vh, Rect.MinMaxRect(r.xMin, r.yMax - t, r.xMax, r.yMax), tint);
-        AddQuad(ctx.vh, Rect.MinMaxRect(r.xMin, r.yMin + t, r.xMin + t, r.yMax - t), tint);
-        AddQuad(ctx.vh, Rect.MinMaxRect(r.xMax - t, r.yMin + t, r.xMax, r.yMax - t), tint);
-        float bar = Mathf.Max(1.2f, size * .18f);
-        AddQuad(ctx.vh, Rect.MinMaxRect(c.x - bar * .5f, r.yMin + t * 1.5f, c.x + bar * .5f, r.yMax - t * 1.5f), style.objectiveDim);
-        return true;
-    }
-
     /// <summary>출구가 열렸는지(states가 IDungeonExitSource를 구현하고 출구가 있고 해금됨). 아니면 잠김으로 그린다.</summary>
     public static bool ExitOpen(IDungeonDetailSource states)
     {
@@ -1364,14 +1426,14 @@ public static class DungeonMapMesh
     }
 
     // 출구 문 표식(문 5×6칸 비율 — 세로로 조금 긴 문틀). 잠김 = 흐린 앰버 문틀 + 가로 볼트 2줄, 열림 = 밝은 앰버 문틀 + 옆으로 밀린 문짝 + 가운데 빛.
-    // 영역 밖으로 나가면 그리지 않는다(문 모양이 잘리면 다른 표식처럼 보인다).
+    // 영역 밖으로 나가면 그리지 않는다(문 모양이 잘리면 다른 표식처럼 보인다). 연구소 2차: 문틀·볼트를 굵게(1차 0.13·0.1 → 0.17·0.13).
     private static bool ExitGlyph(ref Ctx ctx, Vector2 c, float size, bool open, Style style)
     {
         float w = size * .84f, h = size;
         var r = new Rect(c.x - w * .5f, c.y - h * .5f, w, h);
         var a = ctx.area;
         if (r.xMin < a.xMin || r.xMax > a.xMax || r.yMin < a.yMin || r.yMax > a.yMax) { ctx.clipped++; return false; }
-        float t = Mathf.Max(1.2f, size * .13f);
+        float t = Mathf.Max(1.5f, size * .17f);
         var frame = open ? style.objective : style.objectiveDim;
         AddQuad(ctx.vh, Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, r.yMin + t), frame);
         AddQuad(ctx.vh, Rect.MinMaxRect(r.xMin, r.yMax - t, r.xMax, r.yMax), frame);
@@ -1389,7 +1451,7 @@ public static class DungeonMapMesh
             return true;
         }
         // 잠김: 문짝을 가로지르는 볼트 2줄(출구 문의 잠금 볼트와 같은 말).
-        float bolt = Mathf.Max(1f, size * .1f);
+        float bolt = Mathf.Max(1.2f, size * .13f);
         for (int i = 0; i < 2; i++)
         {
             float y = Mathf.Lerp(inner.yMin, inner.yMax, i == 0 ? .33f : .67f);
@@ -1427,13 +1489,14 @@ public static class DungeonMapMesh
         float cell = view.cell;
         if (exitHere && detail.points != null)
         {
-            // 배지와 같은 기하: 한 변 BadgeSide(고정 11~16px)·가운데 ClampBadge. 여백·두께도 배지 크기를 따른다(셀 크기와 무관).
+            // 배지와 같은 기하: 한 변 BadgeSide(고정 16~24px)·자리 LayoutBadges(표식 층과 같은 규칙 — 안내 층은 해금 뒤에만 그리므로 출구가 보이는 쪽으로 정리).
+            // 여백·두께도 배지 크기를 따른다(셀 크기와 무관).
             float side = BadgeSide(cell, false, style), half = side * .5f;
             float pad = Mathf.Max(1.5f, side * .12f), t = Mathf.Max(1.2f, side * .1f);
-            foreach (var point in detail.points)
+            LayoutBadges(detail, area, view, side, true, true);
+            for (int k = 0; k < detail.points.Length; k++)
             {
-                if (point.kind != DungeonDetailMarkerKind.Exit) continue;
-                var bc = ClampBadge(area, view.ToScreen(point.local), half);
+                if (detail.points[k].kind != DungeonDetailMarkerKind.Exit || !BadgeAt(detail, k, area, view, half, true, true, out var bc)) continue;
                 Outline(ref ctx, Grow(ExitMarkBounds(area, bc, side), pad + t), t, style.exitGuide);
                 if (ExitGlyph(ref ctx, bc, ExitGlyphSize(side), true, style)) stats.exits++;
             }
@@ -1494,11 +1557,17 @@ public static class DungeonMapMesh
     }
 
     // ===== 5차(2026-11-25, DESIGN_V5 §1 S9): 배지형 픽토그램 =====
-    // 셀 크기와 무관한 고정 크기 배지(어두운 바탕 → 역할 색 테두리 → 밝은 안쪽 그림). 원·고리는 정적 단위 원 표(8각·12각)로 그린다(할당 없음).
-    // 배지 함수는 바탕이 영역 안에 다 들어올 때만 그리고 true를 돌려준다(미니맵은 부르는 쪽이 ClampBadge로 영역 안으로 붙잡는다).
+    // 셀 크기와 무관한 고정 크기 배지. 원·고리는 정적 단위 원 표(8·12·16각)로 그린다(할당 없음).
+    // 연구소 2차(사용자 2차 지적 9 — 아이콘을 더 크고 명확하게): 바깥 어두운 테두리 원 → 역할 색 고리 → 어두운 바탕 원 → 굵은 역할 색·흰 글리프.
+    //   어두운 바깥 테두리가 청록 벽·주황 지금 방 공기 위에서도 배지 윤곽을 끊어 주고, 글리프 선은 1차보다 약 1.3배 굵다.
+    // 배지 함수는 바탕이 영역 안에 다 들어올 때만 그리고 true를 돌려준다(부르는 쪽이 LayoutBadges·ClampBadge로 자리를 정한다).
 
     private static readonly Vector2[] Oct = UnitCircle(8, 22.5f);
     private static readonly Vector2[] Circle12 = UnitCircle(12, 0f);
+    // 연구소 2차: 배지 바탕 원(16각 — 24~32px에서도 원으로 보인다)
+    private static readonly Vector2[] Circle16 = UnitCircle(16, 0f);
+    // 연구소: 서버 코어 육각(꼭짓점이 위·아래)
+    private static readonly Vector2[] Hex6 = UnitCircle(6, 90f);
 
     private static Vector2[] UnitCircle(int n, float startDegrees)
     {
@@ -1511,7 +1580,7 @@ public static class DungeonMapMesh
         return points;
     }
 
-    /// <summary>배지 한 변(px): clamp(셀 px × 배율, 최소, 최대). 미니맵(floorMap = false) 11~16, 큰 지도 12~20.</summary>
+    /// <summary>배지 한 변(px): clamp(셀 px × 배율, 최소, 최대). 연구소 2차: 미니맵(floorMap = false) 16~24, 큰 지도 20~32(<see cref="Style.miniBadgeMin"/> 등).</summary>
     public static float BadgeSide(float cell, bool floorMap, Style style = null)
     {
         style ??= Style.Default;
@@ -1519,11 +1588,20 @@ public static class DungeonMapMesh
                         : Mathf.Clamp(cell * style.miniBadgeScale, style.miniBadgeMin, style.miniBadgeMax);
     }
 
-    /// <summary>배지 안쪽 그림 반경(배지 한 변의 0.33배).</summary>
-    public static float BadgeInner(float side) => side * .33f;
+    /// <summary>연구소 2차: 배지 바깥 어두운 테두리 두께(px) — 한 변의 0.06배(최소 1).</summary>
+    public static float BadgeEdgeWidth(float side) => Mathf.Max(1f, side * .06f);
 
-    /// <summary>출구 배지 안 문틀 높이(px) — 문틀 폭은 0.84배(<see cref="ExitGlyph"/>).</summary>
-    public static float ExitGlyphSize(float side) => BadgeInner(side) * 1.7f;
+    /// <summary>연구소 2차: 배지 역할 색 고리 두께(px) — 한 변의 0.1배(최소 1.6).</summary>
+    public static float BadgeRingWidth(float side) => Mathf.Max(1.6f, side * .1f);
+
+    /// <summary>연구소 2차: 배지 가운데에서 역할 색 고리 띠 가운데까지 거리(px) — 검사가 고리 색을 찾는 자리.</summary>
+    public static float BadgeRingProbe(float side) => side * .5f - BadgeEdgeWidth(side) - BadgeRingWidth(side) * .5f;
+
+    /// <summary>배지 안쪽 그림 반경(px). 연구소 2차: 어두운 바탕 원 반경(한 변 × 0.5 − 테두리 − 고리)의 0.92배 — 1차(한 변 × 0.33)와 거의 같은 크기에 선은 굵다.</summary>
+    public static float BadgeInner(float side) => (side * .5f - BadgeEdgeWidth(side) - BadgeRingWidth(side)) * .92f;
+
+    /// <summary>출구 배지 안 문틀 높이(px) — 문틀 폭은 0.84배(<see cref="ExitGlyph"/>). 연구소 2차: 문틀 모서리가 바탕 원 안에 들게 1.7 → 1.6배.</summary>
+    public static float ExitGlyphSize(float side) => BadgeInner(side) * 1.6f;
 
     /// <summary>출입구 표식 사각형(실제 크기 2×3칸, 최소 6×10px) — 가운데 c.</summary>
     public static Rect DoorRect(Vector2 c, float cell)
@@ -1611,6 +1689,141 @@ public static class DungeonMapMesh
         return new Vector2(Mathf.Clamp(c.x, area.xMin + half, area.xMax - half), Mathf.Clamp(c.y, area.yMin + half, area.yMax - half));
     }
 
+    // ===== 연구소 2차: 같은 방 배지 자리 정리(겹치면 옆으로 비킴 — 사용자 2차 지적 9) =====
+    // 표식 층·출구 안내 층·큰 지도가 같은 규칙을 쓴다: 출구·서버(서버 = 출구 문 — 같은 자리)를 먼저 원래 자리에 두고, 나머지 배지는 표식 순서대로 놓되
+    // 이미 놓은 배지(출구는 램프 줄 자리까지 — ExitMarkBounds)와 틈 안으로 겹치면 한 칸(한 변 + 틈)씩 오른쪽·왼쪽으로 번갈아 최대 3칸 비킨다.
+    // 그래도 겹치면 위·아래 2칸까지, 그래도 안 되면 원래 자리. 결과는 정적 버퍼(점 번호 → 자리)에 둔다(할당 없음 — UI 갱신은 주 스레드뿐).
+    // 점이 MaxLayout개를 넘으면 넘는 점은 원래 자리(비킴 없음)에 그린다.
+    private const int MaxLayout = 64;
+    private static readonly Vector2[] layoutAt = new Vector2[MaxLayout];
+    private static readonly bool[] layoutOn = new bool[MaxLayout];
+    private static readonly Rect[] layoutRects = new Rect[MaxLayout];
+
+    /// <summary>배지로 그리는 표식 종류인지(크레인은 그리지 않고, 그 밖의 시설은 작은 점이다).</summary>
+    public static bool IsBadge(DungeonDetailMarkerKind kind)
+    {
+        switch (kind)
+        {
+            case DungeonDetailMarkerKind.Teleport:
+            case DungeonDetailMarkerKind.Repair:
+            case DungeonDetailMarkerKind.Objective:
+            case DungeonDetailMarkerKind.Exit:
+            case DungeonDetailMarkerKind.JumpPad:
+            case DungeonDetailMarkerKind.ServerCore:
+            case DungeonDetailMarkerKind.RemoteConsole:
+            case DungeonDetailMarkerKind.DefenseWeapon:
+            case DungeonDetailMarkerKind.ShieldField:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// 연구소 2차: 서버 = 출구 문(DESIGN_V2 §3.2 — 서버 홀 출구 자리에 Exit·ServerCore 표식이 함께 온다). 출구가 해금되기 전에는 그 자리 출구 표식을, 해금 뒤에는 서버 표식을 숨긴다
+    /// (같은 자리에 둘을 겹쳐 그리지 않는다). 같은 자리(1칸 안)에 짝이 없는 서버·출구(1차 배치·일반 던전)는 숨기지 않는다.
+    /// </summary>
+    public static bool GateHidden(DungeonRoomDetail detail, DungeonRoomDetailPoint point, bool exitOpen)
+    {
+        if (point.kind == DungeonDetailMarkerKind.Exit) return !exitOpen && HasPointNear(detail, DungeonDetailMarkerKind.ServerCore, point.local);
+        if (point.kind == DungeonDetailMarkerKind.ServerCore) return exitOpen && HasPointNear(detail, DungeonDetailMarkerKind.Exit, point.local);
+        return false;
+    }
+
+    private static bool HasPointNear(DungeonRoomDetail detail, DungeonDetailMarkerKind kind, Vector2 local)
+    {
+        if (detail?.points == null) return false;
+        foreach (var p in detail.points)
+            if (p.kind == kind && (p.local - local).sqrMagnitude < 1f) return true;
+        return false;
+    }
+
+    /// <summary>배지가 차지하는 사각형(출구는 램프 줄 자리까지 — <see cref="ExitMarkBounds"/>).</summary>
+    public static Rect BadgeBounds(DungeonDetailMarkerKind kind, Rect area, Vector2 c, float side)
+        => kind == DungeonDetailMarkerKind.Exit ? ExitMarkBounds(area, c, side) : CenteredRect(c, side);
+
+    /// <summary>배지 사이 최소 틈(px) — 한 변의 0.12배(최소 2).</summary>
+    public static float BadgeGap(float side) => Mathf.Max(2f, side * .12f);
+
+    /// <summary>
+    /// 연구소 2차: 방 하나의 배지 자리를 정한다(겹치면 옆으로 비킴 — 위 규칙). clamp = 미니맵(모든 배지를 영역 안으로 붙잡음).
+    /// 큰 지도(clamp 거짓)는 가운데가 영역 안인 배지만 붙잡아 비키고, 가운데가 영역 밖인 배지는 원래 자리에 둔다(그리기에서 잘려 빠진다 — 지도 이동 중 가장자리에 쌓이지 않게).
+    /// 비킨 배지 수를 돌려준다. 자리는 <see cref="BadgeAt"/>로 읽는다.
+    /// </summary>
+    public static int LayoutBadges(DungeonRoomDetail detail, Rect area, RoomView view, float side, bool clamp, bool exitOpen)
+    {
+        var points = detail?.points;
+        int n = points != null ? Mathf.Min(points.Length, MaxLayout) : 0;
+        float half = side * .5f, gap = BadgeGap(side), step = side + gap;
+        int placed = 0, moved = 0;
+        for (int k = 0; k < n; k++) layoutOn[k] = false;
+        for (int pass = 0; pass < 2; pass++)
+            for (int k = 0; k < n; k++)
+            {
+                var p = points[k];
+                bool anchor = p.kind == DungeonDetailMarkerKind.Exit || p.kind == DungeonDetailMarkerKind.ServerCore;
+                if (anchor != (pass == 0) || !IsBadge(p.kind) || GateHidden(detail, p, exitOpen)) continue;
+                var c = view.ToScreen(p.local);
+                bool inside = clamp || area.Contains(c);
+                if (inside) c = ClampBadge(area, c, half);
+                var at = c;
+                // 서버 = 출구 문 자리는 해금 전(서버 배지)에도 출구 램프 줄 자리까지 잡는다 — 해금 순간 옆 배지가 자리를 바꾸지 않게.
+                var kind = p.kind == DungeonDetailMarkerKind.ServerCore && HasPointNear(detail, DungeonDetailMarkerKind.Exit, p.local) ? DungeonDetailMarkerKind.Exit : p.kind;
+                if (inside && Overlapping(BadgeBounds(kind, area, c, side), placed, gap))
+                {
+                    bool found = false;
+                    for (int s = 1; s <= 3 && !found; s++)
+                        for (int dir = 0; dir < 2 && !found; dir++)
+                        {
+                            var cand = ClampBadge(area, c + new Vector2(dir == 0 ? s * step : -s * step, 0f), half);
+                            if (Overlapping(BadgeBounds(kind, area, cand, side), placed, gap)) continue;
+                            at = cand;
+                            found = true;
+                        }
+                    for (int s = 1; s <= 2 && !found; s++)
+                        for (int dir = 0; dir < 2 && !found; dir++)
+                        {
+                            var cand = ClampBadge(area, c + new Vector2(0f, dir == 0 ? s * step : -s * step), half);
+                            if (Overlapping(BadgeBounds(kind, area, cand, side), placed, gap)) continue;
+                            at = cand;
+                            found = true;
+                        }
+                    if (found) moved++;
+                }
+                layoutAt[k] = at;
+                layoutOn[k] = true;
+                if (inside) layoutRects[placed++] = BadgeBounds(kind, area, at, side);
+            }
+        return moved;
+    }
+
+    /// <summary>
+    /// 연구소 2차: 바로 앞 <see cref="LayoutBadges"/>가 정한 점 k의 배지 자리(그리지 않을 점이면 false). 버퍼 밖 점(k ≥ 64)은 원래 자리(clamp면 붙잡음).
+    /// </summary>
+    public static bool BadgeAt(DungeonRoomDetail detail, int k, Rect area, RoomView view, float half, bool clamp, bool exitOpen, out Vector2 at)
+    {
+        if (k >= 0 && k < MaxLayout)
+        {
+            at = layoutAt[k];
+            return layoutOn[k];
+        }
+        var p = detail.points[k];
+        at = view.ToScreen(p.local);
+        if (clamp || area.Contains(at)) at = ClampBadge(area, at, half);
+        return IsBadge(p.kind) && !GateHidden(detail, p, exitOpen);
+    }
+
+    // 사각형 r이 이미 놓은 배지 사각형과 틈(gap) 안으로 겹치는지.
+    private static bool Overlapping(Rect r, int placed, float gap)
+    {
+        for (int j = 0; j < placed; j++)
+        {
+            var o = layoutRects[j];
+            if (r.xMin < o.xMax + gap && r.xMax > o.xMin - gap && r.yMin < o.yMax + gap && r.yMax > o.yMin - gap) return true;
+        }
+        return false;
+    }
+
     private static bool InArea(Rect a, Vector2 p) => p.x >= a.xMin - .001f && p.x <= a.xMax + .001f && p.y >= a.yMin - .001f && p.y <= a.yMax + .001f;
 
     private static void PolyRaw(VertexHelper vh, Vector2 c, float r, Vector2[] unit, Color32 tint)
@@ -1675,35 +1888,39 @@ public static class DungeonMapMesh
         return true;
     }
 
-    // 배지 바탕: 역할 색 8각 테두리 + 어두운 안쪽. 영역 밖이면 false(안쪽 그림도 그리지 않는다).
-    private static bool BadgeBase(ref Ctx ctx, Vector2 c, float side, Color32 ring, Style style)
+    // 배지 바탕(연구소 2차): 바깥 어두운 테두리 원 → 역할 색 고리 → 어두운 바탕 원. 영역 밖이면 false(안쪽 그림도 그리지 않는다).
+    private static bool BadgeBase(ref Ctx ctx, Vector2 c, float side, Color32 ring, Style style) => BadgeDisc(ref ctx, c, side, ring, Circle16, style);
+
+    // 바탕 세 겹(shape = 원 16각 또는 서버 육각): 바깥 테두리(badgeEdge) → 역할 색(ring) → 어두운 바탕(badgeBack).
+    private static bool BadgeDisc(ref Ctx ctx, Vector2 c, float side, Color32 ring, Vector2[] shape, Style style)
     {
-        float h = side * .5f, t = Mathf.Max(1.2f, side * .1f);
-        if (!FillPoly(ref ctx, c, h, Oct, ring)) return false;
-        FillPoly(ref ctx, c, h - t, Oct, style.badgeBack);
+        float h = side * .5f, e = BadgeEdgeWidth(side), t = BadgeRingWidth(side);
+        if (!FillPoly(ref ctx, c, h, shape, style.badgeEdge)) return false;
+        FillPoly(ref ctx, c, h - e, shape, ring);
+        FillPoly(ref ctx, c, h - e - t, shape, style.badgeBack);
         return true;
     }
 
-    // 텔레포트 링: 12각 고리 + 가운데 마름모 코어. 짝 없음 = 흐린 색 + 사선.
+    // 텔레포트 링: 굵은 원 고리 + 가운데 마름모 코어. 짝 없음 = 흐린 색 + 사선.
     private static bool TeleportBadge(ref Ctx ctx, Vector2 c, float side, bool paired, Style style)
     {
         var tint = paired ? style.teleport : style.teleportDim;
         if (!BadgeBase(ref ctx, c, side, tint, style)) return false;
         float i = BadgeInner(side);
-        RingPoly(ref ctx, c, i * .95f, Mathf.Max(1f, i * .28f), Circle12, tint);
-        Diamond(ref ctx, c, i * .42f, tint);
-        if (!paired) Line(ref ctx, c + new Vector2(-i, -i) * .8f, c + new Vector2(i, i) * .8f, Mathf.Max(1f, i * .22f), style.teleportDim);
+        RingPoly(ref ctx, c, i * .98f, Mathf.Max(1.3f, i * .32f), Circle16, tint);
+        Diamond(ref ctx, c, i * .46f, tint);
+        if (!paired) Line(ref ctx, c + new Vector2(-i, -i) * .75f, c + new Vector2(i, i) * .75f, Mathf.Max(1.2f, i * .26f), style.teleportDim);
         return true;
     }
 
-    // 수리대: 어두운 테두리 + 흰 8각 배지 + 초록 십자.
+    // 수리대: 바깥 어두운 테두리 + 흰 원 배지 + 굵은 초록 십자.
     private static bool RepairBadge(ref Ctx ctx, Vector2 c, float side, Style style)
     {
         float h = side * .5f;
-        if (!FillPoly(ref ctx, c, h, Oct, style.badgeEdge)) return false;
-        FillPoly(ref ctx, c, h - Mathf.Max(1f, side * .08f), Oct, style.repairPlate);
+        if (!FillPoly(ref ctx, c, h, Circle16, style.badgeEdge)) return false;
+        FillPoly(ref ctx, c, h - BadgeEdgeWidth(side), Circle16, style.repairPlate);
         float i = BadgeInner(side);
-        Cross(ref ctx, c, i * 1.05f, Mathf.Max(1.5f, i * .55f), style.rest);
+        Cross(ref ctx, c, i * 1.12f, Mathf.Max(2f, i * .62f), style.rest);
         return true;
     }
 
@@ -1716,14 +1933,14 @@ public static class DungeonMapMesh
         float i = BadgeInner(side);
         if (done)
         {
-            FillPoly(ref ctx, c, i * 1.05f, Oct, style.objective);
-            Line(ref ctx, c + new Vector2(0f, i * .1f), c + new Vector2(-i * .45f, -i * .6f), Mathf.Max(1f, i * .3f), style.badgeBack);
-            AddClipped(ref ctx, CenteredRect(c + new Vector2(i * .45f, i * .45f), Mathf.Max(1.5f, i * .5f)), style.leverLamp);
+            FillPoly(ref ctx, c, i * 1.02f, Circle16, style.objective);
+            Line(ref ctx, c + new Vector2(0f, i * .1f), c + new Vector2(-i * .45f, -i * .6f), Mathf.Max(1.3f, i * .36f), style.badgeBack);
+            AddClipped(ref ctx, CenteredRect(c + new Vector2(i * .45f, i * .45f), Mathf.Max(2f, i * .55f)), style.leverLamp);
             return true;
         }
-        AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .7f, c.y - i * .8f, c.x + i * .7f, c.y - i * .45f), tint);
-        Line(ref ctx, new Vector2(c.x, c.y - i * .5f), new Vector2(c.x - i * .4f, c.y + i * .4f), Mathf.Max(1f, i * .26f), tint);
-        Diamond(ref ctx, new Vector2(c.x - i * .4f, c.y + i * .45f), i * .32f, tint);
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .72f, c.y - i * .86f, c.x + i * .72f, c.y - i * .42f), tint);
+        Line(ref ctx, new Vector2(c.x, c.y - i * .5f), new Vector2(c.x - i * .4f, c.y + i * .4f), Mathf.Max(1.3f, i * .34f), tint);
+        Diamond(ref ctx, new Vector2(c.x - i * .4f, c.y + i * .45f), i * .36f, tint);
         return true;
     }
 
@@ -1768,11 +1985,145 @@ public static class DungeonMapMesh
         return vh.currentVertCount - start;
     }
 
+    /// <summary>
+    /// 연구소: 서버 HUD·경보·단말기가 지도와 같은 서버 코어·원격 콘솔·방어 장치·방어막 장치 배지를 그리는 공개 감싸기(그 밖의 종류는 그리지 않는다).
+    /// 3차: RemoteConsole이면 consoleKind = 콘솔 종류(LabDefenseKind 정수 0·1·3·4), spent = 다 쓴 1회 콘솔(흐림). 5차: DefenseWeapon이면 consoleKind = 장치 종류(0·1).
+    /// 7차: 삭제된 종류 2(옛 전격 수류탄)를 포함해 모르는 값은 게틀링 글리프.
+    /// 정점은 area 안일 때만 쓴다. 그린 정점 수.
+    /// </summary>
+    public static int WriteFacilityBadge(VertexHelper vh, Rect area, Vector2 c, float side, DungeonDetailMarkerKind kind, int consoleKind = 0, bool spent = false, Style style = null)
+    {
+        style ??= Style.Default;
+        if (vh == null || side < 4f) return 0;
+        int start = vh.currentVertCount;
+        var ctx = new Ctx(vh, area, default);
+        switch (kind)
+        {
+            case DungeonDetailMarkerKind.ServerCore: ServerBadge(ref ctx, c, side, style); break;
+            case DungeonDetailMarkerKind.RemoteConsole: ConsoleBadge(ref ctx, c, side, consoleKind, spent, style); break;
+            case DungeonDetailMarkerKind.DefenseWeapon: DefenseBadge(ref ctx, c, side, consoleKind, style); break;
+            case DungeonDetailMarkerKind.ShieldField: ShieldFieldBadge(ref ctx, c, side, style); break;
+        }
+        return vh.currentVertCount - start;
+    }
+
+    // 연구소: 서버 코어 — 육각 배지(바깥 어두운 테두리 + 쉴드 파랑 고리 + 어두운 안쪽) + 안쪽 육각 고리 + 밝은 코어(다른 원 배지와 바깥 모양으로 구분).
+    private static bool ServerBadge(ref Ctx ctx, Vector2 c, float side, Style style)
+    {
+        if (!BadgeDisc(ref ctx, c, side, style.server, Hex6, style)) return false;
+        float i = BadgeInner(side);
+        RingPoly(ref ctx, c, i, Mathf.Max(1.3f, i * .3f), Hex6, style.server);
+        FillPoly(ref ctx, c, i * .52f, Hex6, style.serverCore);
+        return true;
+    }
+
+    // 연구소 3차: 원격 콘솔 배지 바탕 — 모서리를 깎은 사각(콘솔 화면). 원 배지(텔레포트·레버 등)·서버 육각과 바깥 모양으로 구분한다.
+    // 각 성분 절댓값 ≤ 1(반폭 = 반지름 — 고리 두께가 축 방향으로 그대로 나온다).
+    private static readonly Vector2[] ConsoleShape =
+    {
+        new Vector2(1f, .55f), new Vector2(.55f, 1f), new Vector2(-.55f, 1f), new Vector2(-1f, .55f),
+        new Vector2(-1f, -.55f), new Vector2(-.55f, -1f), new Vector2(.55f, -1f), new Vector2(1f, -.55f),
+    };
+
+    // 연구소 3차: 원격 콘솔(DESIGN_V3 §3.3·§6) — 깎인 사각 배지 + 종류 글리프(kind = LabDefenseKind 정수 0·1·3·4, 모르는 값은 게틀링 — 7차에 삭제된 2 포함).
+    // 고리 = 중립 기능 파랑(서버 회복 콘솔만 회복 초록). 글리프는 흰빛 — 게틀링 = 구동부 뭉치 + 포신 3줄, 레이저포 = 포신 몸체 + 광선 + 마름모 섬광,
+    // 방어막 = 방패(가운데 파랑 줄), 회복 = 서버 육각 고리 + 초록 십자. spent(다 쓴 1회 콘솔)면 흐린 고리·흐린 회청 글리프.
+    private static bool ConsoleBadge(ref Ctx ctx, Vector2 c, float side, int kind, bool spent, Style style)
+    {
+        var ring = spent ? style.teleportDim : kind == (int)LabDefenseKind.ServerRepair ? style.rest : style.teleport;
+        if (!BadgeDisc(ref ctx, c, side, ring, ConsoleShape, style)) return false;
+        DefenseGlyph(ref ctx, c, BadgeInner(side), kind, spent, style);
+        return true;
+    }
+
+    // 연구소 5차: 방어 장치 — 원 배지(흰 발광 고리를 위·아래·양옆에서 끊은 조준경 고리 — 무기임을 모양으로) + 원격 콘솔과 같은 종류 글리프(kind = LabDefenseKind 0·1,
+    // 그 밖의 값은 게틀링 — 7차에 삭제된 전격 2 포함). 원격 콘솔(깎인 사각·파랑)과 바깥 모양·고리 색으로 구분되고 글리프로 이어진다.
+    private static bool DefenseBadge(ref Ctx ctx, Vector2 c, float side, int kind, Style style)
+    {
+        if (!BadgeBase(ref ctx, c, side, style.defenseRing, style)) return false;
+        float h = side * .5f, e = BadgeEdgeWidth(side), t = BadgeRingWidth(side);
+        float w = Mathf.Max(1.2f, side * .08f), r0 = h - e - t - .3f, r1 = h - e + .1f;
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x - w * .5f, c.y + r0, c.x + w * .5f, c.y + r1), style.badgeEdge);
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x - w * .5f, c.y - r1, c.x + w * .5f, c.y - r0), style.badgeEdge);
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x + r0, c.y - w * .5f, c.x + r1, c.y + w * .5f), style.badgeEdge);
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x - r1, c.y - w * .5f, c.x - r0, c.y + w * .5f), style.badgeEdge);
+        DefenseGlyph(ref ctx, c, BadgeInner(side), kind == (int)LabDefenseKind.LaserCannon ? kind : (int)LabDefenseKind.Gatling, false, style);
+        return true;
+    }
+
+    // 연구소 5차: 방어막 장치 — 원 배지(쉴드 파랑 고리) + 돔 글리프(흰 반원 호 + 흰 바닥 막대 + 파랑 발생기 반원). 텔레포트(고리 + 마름모)·서버(육각)와 안쪽 모양으로 구분.
+    private static bool ShieldFieldBadge(ref Ctx ctx, Vector2 c, float side, Style style)
+    {
+        if (!BadgeBase(ref ctx, c, side, style.server, style)) return false;
+        float i = BadgeInner(side);
+        var foot = new Vector2(c.x, c.y - i * .42f);
+        ArcBand(ref ctx, foot, i * .92f, Mathf.Max(1.2f, i * .22f), 0f, 180f, style.serverCore);
+        ArcBand(ref ctx, foot, i * .4f, i * .4f, 0f, 180f, style.server);
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .85f, foot.y - Mathf.Max(1.1f, i * .2f), c.x + i * .85f, foot.y), style.serverCore);
+        return true;
+    }
+
+    // 원호 띠(바깥 반경 r, 굵기 t 안쪽으로 — t ≥ r이면 꽉 찬 부채꼴): startDegrees에서 sweepDegrees만큼(반시계), 15°마다 한 마디. 외접 사각형이 영역 안일 때만.
+    private static bool ArcBand(ref Ctx ctx, Vector2 c, float r, float t, float startDegrees, float sweepDegrees, Color32 tint)
+    {
+        if (r <= .2f || t <= 0f || Mathf.Abs(sweepDegrees) < .01f) return false;
+        if (!InArea(ctx.area, c - new Vector2(r, r)) || !InArea(ctx.area, c + new Vector2(r, r))) { ctx.clipped++; return false; }
+        int n = Mathf.Max(2, Mathf.CeilToInt(Mathf.Abs(sweepDegrees) / 15f));
+        float ri = Mathf.Max(0f, r - t);
+        var vh = ctx.vh;
+        int i0 = vh.currentVertCount;
+        for (int k = 0; k <= n; k++)
+        {
+            float a = (startDegrees + sweepDegrees * k / n) * Mathf.Deg2Rad;
+            var d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+            vh.AddVert(c + d * r, tint, Vector2.zero);
+            vh.AddVert(c + d * ri, tint, Vector2.zero);
+        }
+        for (int k = 0; k < n; k++)
+        {
+            int a = i0 + 2 * k;
+            vh.AddTriangle(a, a + 2, a + 3);
+            vh.AddTriangle(a, a + 3, a + 1);
+        }
+        return true;
+    }
+
+    // 원격 콘솔·방어 장치 공용 종류 글리프(i = 배지 안쪽 그림 반경, kind = LabDefenseKind 정수). spent면 흐린 회청.
+    // 7차(2026-12-02 사용자 — 전격 수류탄 방어 시설 삭제): 전격 번개 글리프를 지웠다(값 2는 아래 default — 게틀링).
+    private static void DefenseGlyph(ref Ctx ctx, Vector2 c, float i, int kind, bool spent, Style style)
+    {
+        var ink = spent ? style.consoleSpent : style.serverCore;
+        float t = Mathf.Max(1.1f, i * .2f);
+        switch (kind)
+        {
+            case (int)LabDefenseKind.LaserCannon:
+                AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .88f, c.y - i * .44f, c.x - i * .3f, c.y + i * .44f), ink);
+                AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .3f, c.y - t * .55f, c.x + i * .92f, c.y + t * .55f), ink);
+                Diamond(ref ctx, new Vector2(c.x + i * .36f, c.y), Mathf.Max(2f, i * .36f), ink);
+                break;
+            case (int)LabDefenseKind.ShieldRestore:
+                AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .64f, c.y - i * .1f, c.x + i * .64f, c.y + i * .8f), ink);
+                Triangle(ref ctx, new Vector2(c.x - i * .64f, c.y - i * .1f), new Vector2(c.x + i * .64f, c.y - i * .1f), new Vector2(c.x, c.y - i * .95f), ink);
+                AddClipped(ref ctx, Rect.MinMaxRect(c.x - t * .5f, c.y - i * .5f, c.x + t * .5f, c.y + i * .62f), spent ? style.consoleSpent : style.server);
+                break;
+            case (int)LabDefenseKind.ServerRepair:
+                RingPoly(ref ctx, c, i * .98f, Mathf.Max(1.2f, i * .24f), Hex6, ink);
+                Cross(ref ctx, c, i * .5f, Mathf.Max(1.4f, i * .3f), spent ? style.consoleSpent : style.rest);
+                break;
+            default:   // 게틀링(0) — 모르는 값(삭제된 2 포함)도 게틀링
+                AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .86f, c.y - i * .56f, c.x - i * .3f, c.y + i * .56f), ink);
+                float bh = Mathf.Max(1.1f, i * .2f), gap = Mathf.Max(bh + .9f, i * .38f);
+                for (int k = -1; k <= 1; k++)
+                    AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .3f, c.y + k * gap - bh * .5f, c.x + i * .9f, c.y + k * gap + bh * .5f), ink);
+                break;
+        }
+    }
+
     // 점프대: 받침 막대 + 위로 겹 꺾쇠(^^).
     private static bool JumpPadBadge(ref Ctx ctx, Vector2 c, float side, Style style)
     {
         if (!BadgeBase(ref ctx, c, side, style.jumpPad, style)) return false;
-        float i = BadgeInner(side), t = Mathf.Max(1f, i * .24f);
+        float i = BadgeInner(side), t = Mathf.Max(1.3f, i * .3f);
         AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .75f, c.y - i * .8f, c.x + i * .75f, c.y - i * .8f + t), style.jumpPad);
         for (int k = 0; k < 2; k++)
         {
@@ -2118,13 +2469,22 @@ public static class DungeonMapMesh
         public int bossMarks, startDots, unclearedDots, restMarks;
         /// <summary>5차: 점프대 배지 수와 출구 램프 수(7차 V2: 크레인 배지 통계 삭제).</summary>
         public int jumpPads, exitLamps;
+        /// <summary>
+        /// 연구소: 서버 코어 배지 수, 서버 배지와 겹쳐 왼쪽 위 구석으로 옮긴 시작 방 흰 점 수. 3차: 원격 콘솔 배지 수·그중 다 쓴 1회 콘솔(흐림) 수
+        /// (귀환 송신기·수신기 배지와 점선은 삭제).
+        /// </summary>
+        public int servers, consoles, consolesSpent, startDotsMoved;
+        /// <summary>연구소 5차: 방어 장치(게틀링·레이저포)·방어막 장치 배지 수.</summary>
+        public int defenseWeapons, shieldFields;
+        /// <summary>연구소 2차: 같은 방 안 다른 배지와 겹쳐 옆으로 비킨 배지 수(모든 방 합).</summary>
+        public int moved;
         public int clipped;
     }
 
     /// <summary>
     /// 큰 지도를 쓴다: 방 실루엣(현재 = 밝은 청록 채움 + 밝은 벽, 방문 = 중간 채움 + 청록 벽, 알게 된 미방문 = 흐린 벽만, 봉인 = 빨간 벽, 모름 = 안 그림)
     /// → 출입구끼리 꺾인 연결선(둘 다 방문 = 밝게, 잠김·봉인 = 빨강) → 텔레포트 연결(파란 점선) → 표식(텔레포트·수리대·목표·출구 문(4차)·보스·시작·미클리어).
-    /// 5차: 지금 방이 아닌 방문 방 채움은 floorVisitedFill(α170 — 지금 방이 더 돋보이게), 표식은 배지형 픽토그램(12~20px)에 점프대를 더한다.
+    /// 5차: 지금 방이 아닌 방문 방 채움은 floorVisitedFill(α170 — 지금 방이 더 돋보이게), 표식은 배지형 픽토그램(연구소 2차 20~32px)에 점프대를 더한다.
     /// 배지가 영역 밖으로 나가면 그리지 않는다(지도 이동 중 가장자리에 쌓이지 않게).
     /// 7차: 지금 방 = 주황 공기(currentAir) + 주황 벽(floorCurrentWall), 지금 방 안 미클리어 점은 그리지 않는다(V4). 크레인 표식은 그리지 않는다(V2).
     /// </summary>
@@ -2208,18 +2568,26 @@ public static class DungeonMapMesh
             }
         }
 
-        // 4. 표식(5차: 배지형 픽토그램)
+        // (연구소 3차: 귀환 송신기 → 홀 수신기 점선은 송신기·수신기와 함께 지웠다.)
+
+        // 4. 표식(5차: 배지형 픽토그램 — 연구소 2차: 같은 방 배지는 겹치면 옆으로 비킴·서버 = 출구 문 자리는 해금 전 서버/뒤 출구)
         ObjectiveCounts(states, objectives, out int objectiveDone, out int objectiveTotal);
-        float side = BadgeSide(scale, true, style);
+        bool open = ExitOpen(states);
+        float side = BadgeSide(scale, true, style), half = side * .5f;
         int lamps = 0, lit = 0;
         foreach (var e in model.rooms)
         {
             if (!IsDrawable(e.room, revealAll)) continue;
             var roomView = view.RoomViewFor(area, e);
-            if (e.detail.points != null)
-                foreach (var p in e.detail.points)
+            var points = e.detail.points;
+            if (points != null)
+            {
+                stats.moved += LayoutBadges(e.detail, area, roomView, side, false, open);
+                for (int k = 0; k < points.Length; k++)
                 {
-                    var c = roomView.ToScreen(p.local);
+                    var p = points[k];
+                    // 7차 V2: 경로 크레인·고정 크레인(CranePath·CraneAnchor)·그 밖의 시설은 큰 지도에 그리지 않는다(배지 종류만).
+                    if (!IsBadge(p.kind) || !BadgeAt(e.detail, k, area, roomView, half, false, open, out var c)) continue;
                     switch (p.kind)
                     {
                         case DungeonDetailMarkerKind.Teleport:
@@ -2230,18 +2598,41 @@ public static class DungeonMapMesh
                             break;
                         case DungeonDetailMarkerKind.Objective:
                             bool done = ObjectiveDone(objectives, e.room.id, p.index);
-                            if (LeverBadge(ref ctx, c, side, done, e.room.cleared || revealAll, style)) { stats.objectives++; if (done) stats.objectivesDone++; }
+                            bool ready = e.room.cleared || revealAll;
+                            if (LeverBadge(ref ctx, c, side, done, ready, style))
+                            {
+                                stats.objectives++;
+                                if (done) stats.objectivesDone++;
+                            }
                             break;
                         case DungeonDetailMarkerKind.Exit:
-                            bool open = ExitOpen(states);
                             if (ExitBadge(ref ctx, c, side, open, objectiveDone, objectiveTotal, style, ref lamps, ref lit)) { stats.exits++; if (open) stats.exitsOpen++; }
                             break;
-                        // 7차 V2: 경로 크레인·고정 크레인(CranePath·CraneAnchor)은 그리지 않는다(이 switch에는 default가 없다).
                         case DungeonDetailMarkerKind.JumpPad:
                             if (JumpPadBadge(ref ctx, c, side, style)) stats.jumpPads++;
                             break;
+                        // 연구소: 서버 코어(해금 전). 3차: 원격 콘솔(종류 글리프, 다 쓴 1회 콘솔은 흐림)
+                        case DungeonDetailMarkerKind.ServerCore:
+                            if (ServerBadge(ref ctx, c, side, style)) stats.servers++;
+                            break;
+                        case DungeonDetailMarkerKind.RemoteConsole:
+                            bool spent = ConsoleSpent(states, e.room.id, p.toRoom);
+                            if (ConsoleBadge(ref ctx, c, side, p.index, spent, style))
+                            {
+                                stats.consoles++;
+                                if (spent) stats.consolesSpent++;
+                            }
+                            break;
+                        // 연구소 5차: 방어 장치(종류 글리프)·방어막 장치(돔)
+                        case DungeonDetailMarkerKind.DefenseWeapon:
+                            if (DefenseBadge(ref ctx, c, side, p.index, style)) stats.defenseWeapons++;
+                            break;
+                        case DungeonDetailMarkerKind.ShieldField:
+                            if (ShieldFieldBadge(ref ctx, c, side, style)) stats.shieldFields++;
+                            break;
                     }
                 }
+            }
             var box = roomView.CellRect(e.silhouette.bounds);
             float mark = Mathf.Max(3f, Mathf.Min(box.width, box.height) * .12f);
             if (e.room.kind == DungeonRoomKind.Boss)
@@ -2250,7 +2641,15 @@ public static class DungeonMapMesh
             }
             if (e.room.kind == DungeonRoomKind.Start)
             {
-                if (AddClipped(ref ctx, CenteredRect(box.center, mark * .9f), style.startDot)) stats.startDots++;
+                // 연구소: 서버 홀은 가운데에 서버 코어가 있다 — 흰 점이 서버 배지와 겹치면 방 왼쪽 위 구석으로(미클리어 점 = 오른쪽 위 구석과 대칭).
+                float ds = mark * .9f;
+                var dot = CenteredRect(box.center, ds);
+                if (OverlapsBadge(e.detail, roomView, DungeonDetailMarkerKind.ServerCore, side, dot))
+                {
+                    dot = CenteredRect(new Vector2(box.xMin + ds * 1.2f, box.yMax - ds * 1.2f), ds);
+                    stats.startDotsMoved++;
+                }
+                if (AddClipped(ref ctx, dot, style.startDot)) stats.startDots++;
             }
             if (e.room.rest && !HasPoint(e.detail, DungeonDetailMarkerKind.Repair))
             {
@@ -2306,6 +2705,15 @@ public static class DungeonMapMesh
         return false;
     }
 
+    // 연구소: 사각형 r이 그 방 kind 배지(한 변 side, 2px 여유)와 겹치는지(시작 방 흰 점 ↔ 서버 배지).
+    private static bool OverlapsBadge(DungeonRoomDetail detail, RoomView view, DungeonDetailMarkerKind kind, float side, Rect r)
+    {
+        if (detail?.points == null) return false;
+        foreach (var p in detail.points)
+            if (p.kind == kind && CenteredRect(view.ToScreen(p.local), side + 4f).Overlaps(r)) return true;
+        return false;
+    }
+
     // a → b 꺾인 선: 가로(a.y) → 세로(가운데 x) → 가로(b.y). 축 정렬 사각형이라 영역으로 자를 수 있다.
     private static void Elbow(ref Ctx ctx, Vector2 a, Vector2 b, float width, Color32 tint)
     {
@@ -2316,34 +2724,79 @@ public static class DungeonMapMesh
         AddClipped(ref ctx, Rect.MinMaxRect(Mathf.Min(b.x, mx) - h, b.y - h, Mathf.Max(b.x, mx) + h, b.y + h), tint);
     }
 
-    /// <summary>범례 칩 수(7차 V2: 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·현재 위치 — 크레인 2칸 삭제).</summary>
-    public const int LegendChips = 7;
+    /// <summary>
+    /// 범례 칩 수(연구소 5차 11칸: 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·원격 콘솔·방어 장치·방어막·현재 위치 — 3차 9칸에 방어 장치·방어막을 더했다).
+    /// </summary>
+    public const int LegendChips = 11;
+
+    /// <summary>연구소 2차: 범례 칩 한 변(px) — 큰 지도 배지 최소 한 변과 같다(사용자 2차 지적 9 — 범례도 같은 크기로). 범례 사각형 높이 − 4로 자른다.</summary>
+    public const float LegendChipSize = 20f;
+
+    /// <summary>연구소 2차: 범례 글자 왼쪽 = 칩 가운데 + LegendLabelOffset, 글자 폭 = 칸 폭 − LegendLabelTrim(생성 도구·단말기·검사가 같은 값을 쓴다 — 1차 12·22).</summary>
+    public const float LegendLabelOffset = 15f, LegendLabelTrim = 25f;
+
+    // 연구소: 칩 칸 폭 비율(평균 1 = spacing, 합 = 칩 수). 글자 길이가 '잠긴 출입구' 5자 ~ '레버' 2자로 달라 칸 폭을 글자 길이 비율로 나눈다
+    // (12pt esamanru 한글 11.1px·여백 4.2px — 2차: 칩 20px·글자 칩 가운데 + 15에서 칸 폭 − 글자 폭 ≥ 33px가 되게 나눈 판단값, 샘플 칸 삭제).
+    // 3차: '원격 콘솔'(4자 + 여백)은 '현재 위치'와 같은 비율(1.21). 5차: '방어 장치' 1.21·'방어막'(3자) .98 — 11칸이 폭 820 안에 들게 평균 간격 72 → 68(생성 도구).
+    private static readonly float[] LegendWeights = { 1.04f, 1.35f, 1.14f, .98f, .83f, .83f, .83f, 1.21f, 1.21f, .98f, 1.21f };
+
+    /// <summary>범례 칩 전부(비트 i = 칩 i).</summary>
+    public const int LegendAll = (1 << LegendChips) - 1;
+    /// <summary>범례 칩 번호(비트 자리): 현재 방 0·잠긴 출입구 1·텔레포트 2·수리대 3·레버 4·출구 5·서버 6·원격 콘솔 7·방어 장치 8·방어막 9·현재 위치 10(연구소 5차).</summary>
+    public const int LegendTeleport = 2, LegendLever = 4, LegendExit = 5, LegendServer = 6, LegendConsole = 7, LegendDefense = 8, LegendShield = 9;
+
+    /// <summary>연구소: 범례 칩 i 가운데의 x(범례 사각형 왼쪽 기준) = 10 + spacing × 앞 칸 비율 합. 글자는 칩 가운데 + <see cref="LegendLabelOffset"/>부터 칸 폭 − <see cref="LegendLabelTrim"/>.</summary>
+    public static float LegendChipX(int i, float spacing) => LegendChipX(i, spacing, LegendAll);
+
+    /// <summary>보이는 칩(mask)만 왼쪽부터 늘어놓을 때 칩 i 가운데의 x(앞의 보이는 칸 비율 합). 단말기가 던전에 없는 표식 칸을 빼고 다시 늘어놓는다.</summary>
+    public static float LegendChipX(int i, float spacing, int mask)
+    {
+        float x = 10f;
+        for (int k = 0; k < i && k < LegendChips; k++)
+            if ((mask & (1 << k)) != 0) x += spacing * LegendWeights[k];
+        return x;
+    }
+
+    /// <summary>mask에서 보이는 범례 칩 수.</summary>
+    public static int LegendCount(int mask)
+    {
+        int n = 0;
+        for (int i = 0; i < LegendChips; i++) if ((mask & (1 << i)) != 0) n++;
+        return n;
+    }
+
+    /// <summary>연구소: 범례 칸 i의 폭(px) = spacing × 비율.</summary>
+    public static float LegendSlotWidth(int i, float spacing) => spacing * LegendWeights[Mathf.Clamp(i, 0, LegendChips - 1)];
+
+    /// <summary>연구소: 범례 전체 폭(마지막 칸 글자 오른쪽 끝, 범례 사각형 왼쪽 기준).</summary>
+    public static float LegendWidth(float spacing) => LegendChipX(LegendChips - 1, spacing) + LegendLabelOffset + LegendSlotWidth(LegendChips - 1, spacing) - LegendLabelTrim;
 
     /// <summary>
-    /// 큰 지도 범례 칩(7차 7칸 — 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·현재 위치)을 왼쪽부터 spacing 간격으로 쓴다.
-    /// 칩 가운데 = 왼쪽 + 10 + i × spacing(글자는 생성 도구가 같은 간격에 둔 TMP). 오른쪽 끝을 넘는 칩은 그리지 않는다. 그린 칩 수.
-    /// 7차 V4: 현재 방 칩 = 주황 공기 + 주황 벽 + 흰 꺾쇠 4개(큰 지도 지금 방과 같은 모양).
+    /// 큰 지도 범례 칩(연구소 5차 11칸 — 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·원격 콘솔·방어 장치·방어막·현재 위치)을 왼쪽부터 쓴다.
+    /// 칩 가운데 = 왼쪽 + <see cref="LegendChipX"/>(i, spacing)(글자는 생성 도구가 같은 자리에 둔 TMP). 오른쪽 끝을 넘는 칩은 그리지 않는다. 그린 칩 수.
+    /// 7차 V4: 현재 방 칩 = 주황 공기 + 주황 벽 + 흰 꺾쇠 4개(큰 지도 지금 방과 같은 모양). 연구소 2차: 칩 한 변 = <see cref="LegendChipSize"/>(지도 배지와 같은 모양·크기).
     /// </summary>
-    public static int WriteLegend(VertexHelper vh, Rect rect, float spacing, Style style = null)
+    public static int WriteLegend(VertexHelper vh, Rect rect, float spacing, Style style = null, int mask = LegendAll)
     {
         style ??= Style.Default;
         var ctx = new Ctx(vh, rect, default);
-        float y = rect.center.y, s = Mathf.Min(14f, rect.height - 4f);
+        float y = rect.center.y, s = Mathf.Min(LegendChipSize, rect.height - 4f);
         int count = 0, lamps = 0, lit = 0;
         for (int i = 0; i < LegendChips; i++)
         {
-            var c = new Vector2(rect.xMin + 10f + i * spacing, y);
+            if ((mask & (1 << i)) == 0) continue;   // 이 던전에 없는 표식 칸(단말기가 정한다)
+            var c = new Vector2(rect.xMin + LegendChipX(i, spacing, mask), y);
             if (c.x + s * .5f > rect.xMax) break;
             bool drew;
             switch (i)
             {
                 case 0:
                 {
-                    var chip = CenteredRect(c, s - 4f);
+                    var chip = CenteredRect(c, s - 6f);
                     drew = AddClipped(ref ctx, chip, style.currentAir);
-                    Outline(ref ctx, chip, 1f, style.floorCurrentWall);
-                    // 흰 꺾쇠(칩 바깥 2px, 길이 5·굵기 1.5) — 큰 지도 Current 층과 같은 모양 언어
-                    float l = chip.xMin - 2f, r = chip.xMax + 2f, b = chip.yMin - 2f, t = chip.yMax + 2f, k = 5f, w = 1.5f;
+                    Outline(ref ctx, chip, 1.5f, style.floorCurrentWall);
+                    // 흰 꺾쇠(칩 바깥 2px, 길이 6·굵기 2) — 큰 지도 Current 층과 같은 모양 언어
+                    float l = chip.xMin - 2f, r = chip.xMax + 2f, b = chip.yMin - 2f, t = chip.yMax + 2f, k = 6f, w = 2f;
                     AddClipped(ref ctx, Rect.MinMaxRect(l, t - w, l + k, t), style.currentFrame);
                     AddClipped(ref ctx, Rect.MinMaxRect(l, t - k, l + w, t - w), style.currentFrame);
                     AddClipped(ref ctx, Rect.MinMaxRect(r - k, t - w, r, t), style.currentFrame);
@@ -2355,14 +2808,20 @@ public static class DungeonMapMesh
                     break;
                 }
                 case 1:
-                    drew = AddClipped(ref ctx, new Rect(c.x - s * .3f, c.y - s * .5f, s * .6f, s), style.doorLocked);
-                    AddClipped(ref ctx, new Rect(c.x - s * .3f + 1f, c.y - .75f, s * .6f - 2f, 1.5f), style.doorShutter);
+                    // 잠긴 출입구(지도 관과 같은 말 — 빨강 몸통 + 어두운 셔터 줄 2개)
+                    drew = AddClipped(ref ctx, new Rect(c.x - s * .25f, c.y - s * .45f, s * .5f, s * .9f), style.doorLocked);
+                    AddClipped(ref ctx, new Rect(c.x - s * .25f + 1f, c.y - s * .15f - 1f, s * .5f - 2f, 2f), style.doorShutter);
+                    AddClipped(ref ctx, new Rect(c.x - s * .25f + 1f, c.y + s * .15f - 1f, s * .5f - 2f, 2f), style.doorShutter);
                     break;
                 case 2: drew = TeleportBadge(ref ctx, c, s, true, style); break;
                 case 3: drew = RepairBadge(ref ctx, c, s, style); break;
                 case 4: drew = LeverBadge(ref ctx, c, s, false, true, style); break;
                 case 5: drew = ExitBadge(ref ctx, c, s, false, 0, 0, style, ref lamps, ref lit); break;
-                default:   // 6: 현재 위치(Player 표식)
+                case 6: drew = ServerBadge(ref ctx, c, s, style); break;
+                case 7: drew = ConsoleBadge(ref ctx, c, s, (int)LabDefenseKind.Gatling, false, style); break;   // 원격 콘솔(대표 글리프 = 게틀링 — 바깥 깎인 사각이 콘솔 표시)
+                case 8: drew = DefenseBadge(ref ctx, c, s, (int)LabDefenseKind.Gatling, style); break;          // 방어 장치(대표 글리프 = 게틀링 — 끊긴 흰 조준경 고리가 장치 표시)
+                case 9: drew = ShieldFieldBadge(ref ctx, c, s, style); break;                                    // 방어막 장치(돔)
+                default:   // 10: 현재 위치(Player 표식)
                     WritePlayerMarker(vh, c, s * .5f / 1.75f * 1.2f, style, true);
                     drew = true;
                     break;

@@ -83,7 +83,9 @@ public abstract class ProjectileBase : MovingEntityBase
     {
         if (!UsesPathHitDetection)
         {
+            Vector2 before = transform.position;
             base.FixedUpdate();
+            StopAtBarrier(before);
             return;
         }
 
@@ -93,8 +95,27 @@ public abstract class ProjectileBase : MovingEntityBase
         castAngle = castOrigin.eulerAngles.z;
         movementChecked = false;
         base.FixedUpdate();
+        // 적 공격 막(연구소 방어 필드 — 3차)으로 들어간 적 탄은 경로 판정 전에 막는다(막 안의 대상이 맞지 않게).
+        if (StopAtBarrier(movementStart)) return;
         if (!isReturning && !movementChecked)
             CheckMovementHits();
+    }
+
+    // 적 탄이 이번 이동에서 적 공격 막(EnemyAttackBarriers) 밖에서 안으로 들어가면 경계에서 막는다.
+    private bool StopAtBarrier(Vector2 from)
+    {
+        if (ownerFaction != Faction.Enemy || isReturning || !EnemyAttackBarriers.Any) return false;
+        if (!EnemyAttackBarriers.TryBlockSegment(from, transform.position, out var point, out var barrier)) return false;
+        barrier.OnBarrierBlocked(point);
+        OnBlockedByBarrier(point);
+        return true;
+    }
+
+    /// <summary>적 공격 막에 막혔다(기본: 막은 자리에 맞은 효과 → 반환). 폭발형은 막 밖에서만 피해를 주도록 고쳐 쓴다.</summary>
+    protected virtual void OnBlockedByBarrier(Vector2 point)
+    {
+        if (FeedbackPlayer.Instance != null) FeedbackPlayer.Instance.Play(hitFeedbackData, point);
+        ReturnToPool();
     }
 
     protected void CheckMovementHits()
@@ -147,6 +168,8 @@ public abstract class ProjectileBase : MovingEntityBase
         CheckMovementHits();
         if (isReturning) return;
         FeedbackPlayer.Instance.Play(hitFeedbackData, transform.position);
+        // 연구소 방어 필드 파문(2026-12-01): 적 탄이 막힌 자리를 알린다(구독자가 없으면 아무 일도 없다).
+        if (ownerFaction == Faction.Enemy) ProjectileImpactEvents.ReportEnemyStop(transform.position);
         ReturnToPool();
     }
 
@@ -172,7 +195,7 @@ public abstract class ProjectileBase : MovingEntityBase
         {
             if (enemy.enemyShieldSystem != null && enemy.enemyShieldSystem.IsSpawnLocked) return;
         }
-        else if (!(ownerFaction == Faction.Enemy && health is PlayerHealth))
+        else if (!(ownerFaction == Faction.Enemy && EnemyAttackTargets.Accepts(health)))
             return;
 
         PlayerCounterState.PushImpactProjectile(this);
@@ -212,6 +235,8 @@ public abstract class ProjectileBase : MovingEntityBase
         }
         else if (health is PlayerHealth player)
             player.TakeDamage(damageInfo, hitPoint);
+        else if (health is ServerHealth server)
+            server.TakeDamage(damageInfo, hitPoint);
 
         if (!isReturning && hitFeedbackData != null)
             FeedbackPlayer.Instance.Play(hitFeedbackData, hitPoint);

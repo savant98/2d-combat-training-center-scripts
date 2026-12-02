@@ -49,9 +49,10 @@ public class BurstChargeAbility : AiAbility
             : chargeData.fallbackSpeed;
 
         // 준비 동작 시작 시 방향을 고정해 방향 화살표와 실제 돌진 방향을 일치시킨다.
-        if (player != null)
+        var aim = EnemyTargeting.TargetOf(controller);
+        if (aim != null)
         {
-            float deltaX = player.transform.position.x - transform.position.x;
+            float deltaX = aim.position.x - transform.position.x;
             chargeDirection = Mathf.Abs(deltaX) > 0.01f ? (deltaX > 0f ? 1 : -1) : controller.Facing;
         }
         else

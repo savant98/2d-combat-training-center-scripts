@@ -261,6 +261,12 @@ public readonly struct DungeonObjectiveMarker
 /// <summary>
 /// 던전 목표 진행을 UI(목표 패널·현장 단말기·미니맵)에 내주는 읽기 전용 접점. DungeonManager가 구현한다(진행은 DungeonObjectiveTracker에 위임).
 /// </summary>
+/// <summary>
+/// (선택) 함정 Prop의 작동 범위(격자 Tool 범위 미리보기 — 예: 연구소 포탑 사거리 16칸)를 동적 적 생성 금지 영역으로 쓰지 않는다는 표시.
+/// 생성 차단(DungeonSpawnBlockers)은 이런 함정에 점유 칸 ∪ Collider 경계 + 여유만 쓴다. 사거리를 그대로 막으면 포탑이 있는 방에 적이 나올 자리가 없어진다.
+/// </summary>
+public interface IDungeonSpawnRangeExempt { }
+
 public interface IDungeonObjectiveSource
 {
     /// <summary>지금 던전에 목표가 있는지(클리어 조건이 Objective이고 배치됨).</summary>
@@ -305,6 +311,16 @@ public enum DungeonDetailMarkerKind
     CraneAnchor = 6,
     /// <summary>5차(S9): 점프대(WaveJumpPad). local = 배치 자리(방 로컬), index는 Prop 번호, toRoom은 -1.</summary>
     JumpPad = 7,
+    /// <summary>연구소(2026-11-30): 서버 홀의 서버 코어(PropServerCore). local = 배치 자리, index는 Prop 번호, toRoom은 -1.</summary>
+    ServerCore = 8,
+    // 9·10(연구소 2차 귀환 송신기·수신기)은 3차에서 지웠다(원격 방어로 바뀜). 번호는 다시 쓰지 않는다.
+    /// <summary>연구소 3차: 방 안 원격 방어 콘솔(PropRemoteConsole). local = 배치 자리, index = 콘솔 종류(LabDefenseKind 정수), toRoom = Prop 번호(1회 콘솔 소진 조회용).</summary>
+    RemoteConsole = 11,
+    /// <summary>연구소 5차(사용자 요청 — 방어 시설을 미니맵에서 확실하게): 방어 장치(PropDefenseWeapon — 서버 홀·일반 방). local = 배치 자리,
+    /// index = 장치 종류(LabDefenseKind 정수 — 0 게틀링·1 레이저포, 7차에 2 전격 수류탄 삭제), toRoom = Prop 번호.</summary>
+    DefenseWeapon = 12,
+    /// <summary>연구소 5차: 방어막 장치(PropShieldField). local = 배치 자리, index = Prop 번호, toRoom은 -1.</summary>
+    ShieldField = 13,
 }
 
 /// <summary>방 상세 지도의 출입구 하나(방 로컬 좌표).</summary>

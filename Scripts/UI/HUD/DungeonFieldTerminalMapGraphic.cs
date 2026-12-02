@@ -82,6 +82,18 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
     public DungeonMapMesh.FloorMapStats LastStats => lastStats;
     public int LastVertexCount => lastVertexCount;
     public int LastLegendChips => lastLegendChips;
+    private int legendMask = DungeonMapMesh.LegendAll;
+    /// <summary>Legend: 보이는 칩(비트 i = 칩 i, 실행 중 단말기가 던전에 맞춰 정한다 — 저장하지 않음).</summary>
+    public int LegendMask
+    {
+        get => legendMask;
+        set
+        {
+            if (legendMask == value) return;
+            legendMask = value;
+            SetVerticesDirty();
+        }
+    }
     public bool PlayerHeading => playerHeading;
     /// <summary>Current 층: 지금 방 실루엣 범위(화면 = 이 사각형 좌표)·있는지·마지막 결과·SetCurrent 횟수(검증용).</summary>
     public Rect CurrentBox => currentBox;
@@ -179,7 +191,7 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
                 lastCurrent = hasCurrent ? DungeonMapMesh.WriteCurrentFrame(vh, r, currentBox) : default;
                 break;
             case Part.Legend:
-                lastLegendChips = DungeonMapMesh.WriteLegend(vh, r, legendSpacing);
+                lastLegendChips = DungeonMapMesh.WriteLegend(vh, r, legendSpacing, null, legendMask);
                 break;
             case Part.Controls:
                 WriteControls(vh, r);

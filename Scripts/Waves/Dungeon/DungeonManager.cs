@@ -32,9 +32,10 @@ using UnityEngine;
 /// 7차(DESIGN_V7 V5): 레버가 남은 방은 적 전멸만으로 클리어되지 않는다 — '레버 대기'(IDungeonObjectiveGate, 흐름은 DungeonRoomClearGate)를 거쳐 레버 뒤에 방 클리어를 잇는다.
 /// </summary>
 [DisallowMultipleComponent]
-public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonCombatSource, IDungeonFacilityHost, IDungeonFacilityTokens,
+public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonCombatSource, IDungeonFacilityHost, IDungeonFacilityTokens,
     IDungeonObjectiveHost, IDungeonObjectiveSource, IDungeonDetailSource, IDungeonFacilityRoute,
-    IDungeonExitHost, IDungeonExitSource, IDungeonObjectiveTargets, IDungeonThreatSource, IDungeonPlayerHeadingSource, IDungeonObjectiveGate, IDungeonThreatLadder
+    IDungeonExitHost, IDungeonExitSource, IDungeonObjectiveTargets, IDungeonThreatSource, IDungeonPlayerHeadingSource, IDungeonObjectiveGate, IDungeonThreatLadder,
+    IDungeonServerSource, IDungeonSiegeHost
 {
     // 관 통과·텔레포트 한 번의 요청(출발 지점·도착 방·도착 지점 번호·연출).
     private sealed class PassageRequest
@@ -142,7 +143,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     public bool IsFloorCleared => floorCleared;
     public DungeonRoomState RoomState(int id) => id >= 0 && id < states.Length ? states[id] : null;
     /// <summary>지금 세워 둔 방(출입구·Prop·텔레포트 시설).</summary>
-    public DungeonRoomStage Stage => stage;
+    public DungeonRoomStage Stage => ActiveStage;
     /// <summary>지금 방의 적 구성(없으면 null).</summary>
     public DungeonEncounter Encounter => encounter;
     /// <summary>시설이 Player를 붙잡고 있다고 알린 수.</summary>
@@ -239,6 +240,8 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         threat.Reset();
         var looseParent = cells != null ? cells.transform : transform;
         stage = new DungeonRoomStage(cells, Origin, looseParent);
+        // 연구소 상시 서버 홀 무대(서버 방어 던전에서만 쓴다).
+        ConfigureLab(cells, looseParent);
         // 6차: 컷씬 감독(Wave를 넘는 연출은 거기서 돈다 — 여기는 연결만).
         if (cutscenes == null && !TryGetComponent(out cutscenes)) cutscenes = gameObject.AddComponent<DungeonCutsceneDirector>();
         cutscenes.Bind(this, manager);
@@ -337,7 +340,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         var first = run?.FloorFor(0);
         if (first == null) return false;
         TryBeginFloor(0);
-        return floor == first && stage.Room != null;
+        return floor == first && ActiveStage.Room != null;
     }
 
     private void TryBeginFloor(int index)
@@ -371,6 +374,8 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         if (start == null) { Debug.LogError("[DungeonManager] 시작 방이 없습니다.", this); floor = null; return; }
         DungeonFacilityHost.Current = this;
         currentRoom = start.Id;
+        // 연구소: 서버 방어 던전이면 시작 방(서버 홀)을 홀 무대에 세운다(ActiveStage가 홀 무대가 된다).
+        PrepareLabFloor(next, start);
         var state = states[currentRoom];
         state.visited = state.discovered = state.cleared = true;
         state.visits = 1;
@@ -390,9 +395,11 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         SetWaveStart(start.entry);
         startMoved = false;
         // 시작 방 셀은 WaveManager의 지형 준비(PrepareWave)가 이미 깔았다. Prop·출입구·시설만 세운다(시작 방은 시차 배경 방 — 덮개가 없다).
-        stage.Enter(start, state, false, start.entry, DoorStateFor, next.objective, ExitPrefabFor(start), ArrivalPrefabFor(start));
+        ActiveStage.Enter(start, state, false, start.entry, DoorStateFor, next.objective, ExitPrefabFor(start), ArrivalPrefabFor(start));
         // 출구 문에 지금 진행(시작이므로 0)을 바로 맞춘다.
         PushExit(false);
+        // 연구소: 서버 코어·격리 해치를 찾아 습격 진행을 시작한다.
+        BeginLabFloor(next);
         SyncMap();
         // 현장 단말기를 먼저 만든다: 같은 자리(상황판 바로 뒤)에는 나중에 만든 것이 형제 순서 앞(먼저 그려짐)에 끼므로, 먼저 만든 단말기가 던전 HUD 위에 그려진다.
         EnsureFieldTerminal();
@@ -417,6 +424,8 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         floorSerial++;
         if (encounter != null) { encounter.Stop(true, !graceful); encounter = null; }
         stage?.Leave(!graceful);
+        // 연구소: 서버 홀·습격 적·운반 상태 정리.
+        EndLabFloor(graceful);
         floor = null;
         currentRoom = -1;
         floorCleared = false;
@@ -448,6 +457,8 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         // 출구 마커: 문이 실제로 열린 프레임에 Ready로 바꾼다(아래 방 이동 감지의 조건과 무관하게 본다).
         WatchExitOpen();
         clearGate?.Tick(Time.deltaTime);
+        // 연구소: 서버 습격 시계는 Player가 어느 방에 있든 흐른다(아래 방 이동 감지의 조건보다 먼저).
+        TickLab();
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
         var state = RoomState(currentRoom);
         if (state == null || !state.cleared || state.locked) return;
@@ -457,7 +468,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         if (player.Motor != null && player.Motor.IsConfined) return;
         Vector2 body = BodyCenter(player);
         DungeonDoor entered = null;
-        foreach (var door in stage.Doors)
+        foreach (var door in ActiveStage.Doors)
         {
             if (door == null || door.State != DungeonDoor.DoorState.Open || !door.MouthRect.Contains(body)) continue;
             entered = door;
@@ -523,7 +534,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
             context.Swapped = true;
             SwapRoom(request.target, request.teleport, request.arrival);
         };
-        context.ArrivalDoor = () => !request.teleport && context.Swapped && serial == floorSerial ? stage.DoorFor(request.arrival) : null;
+        context.ArrivalDoor = () => !request.teleport && context.Swapped && serial == floorSerial ? ActiveStage.DoorFor(request.arrival) : null;
         context.Arrival = () => context.Swapped && serial == floorSerial ? ArrivalPoint(request) : null;
         bool failed = false;
         var effect = request.effect;
@@ -639,7 +650,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         // '시작 위치 복귀'(추격 분쇄기·함정 옵션)가 시작 방 좌표로 옮기지 않도록, 목적지를 이 방의 도착 지점 앞 발 자리로 바꾼다.
         SetWaveStart(door != null ? StandFeetLocal(door) : pad != null ? PadFeetLocal(pad) : room.entry);
         startMoved = true;
-        stage.Enter(room, state, true, roomPoint, DoorStateFor, floor.objective, ExitPrefabFor(room), ArrivalPrefabFor(room));
+        EnterRoomStage(room, state, roomPoint);
         // 출구 문은 '마지막으로 보인 진행'으로 바로 세운다. 새 풀림은 도착한 뒤(AfterArrival) 차례로 재생한다(지연 재생).
         PushExit(false);
         SyncMap();
@@ -697,7 +708,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         }
         state.locked = true;
         // 방 전체를 한꺼번에 잠그므로 출입구마다 소리를 내지 않고 Player 위치에서 한 번만 낸다.
-        stage.SetDoorStates(DoorStateFor, false, true);
+        ActiveStage.SetDoorStates(DoorStateFor, false, true);
         Play(rules != null ? rules.doorLockFeedback : null, PlayerPoint());
         SyncMap();
         NotifyMapChanged();
@@ -742,7 +753,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         state.locked = false;
         phase = DungeonRoomPhase.None;
         DiscoverTeleportPartners(room.Id);
-        if (currentRoom == room.Id) stage.SetDoorStates(DoorStateFor, false, true);
+        if (currentRoom == room.Id) ActiveStage.SetDoorStates(DoorStateFor, false, true);
         SyncMap();
         NotifyMapChanged();
         objectives.RecordRoomClear(room.Id);
@@ -763,18 +774,18 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     // 지금 방의 목표 SO가 방 클리어를 막고(gatesRoomClear) 이 방에 아직 끝내지 않은 목표가 있고, 그 실물(레버)이 실제로 세워져 있는지.
     // fix7a: 실물이 없으면(생성 실패 등) 대기하지 않는다 — 당길 레버 없이 문이 잠긴 채 남는 갇힘 방지(6차처럼 적 전멸 = 방 클리어).
     private bool NeedsObjective(int id) => floor != null && currentRoom == id && floor.objective != null && floor.objective.gatesRoomClear && objectives.PendingIn(id)
-        && stage != null && stage.ObjectivePoints.Any(p => p != null && p.RoomId == id && !p.IsCompleted);
+        && ActiveStage != null && ActiveStage.ObjectivePoints.Any(p => p != null && p.RoomId == id && !p.IsCompleted);
 
     // 레버 대기 시작: 장치 접기, 함정·낙석 정지(적 전멸 순간 — 사용자 결정, 미리보기 전이라 이 방 함정이 멈춘다), 레버만 전원(빛·준비음), 대기 표시(objectiveHold·이벤트), 레버 마커 Ready.
     private void HoldForObjective(int id, int serial, DungeonEncounter fight)
     {
         var state = RoomState(id);
         // 적 없이 끝난 레버 방(아직 잠그지 않음)은 여기서 잠근다(방 전체 한 번 — 잠금음).
-        if (!state.locked) { state.locked = true; stage.SetDoorStates(DoorStateFor, false, true); Play(Rules != null ? Rules.doorLockFeedback : null, PlayerPoint()); SyncMap(); NotifyMapChanged(); }
+        if (!state.locked) { state.locked = true; ActiveStage.SetDoorStates(DoorStateFor, false, true); Play(Rules != null ? Rules.doorLockFeedback : null, PlayerPoint()); SyncMap(); NotifyMapChanged(); }
         phase = DungeonRoomPhase.Objective;
         if (encounter != null) encounter.RetractDevices(false);
         HaltRoomHazards(id, PlayerPoint());
-        foreach (var part in stage.PoweredParts) if (part is IDungeonObjectivePoint) stage.SetPowered(part, true, false);
+        foreach (var part in ActiveStage.PoweredParts) if (part is IDungeonObjectivePoint) ActiveStage.SetPowered(part, true, false);
         ClearGate.Hold(id, serial, fight);
         RebuildTargets();
     }
@@ -821,21 +832,21 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
 
     private IEnumerator PowerUpRoom(int id, int serial)
     {
-        var parts = stage.PoweredParts.ToList();
+        var parts = ActiveStage.PoweredParts.ToList();
         if (parts.Count == 0) yield break;
         Vector3 at = PlayerPoint();
         parts.Sort((a, b) =>
         {
-            float da = stage.PartPosition(a) is Vector3 pa ? ((Vector2)(pa - at)).sqrMagnitude : float.MaxValue;
-            float db = stage.PartPosition(b) is Vector3 pb ? ((Vector2)(pb - at)).sqrMagnitude : float.MaxValue;
+            float da = ActiveStage.PartPosition(a) is Vector3 pa ? ((Vector2)(pa - at)).sqrMagnitude : float.MaxValue;
+            float db = ActiveStage.PartPosition(b) is Vector3 pb ? ((Vector2)(pb - at)).sqrMagnitude : float.MaxValue;
             return da.CompareTo(db);
         });
         var rules = Rules;
         float stagger = rules != null ? rules.facilityPowerStagger : .12f;
         for (int i = 0; i < parts.Count; i++)
         {
-            if (serial != floorSerial || stage.Room == null || stage.Room.Id != id) yield break;
-            stage.SetPowered(parts[i], true, false);
+            if (serial != floorSerial || ActiveStage.Room == null || ActiveStage.Room.Id != id) yield break;
+            ActiveStage.SetPowered(parts[i], true, false);
             if (stagger > 0f && i < parts.Count - 1) yield return new WaitForSeconds(stagger);
         }
     }
@@ -853,7 +864,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         if (currentRoom == id)
         {
             // 방 전체 해제(봉인이 함께 풀리는 출입구 포함)이므로 출입구마다 소리를 내지 않고 Player 위치에서 한 번만 낸다.
-            stage.SetDoorStates(DoorStateFor, false, true);
+            ActiveStage.SetDoorStates(DoorStateFor, false, true);
             Play(rules != null ? rules.doorUnlockFeedback : null, PlayerPoint());
         }
         SyncMap();
@@ -935,7 +946,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     public bool TryBeginTeleport(DungeonTeleporter from)
     {
         if (from == null || !CanUseFacilities || floorCleared || !from.IsLinked) return false;
-        if (from.RoomId != currentRoom || !stage.Owns(from)) return false;
+        if (from.RoomId != currentRoom || !ActiveStage.Owns(from)) return false;
         var target = floor.Room(from.LinkedRoom);
         if (target == null || target.Id == currentRoom || Pad(target, from.LinkedPad) == null) return false;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
@@ -966,7 +977,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
 
     // ── 전투 중 시설 접점(IDungeonFacilityRoute) ──
     /// <summary>지금 방에 세운 연결 출입구(DungeonDoor — 시설은 FloorY를 읽으려고 캐스트해도 된다). 던전 밖이면 빈 목록.</summary>
-    public IReadOnlyList<IDungeonPassagePoint> RoomPassages => floor != null && stage != null ? stage.Doors : NoPassages;
+    public IReadOnlyList<IDungeonPassagePoint> RoomPassages => floor != null && ActiveStage != null ? ActiveStage.Doors : NoPassages;
 
     /// <summary>
     /// 전투 중 시설(크레인 붙기·탑승 — 4차에 차폐막 스위치·캐터펄트·승강기는 삭제)을 쓸 수 있는지: 던전 진행 중·Wave 진행 중(준비 아님)·관 통과 아님·패배 아님·
@@ -984,7 +995,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     public bool TryCompleteObjective(IDungeonObjectivePoint point)
     {
         if (point == null || floor == null || !objectives.HasObjective || !CanCompleteObjectives) return false;
-        if (point.RoomId != currentRoom || stage == null || !stage.Owns(point)) return false;
+        if (point.RoomId != currentRoom || ActiveStage == null || !ActiveStage.Owns(point)) return false;
         var state = RoomState(currentRoom);
         int slot = point.Slot, index = point.Index;
         if (state == null || state.completedObjectives.Contains(slot)) return false;
@@ -1016,7 +1027,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     public bool TryEnterExit(IDungeonExitPoint exit)
     {
         if (exit == null || floor == null || !objectives.UsesExit || !objectives.ExitUnlocked || objectives.ExitEntered || !CanUseFacilities) return false;
-        if (currentRoom != objectives.ExitRoom || exit.RoomId != currentRoom || stage == null || !stage.Owns(exit)) return false;
+        if (currentRoom != objectives.ExitRoom || exit.RoomId != currentRoom || ActiveStage == null || !ActiveStage.Owns(exit)) return false;
         bool open;
         try { open = exit.IsOpen; }
         catch (Exception e) { Debug.LogException(e, this); return false; }
@@ -1068,9 +1079,9 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     {
         var room = floor != null ? floor.Room(roomId) : null;
         if (room == null || socket < 0 || socket >= room.doors.Length) return DungeonDoor.DoorState.Open;
-        if (roomId == currentRoom && stage != null)
+        if (roomId == currentRoom && ActiveStage != null)
         {
-            var door = stage.DoorFor(socket);
+            var door = ActiveStage.DoorFor(socket);
             if (door != null) return door.State;
         }
         return DoorStateIn(roomId, room.doors[socket]);
@@ -1167,7 +1178,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     {
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         if (player == null || !player.isActiveAndEnabled) return false;
-        foreach (var door in stage.Doors)
+        foreach (var door in ActiveStage.Doors)
             if (door != null && door.State == DungeonDoor.DoorState.Open && door.IsPlayerInRecess(player)) return true;
         return false;
     }
@@ -1177,7 +1188,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     private void PlayAnchor(EnemyController enemy, Vector3 position)
     {
         int propIndex = -1;
-        var anchor = stage != null ? stage.AnchorAt(position, out propIndex) : null;
+        var anchor = ActiveStage != null ? ActiveStage.AnchorAt(position, out propIndex) : null;
         if (anchor == null) return;
         // 다시 들어왔을 때 '내보낸 뒤' 모습으로 세우도록 방 상태에 남긴다.
         if (propIndex >= 0) RoomState(currentRoom)?.spentAnchors.Add(propIndex);
@@ -1310,7 +1321,26 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
                         }
                     }
                 }
-                points.Add(new DungeonRoomDetailPoint { local = local, kind = (DungeonDetailMarkerKind)kind, index = index, toRoom = -1 });
+                int toRoom = -1;
+                // 연구소 3차: 원격 콘솔은 종류(index = 배치 설정 consoleKind)와 Prop 번호(toRoom — 1회 콘솔 소진 조회 IsConsoleSpent)를 싣는다.
+                // 9차: 원격 콘솔 계획에 들지 않은 무기 콘솔은 room.props에서 이미 빠져(DungeonRunBuilder) 실제로 세우는 콘솔만 지도에 그린다.
+                if (kind == (int)DungeonDetailMarkerKind.RemoteConsole)
+                {
+                    var consoleKind = PropRemoteConsole.KindOf(info);
+                    // 7차(2026-12-02 — 전격 수류탄 방어 시설 삭제): 옛 배치의 삭제된 종류(값 2) 콘솔은 쓸 수 없으므로 지도에 표시하지 않는다.
+                    if (!PropRemoteConsole.IsUsableKind(consoleKind)) continue;
+                    index = (int)consoleKind;
+                    toRoom = k;
+                }
+                // 연구소 5차: 방어 장치는 종류(index)와 Prop 번호(toRoom), 방어막 장치는 Prop 번호(index).
+                else if (kind == (int)DungeonDetailMarkerKind.DefenseWeapon)
+                {
+                    var weapon = info.prefab.GetComponentInChildren<PropDefenseWeapon>(true);
+                    index = weapon != null ? (int)weapon.Kind : 0;
+                    toRoom = k;
+                }
+                else if (kind == (int)DungeonDetailMarkerKind.ShieldField) index = k;
+                points.Add(new DungeonRoomDetailPoint { local = local, kind = (DungeonDetailMarkerKind)kind, index = index, toRoom = toRoom });
             }
             if (floor.objective != null)
                 foreach (var slot in room.objectives ?? Array.Empty<DungeonObjectivePlacement>())
@@ -1318,7 +1348,12 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
                         points.Add(new DungeonRoomDetailPoint { local = slot.info.spawnPosition, kind = DungeonDetailMarkerKind.Objective, index = slot.index, toRoom = -1 });
             // 4차: 시작 방 출구 문(출구를 쓰는 던전만).
             if (objectives.UsesExit && i == objectives.ExitRoom && room.HasExit)
+            {
                 points.Add(new DungeonRoomDetailPoint { local = room.exit.spawnPosition, kind = DungeonDetailMarkerKind.Exit, index = 0, toRoom = -1 });
+                // 연구소 2차: 서버 = 출구 문(같은 자리 — 해금 전에는 서버, 해금 뒤에는 출구로 그린다).
+                if (floor.settings != null && floor.settings.UsesServerDefense)
+                    points.Add(new DungeonRoomDetailPoint { local = room.exit.spawnPosition, kind = DungeonDetailMarkerKind.ServerCore, index = 0, toRoom = -1 });
+            }
             details[i] = new DungeonRoomDetail
             {
                 id = i,
@@ -1342,6 +1377,11 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
             : prefab.GetComponentInChildren<PropCraneHook>(true) != null ? (int)DungeonDetailMarkerKind.CranePath
             : prefab.GetComponentInChildren<PropCraneAnchor>(true) != null ? (int)DungeonDetailMarkerKind.CraneAnchor
             : prefab.GetComponentInChildren<WaveJumpPad>(true) != null ? (int)DungeonDetailMarkerKind.JumpPad
+            // 연구소: 원격 콘솔(3차)·서버 코어·방어 장치·방어막 장치(5차)는 일반 시설이 아니라 전용 배지로 그린다.
+            : prefab.GetComponentInChildren<PropRemoteConsole>(true) != null ? (int)DungeonDetailMarkerKind.RemoteConsole
+            : prefab.GetComponentInChildren<PropDefenseWeapon>(true) != null ? (int)DungeonDetailMarkerKind.DefenseWeapon
+            : prefab.GetComponentInChildren<PropShieldField>(true) != null ? (int)DungeonDetailMarkerKind.ShieldField
+            : prefab.GetComponentInChildren<PropServerCore>(true) != null ? (int)DungeonDetailMarkerKind.ServerCore
             : prefab.GetComponentInChildren<IFacilityInteractTarget>(true) != null ? (int)DungeonDetailMarkerKind.Facility : -1;
         cache[prefab] = kind;
         return kind;
@@ -1544,10 +1584,17 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     // 출구·도착 자리(5×6 뒤 벽) 가운데에서 문 앞에 선 몸통 중심까지(바닥 = 자리 가운데 − 3칸, 몸통 = 바닥 + 0.755).
     private static readonly Vector2 ExitStandOffset = new Vector2(0f, -3f + .755f);
 
-    // 방에 세울 도착 문 Prefab(던전 시작 방의 도착 자리만): 규칙 SO의 arrivalGatePrefab, 없으면 이 훈련 목표 SO의 출구 문(겉모습이 앞 던전 출구 문과 같다).
+    // 방에 세울 도착 문 Prefab(던전 시작 방의 도착 자리만): 이 훈련에서 앞 던전의 목표 SO 출구 문(겉모습이 방금 들어간 출구 문과 같다),
+    // 없으면 규칙 SO의 arrivalGatePrefab. 2026-12-01 연구소 2차: 규칙 기본 문(공장 출구 문)이 먼저 이겨 연구소 W2 대기실에 공장 문이 서던 것을
+    // 앞 던전 출구 문 우선으로 바꿨다(전투 훈련은 목표 출구 문이 규칙 기본 문과 같은 Prefab이라 그대로다).
     private GameObject ArrivalPrefabFor(DungeonRoomData room)
     {
         if (room == null || floor == null || !room.HasArrival || room.Id != floor.layout.startRoom) return null;
+        GameObject previousExit = null;
+        if (run != null && run.floors != null)
+            foreach (var f in run.floors)
+                if (f != null && f != floor && f.waveIndex < floor.waveIndex && f.objective != null && f.objective.ExitPrefab != null) previousExit = f.objective.ExitPrefab;
+        if (previousExit != null) return previousExit;
         var rules = Rules;
         if (rules != null && rules.arrivalGatePrefab != null) return rules.arrivalGatePrefab;
         if (run != null && run.floors != null)
@@ -1567,7 +1614,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     /// </summary>
     internal bool BeginExitPreview()
     {
-        if (floor == null || stage == null || stage.IsPreviewing || !objectives.UsesExit) return false;
+        if (floor == null || ActiveStage == null || ActiveStage.IsPreviewing || !objectives.UsesExit) return false;
         var start = floor.Room(objectives.ExitRoom);
         if (start == null || start.Id == currentRoom || start.Id < 0 || start.Id >= states.Length) return false;
         roomVisitSerial++;
@@ -1581,9 +1628,9 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
         }
         Vector2 point = start.HasExit ? start.exit.spawnPosition + ExitStandOffset : start.entry;
         int startId = start.Id;
-        if (!stage.BeginPreview(start, states[startId], point, placement => DoorStateIn(startId, placement), floor.objective, ExitPrefabFor(start), ArrivalPrefabFor(start)))
+        if (!ActiveStage.BeginPreview(start, states[startId], point, placement => DoorStateIn(startId, placement), floor.objective, ExitPrefabFor(start), ArrivalPrefabFor(start)))
             return false;
-        var exit = stage.Exit;
+        var exit = ActiveStage.Exit;
         if (exit != null)
         {
             int shown = objectives.ExitShownDone, total = objectives.Total;
@@ -1598,11 +1645,11 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     /// <summary>레버 컷씬 미리보기 끝: 미리보기 방을 거두고 보류한 레버 방을 되살린다(셀 = Player 몸통 쪽 공간). 미리보기 중이 아니면 아무것도 하지 않는다.</summary>
     internal void EndExitPreview()
     {
-        if (stage == null || !stage.IsPreviewing) return;
-        var held = stage.HeldRoom;
+        if (ActiveStage == null || !ActiveStage.IsPreviewing) return;
+        var held = ActiveStage.HeldRoom;
         Vector2 point = TryGetPlayerLocal(out var local) ? local : held != null ? held.entry : Vector2.zero;
-        stage.EndPreview(point);
-        stage.SetDoorStates(DoorStateFor, true, true);   // 7차 V5 안전장치(R1): 보류 중 바뀐 잠금을 복귀한 방 출입구에 다시 맞춘다(같으면 그대로)
+        ActiveStage.EndPreview(point);
+        ActiveStage.SetDoorStates(DoorStateFor, true, true);   // 7차 V5 안전장치(R1): 보류 중 바뀐 잠금을 복귀한 방 출입구에 다시 맞춘다(같으면 그대로)
         RebuildTargets();
     }
 
@@ -1624,7 +1671,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     // T9(traps6): 방을 클리어한 순간(ROOM CLEAR와 같은 프레임). DungeonRoomStage의 함정 정지(판정 즉시 끔 + from에 가까운 순서 정전 물결)를 부른다.
     private void HaltRoomHazards(int roomId, Vector3 from)
     {
-        if (currentRoom == roomId && stage != null) stage.HaltHazards(from);
+        if (currentRoom == roomId && ActiveStage != null) ActiveStage.HaltHazards(from);
     }
 
     /// <summary>
@@ -1633,8 +1680,8 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     /// </summary>
     private void PushExit(bool reveal)
     {
-        if (floor == null || stage == null || !objectives.UsesExit || currentRoom != objectives.ExitRoom) return;
-        var exit = stage.Exit;
+        if (floor == null || ActiveStage == null || !objectives.UsesExit || currentRoom != objectives.ExitRoom) return;
+        var exit = ActiveStage.Exit;
         if (exit == null) return;
         int total = objectives.Total;
         if (!reveal)
@@ -1658,7 +1705,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     {
         targets.Clear();
         exitAwaitingOpen = false;
-        var room = stage != null ? stage.Room : null;
+        var room = ActiveStage != null ? ActiveStage.Room : null;
         if (floor != null && room != null && room.Id == currentRoom)
         {
             var state = RoomState(room.Id);
@@ -1667,20 +1714,20 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
             if (floor.objective != null)
                 foreach (var slot in room.objectives ?? Array.Empty<DungeonObjectivePlacement>())
                 {
-                    if (slot == null || !slot.Assigned || slot.info == null || stage.ObjectiveFor(slot.slot) == null) continue;
+                    if (slot == null || !slot.Assigned || slot.info == null || ActiveStage.ObjectiveFor(slot.slot) == null) continue;
                     bool done = objectives.IsDone(slot.index) || (state != null && state.completedObjectives.Contains(slot.slot));
                     var kind = done ? DungeonObjectiveTargetState.Done : usable ? DungeonObjectiveTargetState.Ready : DungeonObjectiveTargetState.Locked;
-                    targets.Add(new DungeonObjectiveTarget(MarkerAt(stage.ObjectiveFor(slot.slot) as Component, slot.info, new Vector2Int(4, 6), at), DungeonObjectiveTargetKind.Lever, kind, slot.index));
+                    targets.Add(new DungeonObjectiveTarget(MarkerAt(ActiveStage.ObjectiveFor(slot.slot) as Component, slot.info, new Vector2Int(4, 6), at), DungeonObjectiveTargetKind.Lever, kind, slot.index));
                 }
-            if (objectives.UsesExit && room.Id == objectives.ExitRoom && room.HasExit && stage.Exit != null)
+            if (objectives.UsesExit && room.Id == objectives.ExitRoom && room.HasExit && ActiveStage.Exit != null)
             {
                 // 해금(ExitUnlocked)만으로는 Ready로 두지 않는다. 지연 해금 연출(볼트 → 봉인 → 문짝)이 끝나 문이 열린 뒤에 Ready가 된다.
-                bool? read = objectives.ExitEntered ? true : ExitOpen(stage.Exit);
+                bool? read = objectives.ExitEntered ? true : ExitOpen(ActiveStage.Exit);
                 bool open = read == true;
                 var kind = objectives.ExitEntered ? DungeonObjectiveTargetState.Done : open ? DungeonObjectiveTargetState.Ready : DungeonObjectiveTargetState.Locked;
                 // 읽기에 실패한 실물(read == null)은 매 프레임 다시 묻지 않는다(예외 로그 반복 방지).
                 exitAwaitingOpen = !objectives.ExitEntered && read == false && objectives.ExitUnlocked;
-                targets.Add(new DungeonObjectiveTarget(MarkerAt(stage.Exit as Component, room.exit, DungeonExitSlot.Size, at), DungeonObjectiveTargetKind.Exit, kind, 0));
+                targets.Add(new DungeonObjectiveTarget(MarkerAt(ActiveStage.Exit as Component, room.exit, DungeonExitSlot.Size, at), DungeonObjectiveTargetKind.Exit, kind, 0));
             }
         }
         Raise(TargetsChanged);
@@ -1698,7 +1745,7 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     private void WatchExitOpen()
     {
         if (!exitAwaitingOpen) return;
-        var exit = stage != null ? stage.Exit : null;
+        var exit = ActiveStage != null ? ActiveStage.Exit : null;
         if (exit == null || floor == null || currentRoom != objectives.ExitRoom) { RebuildTargets(); return; }
         if (ExitOpen(exit) != false) RebuildTargets();
     }
@@ -1954,8 +2001,8 @@ public sealed class DungeonManager : MonoBehaviour, IDungeonMapSource, IDungeonC
     // 도착 지점(도착 출입구 또는 도착 텔레포트 시설). 아직 세우지 않았으면 null.
     private IDungeonPassagePoint ArrivalPoint(PassageRequest request)
     {
-        if (request.teleport) return stage.TeleporterFor(request.arrival);
-        return stage.DoorFor(request.arrival);
+        if (request.teleport) return ActiveStage.TeleporterFor(request.arrival);
+        return ActiveStage.DoorFor(request.arrival);
     }
 
     private static DungeonTeleportPlacement Pad(DungeonRoomData room, int pad)

@@ -6,6 +6,8 @@ using UnityEngine;
 ///   HUDVisible에는 이벤트가 없어 매번 그 CanvasGroup 알파를 읽는다(PlayerHUD.cs는 CP949 — 고치지 않는다). PlayerHUD 검색은 실제 시간 1초에 한 번까지.
 ///   PlayerHUD가 없는 장면(검증 등)이면 보인다고 본다. 검증은 CanvasGroup을 직접 넘긴다(override).
 /// - 가리는 화면: 패배 화면·결과 보드가 열려 있으면 던전 HUD를 숨긴다.
+/// - 연구소 3차(2026-12-01, DESIGN_V3 §6): 원격 조종 화면(<see cref="DungeonRemoteControlView"/>)이 열려 있는 동안(<see cref="RemoteViewOpen"/>)도 던전 HUD(미니맵·방 상태 띠·
+///   목표 패널·목표 마커·서버 상태 판)를 숨긴다 — 원격 화면이 서버 홀 영상과 서버 막대를 따로 보인다. 서버 경보 띠만은 계속 보인다(<see cref="ShouldShowServerAlert"/>).
 /// 참조 카운트가 없는 UIManager.HUDVisible의 한계(마지막 호출이 이김)를 그대로 따른다.
 /// 6차 fix6d: 정적 캐시는 Play를 시작할 때마다 비운다(Enter Play Mode Options — 도메인 리로드 꺼짐). 비우지 않으면 지난 Play의 파괴된 PlayerHUD와
 /// 지난 Play의 실제 시간으로 잡은 다음 검색 시각이 남고, Editor는 Play를 시작할 때 Time.realtimeSinceStartup을 다시 0부터 세므로 그 시각까지 HUD를 다시 찾지 않아
@@ -17,8 +19,15 @@ public static class DungeonHudGate
     private static CanvasGroup hudGroup;
     private static float nextSearch = float.NegativeInfinity;
 
+    /// <summary>연구소 3차: 원격 조종 화면이 열려 있는지(그 화면이 켜고 끈다). 열린 동안 던전 HUD를 숨긴다(서버 경보 띠 제외).</summary>
+    public static bool RemoteViewOpen { get; set; }
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void ResetStatics() => ResetCache();
+    private static void ResetStatics()
+    {
+        ResetCache();
+        RemoteViewOpen = false;
+    }
 
     /// <summary>PlayerHUD가 보이는가. overrideGroup이 있으면 그 알파(&gt; 0.5)로만 판정한다(검증용).</summary>
     public static bool IsHudVisible(CanvasGroup overrideGroup = null)
@@ -54,8 +63,11 @@ public static class DungeonHudGate
         return ui != null && (ui.IsDeathUIOpen || ui.IsCompleteBoardOpen);
     }
 
-    /// <summary>던전 HUD를 보여도 되는가(HUD 보임 && 가리는 화면 없음). 던전 진행 여부는 부르는 쪽이 따로 본다.</summary>
-    public static bool ShouldShowDungeonUi(CanvasGroup overrideGroup = null) => IsHudVisible(overrideGroup) && !IsBlockingScreenOpen();
+    /// <summary>던전 HUD를 보여도 되는가(HUD 보임 && 가리는 화면 없음 && 원격 조종 화면 닫힘). 던전 진행 여부는 부르는 쪽이 따로 본다.</summary>
+    public static bool ShouldShowDungeonUi(CanvasGroup overrideGroup = null) => IsHudVisible(overrideGroup) && !IsBlockingScreenOpen() && !RemoteViewOpen;
+
+    /// <summary>연구소 3차: 서버 경보 띠를 보여도 되는가 — 던전 HUD 판정과 같되 원격 조종 화면이 열려 있어도 보인다(원격 방어 중 경보를 놓치지 않게).</summary>
+    public static bool ShouldShowServerAlert(CanvasGroup overrideGroup = null) => IsHudVisible(overrideGroup) && !IsBlockingScreenOpen();
 
     /// <summary>캐시를 비운다(다음 판정에서 PlayerHUD를 바로 다시 찾는다).</summary>
     public static void ResetCache()

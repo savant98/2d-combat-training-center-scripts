@@ -18,6 +18,12 @@ public class SniperPatrolDataSO : FlyingAbilityDataSO
     [Min(0f), Tooltip("사격선 확인 간격(초)입니다. 0이면 매 프레임 확인합니다. 기본값이면 레이저 시작이 최대 0.1초 늦어집니다.")]
     public float attackCheckInterval = 0.1f;
 
+    [Header("First Shot")]
+    [Tooltip("켜면 소환 뒤 첫 사격은 공격 위치에 온 뒤에만 시작합니다(지금 날아가는 유지 지점에서 firstShotArrivalRadius 안이거나, 그 지점보다 Player에 가까울 때). 첫 사격 전에는 좌우 전환 순간이동도 기본 거리(playerOffset.x)보다 멀리 물러나지 않습니다. 두 번째 사격부터는 기존과 같습니다. 끄면 소환 직후 거리와 관계없이 쏩니다.")]
+    public bool firstShotInPosition = true;
+    [Min(0f), Tooltip("첫 사격 전 공격 위치로 보는 유지 지점까지의 거리(칸)입니다.")]
+    public float firstShotArrivalRadius = 3f;
+
     [Header("Flock")]
     public bool moveAsFlock = true;
     [Min(0.1f)] public float formationSpacing = 4.5f;

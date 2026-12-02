@@ -245,7 +245,9 @@ public sealed class DungeonObjectiveMarkers : MonoBehaviour, IDungeonObjectiveTa
                 marker.TargetState = target.state;
                 marker.Glyph = target.kind;
                 marker.DrawShape = edge ? DungeonObjectiveMarkerGraphic.Shape.Edge : locked ? DungeonObjectiveMarkerGraphic.Shape.Locked : DungeonObjectiveMarkerGraphic.Shape.Over;
-                marker.Brightness = locked ? lockedBrightness : awaiting && target.kind == DungeonObjectiveTargetKind.Lever ? awaitBright : readyBright;
+                // 대기 강조: 방을 제압했는데 아직 당기지 않은 레버
+                marker.Brightness = locked ? lockedBrightness
+                    : awaiting && target.kind == DungeonObjectiveTargetKind.Lever ? awaitBright : readyBright;
                 Apply(marker, edge, locked, point, edge ? angle : 0f, scale);
             }
         }

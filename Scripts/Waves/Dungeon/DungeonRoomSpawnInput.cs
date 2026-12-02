@@ -162,7 +162,8 @@ public static class DungeonSpawnBlockers
         if (hazard)
         {
             var area = foot;
-            if (TryRange(target, tool, info, out var range)) area = Union(area, range);
+            // 작동 범위가 '맞으면 위험한 자리'가 아닌 함정(포탑 사거리처럼 방 대부분을 덮는 조준 범위)은 범위를 막지 않는다(IDungeonSpawnRangeExempt).
+            if (target.GetComponentInChildren<IDungeonSpawnRangeExempt>(true) == null && TryRange(target, tool, info, out var range)) area = Union(area, range);
             foreach (var collider in target.GetComponentsInChildren<Collider2D>(false))
             {
                 if (collider == null || !collider.enabled) continue;

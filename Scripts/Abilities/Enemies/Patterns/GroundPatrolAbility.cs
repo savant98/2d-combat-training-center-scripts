@@ -33,9 +33,10 @@ public class GroundPatrolAbility : AiAbility
         // 처음 순찰할 때는 바라보던 방향으로 간다. 다른 패턴을 마치고 돌아오면 플레이어 쪽으로 출발한다.
         // 돌진이 플레이어를 지나쳐 끝나도 다시 플레이어에게 다가가며 다음 돌진을 노린다.
         int direction = controller.Facing >= 0 ? 1 : -1;
-        if (returningFromOtherPattern && patrolData.facePlayerAfterOtherPattern && player != null)
+        var aim = EnemyTargeting.TargetOf(controller);
+        if (returningFromOtherPattern && patrolData.facePlayerAfterOtherPattern && aim != null)
         {
-            float deltaX = player.transform.position.x - transform.position.x;
+            float deltaX = aim.position.x - transform.position.x;
             if (Mathf.Abs(deltaX) > 0.01f)
                 direction = deltaX > 0f ? 1 : -1;
         }

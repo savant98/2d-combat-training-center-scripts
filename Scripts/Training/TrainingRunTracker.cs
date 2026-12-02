@@ -217,6 +217,18 @@ public class TrainingRunTracker : MonoBehaviour
         killPending = true;
     }
 
+    /// <summary>
+    /// 훈련 밖 조건으로 이번 판을 패배로 끝낸다(연구소 서버 파괴 등). 성적 미흡 자동 패배와 같은 경로다:
+    /// 결과를 먼저 확정하고(Wave 정지 포함) 사망 처리는 다음 Update·LateUpdate가 한다. 기록 중인 판이 없거나 이미 끝났으면 false.
+    /// </summary>
+    public bool FailRun(TrainingFailReason reason)
+    {
+        if (!IsRunActive) return false;
+        EndRun(false, reason);
+        killPending = true;
+        return true;
+    }
+
     // 이번 사망이 기록 중이던 판을 끝냈으면 그 결과를 한 번 넘긴다(패배 결과 화면용). 기록이 없던 사망이면 false.
     public bool TryTakeDefeatResult(out RunResult result)
     {

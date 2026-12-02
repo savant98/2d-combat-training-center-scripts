@@ -38,6 +38,15 @@ using UnityEngine.UI;
 ///   · V5 레버 대기: 원본이 IDungeonObjectiveGate를 함께 구현하면 ObjectiveGateChanged를 구독한다. 적 전멸 뒤 레버가 남은 방(Phase = Objective)은
 ///     앰버 'PULL LEVER'(판 Exit 톤, 저절로 걷히지 않음)를 유지한다 — 유지되는 동안 EXIT UNLOCKED 등은 대기열에 남아 레버 컷씬 뒤 ROOM CLEAR 다음에 보인다.
 ///     레버를 당겨 방 클리어되면 RoomCleared로 ROOM CLEAR, 대기가 버려지면(재도전·종료) 원본 단계(None) 폴링으로 걷는다.
+/// - 연구소(2026-11-30, optical-lab DESIGN §6-1·2·5):
+///   · 원본이 선택 인터페이스 <see cref="IDungeonServerSource"/>도 구현하면(DungeonManager — 'is'로 확인, 기존 계약 무수정) 자식 부품
+///     <see cref="DungeonServerPanel"/>(ServerPanel — 미니맵 아래 서버 상태 판)·<see cref="DungeonServerAlert"/>(ServerAlert — 위 가운데 띠 아래 서버 경보)에 넘긴다.
+///     두 부품은 원본 이벤트(ServerChanged·Alert)를 스스로 구독하고, 이 띠는 보임(던전 HUD 판정·패배 정지 아님)·보스 바 이동·시간표 멈춤(컷씬·HUD 숨김·일시정지 = 현장 단말기 포함)만
+///     계산해 LateUpdate마다 넘긴다. 서버가 없는 던전(HasServer 거짓)이면 판은 숨는다. 부품이 없으면(옛 Prefab) 아무것도 하지 않는다.
+///   · 연구소 2차(2026-12-01): 샘플 기믹 삭제로 1차 목표 모양 문구 접점('TAKE SAMPLE')을 지웠다 — 레버 대기 띠 글자는 늘 objectiveLabel('PULL LEVER').
+///   · 연구소 3차(2026-12-01, DESIGN_V3 §6): 원본이 <see cref="IDungeonRemoteDefenseSource"/>도 구현하면(DungeonManager) 원격 조종 화면
+///     (<see cref="DungeonRemoteControlView"/> — Resources/UI/DungeonRemoteControl, 암전 바로 앞 자리)을 한 번 만들어 연결한다(DungeonManager 추가 작업 없음).
+///     이 띠가 지워질 때 함께 지운다. 원격 조종 화면이 열린 동안 던전 HUD는 숨지만(DungeonHudGate.RemoteViewOpen) 서버 경보 띠는 계속 보인다.
 /// Prefab은 tools/Unity/DungeonRoomStatusSetup.cs가 만든다.
 /// </summary>
 [DisallowMultipleComponent]
@@ -78,6 +87,10 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
     [SerializeField] private DungeonUnlockBurst unlockBurst;
     [Tooltip("7차 난이도 상승 계기(미니맵 아래, 비어 있으면 4차 THREAT 띠로 대신)")]
     [SerializeField] private DungeonThreatRise threatRise;
+    [Tooltip("연구소 서버 상태 판(미니맵 아래 — 원본이 IDungeonServerSource일 때만, 비어 있으면 없음)")]
+    [SerializeField] private DungeonServerPanel serverPanel;
+    [Tooltip("연구소 서버 경보 띠(위 가운데 띠 아래 — 비어 있으면 없음)")]
+    [SerializeField] private DungeonServerAlert serverAlert;
 
     [Header("Labels (정적 글꼴 — 영문 대문자·숫자만)")]
     [SerializeField] private string hostileLabel = "HOSTILES";
@@ -143,6 +156,9 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
     private IDungeonExitSource exitSource;
     private IDungeonThreatSource threatSource;
     private IDungeonObjectiveGate gateSource;
+    private IDungeonServerSource serverSource;
+    // 연구소 3차: 원격 조종 화면(원본이 IDungeonRemoteDefenseSource일 때 한 번 만든다 — 이 띠가 지워질 때 함께 지운다)
+    private DungeonRemoteControlView remoteView;
     private bool initialized;
     private float clock;
     private float alpha;
@@ -186,6 +202,14 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
     /// <summary>7차 레버 대기 원본(IDungeonObjectiveGate, 없으면 null).</summary>
     public IDungeonObjectiveGate GateSource => gateSource;
     public string ObjectiveLabel => objectiveLabel;
+    /// <summary>지금 레버 대기 띠에 쓸 글자(objectiveLabel — 연구소 2차에서 목표 모양 문구 접점 삭제).</summary>
+    public string CurrentObjectiveLabel => objectiveLabel;
+    /// <summary>연구소: 서버 원본(IDungeonServerSource, 없으면 null)·서버 상태 판·서버 경보 부품(없으면 null).</summary>
+    public IDungeonServerSource ServerSource => serverSource;
+    public DungeonServerPanel ServerPanel => serverPanel;
+    public DungeonServerAlert ServerAlert => serverAlert;
+    /// <summary>연구소 3차: 이 띠가 만든 원격 조종 화면(없으면 null).</summary>
+    public DungeonRemoteControlView RemoteView => remoteView;
     public DungeonStatusPlateGraphic Plate => plate;
     public RectTransform Band => band;
     public Image Flash => flash;
@@ -245,11 +269,22 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         if (markers != null) markers.EnsureInit();
         if (unlockBurst != null) unlockBurst.EnsureInit();
         if (threatRise != null) threatRise.EnsureInit();
+        if (serverPanel != null) serverPanel.EnsureInit();
+        if (serverAlert != null) serverAlert.EnsureInit();
         bandAlpha = 0f;
         Apply();
     }
 
-    private void OnDestroy() => Unbind();
+    private void OnDestroy()
+    {
+        Unbind();
+        if (remoteView != null)
+        {
+            if (Application.isPlaying) Destroy(remoteView.gameObject);
+            else DestroyImmediate(remoteView.gameObject);
+        }
+        remoteView = null;
+    }
 
     // ===== 연결(IDungeonCombatView) =====
 
@@ -279,7 +314,42 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
             if (combatSource is IDungeonExitSource exits) BindExit(exits);
             if (combatSource is IDungeonObjectiveGate gate) BindGate(gate);
         }
+        // 연구소: 서버 방어 원본(선택 인터페이스) — 서버 상태 판·경보 부품이 스스로 구독한다.
+        if (combatSource is IDungeonServerSource server) BindServer(server);
+        // 연구소 3차: 원격 방어 원본(선택 인터페이스) — 원격 조종 화면을 한 번 만들어 연결한다(만들 수 없는 장면이면 없음).
+        if (combatSource is IDungeonRemoteDefenseSource remote) BindRemote(remote);
         SyncFromSource();
+    }
+
+    /// <summary>
+    /// 연구소 3차: 원격 조종 화면을 원본에 연결한다(없으면 Resources에서 한 번 만든다 — 실행 중에만, UI Canvas가 없는 장면이면 만들지 않는다).
+    /// 편집 모드(검증)에서는 열린 장면의 UI Canvas를 고치지 않도록 만들지 않는다.
+    /// </summary>
+    public void BindRemote(IDungeonRemoteDefenseSource remote)
+    {
+        if (remote == null) return;
+        if (remoteView == null) remoteView = DungeonRemoteControlView.Spawn(remote);
+        else remoteView.Bind(remote);
+    }
+
+    /// <summary>연구소: 서버 원본을 서버 상태 판·경보 부품에 연결한다(같은 원본이면 그대로).</summary>
+    public void BindServer(IDungeonServerSource server)
+    {
+        EnsureInit();
+        if (ReferenceEquals(serverSource, server)) return;
+        UnbindServer();
+        serverSource = server;
+        if (serverSource == null) return;
+        if (serverPanel != null) serverPanel.Bind(serverSource);
+        if (serverAlert != null) serverAlert.Bind(serverSource);
+    }
+
+    private void UnbindServer()
+    {
+        serverSource = null;
+        if (!initialized) return;
+        if (serverPanel != null) serverPanel.Unbind();
+        if (serverAlert != null) serverAlert.Unbind();
     }
 
     /// <summary>모든 원본(전투·출구·난이도) 연결을 끊는다.</summary>
@@ -299,6 +369,8 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         UnbindExit();
         UnbindThreat();
         UnbindGate();
+        UnbindServer();
+        if (remoteView != null) remoteView.Unbind();
         sectorPending = unlocked = false;
         threatPending = exitPending = patrolSeen = false;
         alertPending = false;
@@ -310,6 +382,7 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
             if (markers != null) markers.Clear();
             if (unlockBurst != null) unlockBurst.Stop();
             if (threatRise != null) threatRise.Stop();
+            if (serverAlert != null) serverAlert.Clear();
             Apply();
         }
     }
@@ -396,6 +469,8 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         if (markers != null) markers.Clear();
         if (unlockBurst != null) unlockBurst.Stop();
         if (threatRise != null) threatRise.Stop();
+        // 연구소: 새 던전이면 지난 던전의 서버 경보 대기열을 버린다(서버 판은 원본 값을 그대로 따른다).
+        if (serverAlert != null) serverAlert.Clear();
         Apply();
     }
 
@@ -812,6 +887,21 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
             if (halted && !success && threatRise.IsPlaying) threatRise.Stop();
             bool paused = !hud || (CutsceneOverride ?? DungeonCutsceneDirector.AnyPlaying) || (PauseOverride ?? GamePaused());
             threatRise.Advance(deltaTime, hud && (!halted || success), paused);
+        }
+
+        // 연구소: 서버 상태 판·경보 — 던전 HUD 판정 && 패배 정지 아님. 판은 보스 바가 보이면 미니맵과 함께 내려가고,
+        // 경보 시간표는 컷씬·HUD 숨김·일시정지(현장 단말기 포함) 동안 멈췄다가 이어서 진행한다(난이도 계기와 같은 규칙).
+        // 3차: 원격 조종 화면이 열린 동안 판은 숨지만(원격 화면이 서버 막대를 보인다) 경보 띠는 계속 보이고 시간표도 흐른다(DungeonHudGate.ShouldShowServerAlert).
+        if (serverPanel != null || serverAlert != null)
+        {
+            bool hud = DungeonHudGate.ShouldShowDungeonUi(HudGroupOverride);
+            if (serverPanel != null) serverPanel.Advance(deltaTime, hud && !halted, boss);
+            if (serverAlert != null)
+            {
+                bool alertHud = DungeonHudGate.ShouldShowServerAlert(HudGroupOverride);
+                bool paused = !alertHud || (CutsceneOverride ?? DungeonCutsceneDirector.AnyPlaying) || (PauseOverride ?? GamePaused());
+                serverAlert.Advance(deltaTime, alertHud && !halted, paused, shiftNow);
+            }
         }
 
         Apply();

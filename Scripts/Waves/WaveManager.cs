@@ -669,11 +669,14 @@ public class WaveManager : MonoBehaviour
     // 던전 방(DungeonEncounter)이 적 1체를 지금 Wave의 적으로 생성한다. Wave가 끝나면 다른 적과 함께 회수된다(keepAfterWave 제외).
     // 처치 처리기(SetWaveDeathHandler)는 부른 쪽이 건다. 보스면 보스 등장 카메라를 이 WaveManager에서 실행한다(Wave 종료·패배 때 함께 멈춘다).
     // 던전 진행 자체는 DungeonManager가 맡고, 이 클래스에는 생성 API 하나만 둔다.
-    public EnemyController SpawnEnemy(WaveSpawnInfo info, Vector3 worldPosition)
+    public EnemyController SpawnEnemy(WaveSpawnInfo info, Vector3 worldPosition) => SpawnEnemy(info, worldPosition, false);
+
+    // instant: 기본 등장 연출 없이 낸다(2026-12-01 연구소 서버 습격 - 격리 해치 문 연출이 등장을 맡는다).
+    public EnemyController SpawnEnemy(WaveSpawnInfo info, Vector3 worldPosition, bool instant)
     {
         if (info == null || info.prefab == null || EnemyPool.Instance == null) return null;
         if (!info.prefab.TryGetComponent(out EnemyController enemyPrefab)) return null;
-        EnemyController enemyInstance = EnemyPool.Instance.Spawn(enemyPrefab, worldPosition, info.isBossEnemy);
+        EnemyController enemyInstance = EnemyPool.Instance.Spawn(enemyPrefab, worldPosition, info.isBossEnemy, instant);
         if (enemyInstance == null) return null;
         if (!info.keepAfterWave) currentWaveEnemies.Add(enemyInstance);
         else currentWaveEnemies.Remove(enemyInstance);

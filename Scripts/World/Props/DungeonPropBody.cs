@@ -4,7 +4,9 @@ using UnityEngine;
 // - Enemy와 같은 이동 경로만 쓴다: Velocity → CharacterController2D.FixedUpdate → RaycastMotor2D.Move → transform.position += 결과.
 //   위치를 직접 대입하지 않고 Physics2D 질의도 하지 않는다(받침 확인은 모터의 세로 광선이 매 틱 한다 — 받침이 부서지면 다음 틱에 떨어진다).
 // - 세로로만 움직인다: 가로 속도 0, 외력(넉백·컨베이어·피스톤·폭발) 무시. 캐릭터는 충돌 대상이 아니라 떨어지는 Prop은 캐릭터를 지나간다(피해 없음).
-// - 충돌 마스크 = 지상 적과 같음(Platform) + 통과 발판(OneWay) 지원: 지형 셀·생성 발판·다른 상자의 고체(SolidMount)·OneWay(파괴 격자·정비 발판)
+// - 충돌 마스크 = 지상 적과 같음(Platform) + 통과 발판(OneWay) 지원: 지형 셀·생성 발판·고체 발판 Prop(SolidMount)·OneWay(정비 발판 등).
+//   2026-12-02(연구소 4차와 함께, 사용자 결정): 파괴형 Prop은 서거나 막히는 충돌체가 없다(상자·격자·팔레트·유리 칸막이 모두) — 파괴형끼리 받치지 않고,
+//   중력형 파괴형의 몸통은 아래 hurtbox(footprint 크기로 맞춤)다. 고체 몸통 분기는 고체가 남은 Prop(있으면)을 위해 그대로 둔다.
 //   위에 선다. 움직이는 발판은 통과한다(적과 같음).
 // - 모터 몸통: 고체(SolidMount — 충돌 마스크 안의 트리거 아닌 Collider)가 있으면 그 고체, 없으면 Enemy 레이어 hurtbox(직렬화 col).
 //   고체를 몸통으로 쓸 때는 모터의 IgnoreOwnBodyHits를 켠다(광선이 자기 고체 안에서 시작해도 자기 몸통은 건너뛴다).

@@ -117,6 +117,17 @@ public sealed class DungeonWaveSettings
     [Min(1)] public int teleportMinGraphDistance = 3;
     [Min(1)] public int teleportMinGridDistance = 2;
 
+    /// <summary>
+    /// 연구소 서버 방어(2026-11-30). 연결하면 시작 방(서버 코어가 있는 서버 홀)을 원점에 계속 세워 두고 다른 방은 규칙의 오프셋으로 옮겨 세우며,
+    /// 첫 클리어 방 수가 문턱에 닿으면 서버 홀 주기 습격이 시작된다. 비우면 기존 던전 그대로.
+    /// </summary>
+    [Header("서버 방어(연구소)")]
+    [Tooltip("서버 방어 규칙(연구소 광학병기훈련 W1). 비우면 서버 방어 없음.")]
+    public DungeonSiegeRulesSO serverDefense;
+
+    /// <summary>서버 방어를 쓰는지(규칙 연결됨).</summary>
+    public bool UsesServerDefense => serverDefense != null;
+
     public int ClampedMinRooms => Mathf.Max(1, Mathf.Min(minRooms, maxRooms));
     public int ClampedMaxRooms => Mathf.Max(1, Mathf.Max(minRooms, maxRooms));
     public int ClampedMinTier => Mathf.Clamp(Mathf.Min(minTier, maxTier), 1, 3);

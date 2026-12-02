@@ -16,6 +16,7 @@ public class TouchDamage : MonoBehaviour
     private ContactFilter2D filter;
     private readonly List<Collider2D> contacts = new List<Collider2D>(8);
     private readonly HashSet<PlayerHealth> damaged = new HashSet<PlayerHealth>();
+    private readonly HashSet<ServerHealth> damagedServers = new HashSet<ServerHealth>();
     private double capturedAt = double.NaN;
     private float capturedDamage;
     private static double lastQueryTick = double.NaN;
@@ -51,10 +52,14 @@ public class TouchDamage : MonoBehaviour
         }
         enemy.Motor.OverlapAttackCollider(contact, filter, contacts);
         damaged.Clear();
+        damagedServers.Clear();
         foreach (var other in contacts)
         {
             var health = other.GetComponentInParent<PlayerHealth>();
-            if (health != null && damaged.Add(health)) enemy.ApplyBodyContactStep(health, capturedDamage);
+            if (health != null) { if (damaged.Add(health)) enemy.ApplyBodyContactStep(health, capturedDamage); continue; }
+            // 연구소 서버 코어(Player 레이어 트리거 돔): 같은 적은 ServerHealth.ContactInterval마다 한 번.
+            var server = other.GetComponentInParent<ServerHealth>();
+            if (server != null && damagedServers.Add(server)) enemy.ApplyBodyContactStep(server, capturedDamage);
         }
     }
 
@@ -69,6 +74,8 @@ public class TouchDamage : MonoBehaviour
         // 몸통은 위의 모터 질의만 사용하고 기존 무기의 Animation 구간은 그대로 유지한다.
         if (isBodyContact || !isActiveAndEnabled || enemy == null || contact == null || !contact.enabled) return;
         var health = collision.GetComponentInParent<PlayerHealth>();
-        if (health != null) enemy.RequestTouchDamage(health, damage, false);
+        if (health != null) { enemy.RequestTouchDamage(health, damage, false); return; }
+        var server = collision.GetComponentInParent<ServerHealth>();
+        if (server != null) enemy.RequestTouchDamage(server, damage, false);
     }
 }

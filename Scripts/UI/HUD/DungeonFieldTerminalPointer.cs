@@ -7,6 +7,8 @@ using UnityEngine.EventSystems;
 /// - Role.Map(구역 지도 전체를 감싸는 투명 hit Image): 왼쪽 끌기 = 지도 이동(<see cref="DungeonFieldTerminal.PointerPan"/>), 휠 = 확대·축소(<see cref="DungeonFieldTerminal.PointerScroll"/>).
 ///   끌기 델타는 RectTransformUtility.ScreenPointToLocalPointInRectangle(space, 위치, pressEventCamera)로 앞뒤 점을 지도 좌표로 바꾼 차이다(손목 단말기 배율·회전·CanvasScaler 반영).
 /// - Role.ZoomIn·ZoomOut·Recenter(머리줄 버튼 hit Image): 왼쪽 클릭 = 버튼, 올리면 밝게(단말기가 Controls 층에 알림), 휠도 확대·축소.
+/// - 연구소 3차(2026-12-01, DESIGN_V3 §6 — 사용자 3차 지적 6): Role.Cctv(정보 판 아래 재시작·포기 줄의 CCTV 버튼 hit Image) — 왼쪽 클릭 = 지도 ↔ CCTV 전환
+///   (<see cref="DungeonFieldTerminal.PressCctvButton"/>), 올리면 밝게(<see cref="DungeonFieldTerminal.SetCctvHover"/>). 2차까지 지도 머리줄 칩은 DungeonCctvView가 받았다.
 /// - 왼쪽 버튼만 받는다(오른쪽·가운데 무시). 단말기는 열려 있고 닫는 중이 아니며 최상단 입력 수신자일 때만 받는다(단말기가 확인).
 ///   단말기가 열린 동안에만 DeviceRoot·ScreenClip CanvasGroup의 blocksRaycasts를 켜므로 평소에는 이벤트가 오지 않는다.
 /// - 끌기 상태는 단말기가 들고, 이 컴포넌트가 꺼지면(단말기 닫힘·비활성) 끌기를 끝낸다. 할당 없음(이벤트 처리는 값 계산만).
@@ -26,6 +28,8 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         GiveUp = 5,
         ConfirmYes = 7,
         ConfirmNo = 8,
+        /// <summary>연구소 3차: 재시작·포기 줄의 CCTV 버튼(서버 방어 던전에서만 보임).</summary>
+        Cctv = 9,
     }
 
     [SerializeField] private DungeonFieldTerminal terminal;
@@ -69,6 +73,7 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         }
         if (role == Role.Restart) { terminal.PressRestart(); return; }
         if (role == Role.GiveUp) { terminal.PressGiveUp(); return; }
+        if (role == Role.Cctv) { terminal.PressCctvButton(); return; }
         terminal.PressControl(ControlIndex);
     }
 
@@ -78,6 +83,7 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         if (role == Role.Map) { terminal.SetMapButtonHover(true); return; }
         if (role == Role.Restart) { terminal.SetRestartHover(true); return; }
         if (role == Role.GiveUp) { terminal.SetGiveUpHover(true); return; }
+        if (role == Role.Cctv) { terminal.SetCctvHover(true); return; }
         if (role == Role.ConfirmYes) { terminal.SetConfirmHover(true, true); return; }
         if (role == Role.ConfirmNo) { terminal.SetConfirmHover(false, true); return; }
         terminal.SetControlHover(ControlIndex, true);
@@ -89,6 +95,7 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         if (role == Role.Map) { terminal.SetMapButtonHover(false); return; }
         if (role == Role.Restart) { terminal.SetRestartHover(false); return; }
         if (role == Role.GiveUp) { terminal.SetGiveUpHover(false); return; }
+        if (role == Role.Cctv) { terminal.SetCctvHover(false); return; }
         if (role == Role.ConfirmYes) { terminal.SetConfirmHover(true, false); return; }
         if (role == Role.ConfirmNo) { terminal.SetConfirmHover(false, false); return; }
         terminal.SetControlHover(ControlIndex, false);
@@ -97,7 +104,7 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
     public void OnScroll(PointerEventData eventData)
     {
         if (eventData == null || !Alive) return;
-        if (role == Role.Restart || role == Role.GiveUp || role == Role.ConfirmYes || role == Role.ConfirmNo) return;
+        if (role == Role.Restart || role == Role.GiveUp || role == Role.Cctv || role == Role.ConfirmYes || role == Role.ConfirmNo) return;
         if (terminal.State == DungeonFieldTerminal.TerminalState.ConfirmPopup) return;
         terminal.PointerScroll(eventData.scrollDelta.y);
     }
@@ -132,6 +139,7 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         if (role == Role.Map) { terminal.EndPointerDrag(); terminal.SetMapButtonHover(false); }
         else if (role == Role.Restart) terminal.SetRestartHover(false);
         else if (role == Role.GiveUp) terminal.SetGiveUpHover(false);
+        else if (role == Role.Cctv) terminal.SetCctvHover(false);
         else if (role == Role.ConfirmYes) terminal.SetConfirmHover(true, false);
         else if (role == Role.ConfirmNo) terminal.SetConfirmHover(false, false);
         else terminal.SetControlHover(ControlIndex, false);

@@ -73,6 +73,10 @@ public struct DungeonTerminalTrainingState
 /// 레버 대기 방 = 앰버 점) ⑥ 레버 배지 줄(지금 방 레버 꺾쇠, 상태 글자) → 버스선 ⑦ 출구 배지(램프 = 레버 수).
 /// - 표시만 한다. 게임 상태를 바꾸지 않고 DungeonManager를 참조하지 않는다 — 단말기가 넘긴 읽기 전용 원본(IDungeonMapSource·IDungeonObjectiveSource·IDungeonThreatSource·
 ///   IDungeonExitSource와 선택 인터페이스 IDungeonObjectiveGate·IDungeonThreatLadder)과 TrainingRunTracker.Instance만 읽는다.
+///   연구소 2차(2026-12-01, optical-lab DESIGN_V2 §6 — 사용자 2차 지적 8): 원본(지도 또는 목표 원본)이 선택 인터페이스 IDungeonServerSource이고 서버가 있으면(HasServer)
+///   ⑥⑦ 목표 구역(머리줄 아이콘·제목·진행 + 레버 줄·버스선·출구 배지·출구 글자)을 접고 그 자리에 서버 상황 위젯(<see cref="DungeonTerminalServerWidget"/> — 쉴드·본체 막대,
+///   습격 상태, 습격 적 종류 칩, 구역 제압 진행, 서버 출구 안내)을 보인다. 위젯은 ⑥ 시간표(LeverStart)에 맞춰 0.3초에 나타나고, 열린 동안 값을 스스로 읽는다.
+///   전투훈련(서버 없음)은 지금 모습 그대로다. 1차 목표 모양(샘플 캡슐 배지) 접점은 샘플 기믹 삭제로 지웠다.
 /// - 열림 연출(<see cref="PlayIntro"/> → <see cref="Advance"/>, 실제 시간 — 단말기는 열면 일시정지): 약 1.0초 동안 위젯이 차례로 켜진다(시간표 상수 아래). 무음.
 ///   지난번 열람 뒤 바뀐 것을 강조한다: 잃은 피격 칸 붉게 → 0.45초 식음, 줄어든 시간 흰빛 띠, 떨어진 등급 칸 붉게, 새로 클리어한 칩 녹색 번쩍, 새로 당긴 레버 번쩍 → 전류 → 출구 램프,
 ///   오른 난이도 칸 점화(0.15초). 기억은 층(FloorNumber)이 바뀌거나 새 훈련이 시작되면 비운다.
@@ -98,6 +102,8 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
     // ===== 상시 연출 주기(초) =====
     public const float GlowPeriod = 1.6f, LadderPeriod = 1.2f, SweepPeriod = 2.6f, SweepTime = .6f, DangerPeriod = .8f, ExitPulsePeriod = 1.1f, ExitSparkPeriod = 2f;
     public const float ScanPeriod = 4.2f, ScanTime = 2.4f;
+    /// <summary>연구소 2차: 서버 상황 위젯이 나타나는 시간(LeverStart부터).</summary>
+    public const float ServerRevealTime = .3f;
     /// <summary>위험 문턱(코너판과 같은 값): 남은 피격 5 이하·남은 시간 60초 이하이면 숫자 경고색 + 깜박임.</summary>
     public const int DangerHits = 5;
     public const float DangerSeconds = 60f;
@@ -171,6 +177,9 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
     [SerializeField] private RectTransform spark;
     [SerializeField] private Image sparkImage;
 
+    [Header("연구소 2차: 서버 상황(⑥⑦ 자리 — 서버 방어 던전에서만)")]
+    [SerializeField] private DungeonTerminalServerWidget serverWidget;
+
     [Header("Sci-Fi 아이콘·애니메이션")]
     [SerializeField] private DungeonTerminalGaugeGraphic scifiFrame;
     [SerializeField] private DungeonTerminalGaugeGraphic gradeReticle;
@@ -206,6 +215,8 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         public int roomCount, roomsCleared, roomsTotal, overflowTotal, overflowCleared;
         public ulong clearedRoomMask;
         public int leverCount, leverDone, leverKnown, leverCurrent, done, total;
+        /// <summary>연구소 2차: 서버 방어 던전(서버 상황 위젯이 ⑥⑦ 자리를 쓴다).</summary>
+        public bool server;
     }
 
     private View cur, memory, prev;
@@ -224,6 +235,8 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
     private float sparkStart = -1f;
     private int refreshCount, introCount;
     private CanvasRenderer headRenderer;
+    // 연구소 2차: 서버 원본(지도 또는 목표 원본이 IDungeonServerSource일 때)
+    private IDungeonServerSource server;
 
     // ===== 검증이 읽는 값 =====
     public bool IntroActive => introActive;
@@ -248,6 +261,9 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
     public int RoomsTotal => cur.roomsTotal;
     public int RoomSlotId(int slot) => slot >= 0 && slot < cur.roomCount ? roomIds[slot] : -1;
     public bool ObjectiveShown => cur.objective;
+    /// <summary>연구소 2차: 서버 상황 위젯이 ⑥⑦ 자리를 쓰는 중인지.</summary>
+    public bool ServerShown => cur.server;
+    public DungeonTerminalServerWidget ServerWidget => serverWidget;
     public bool HitLostFlash => hitLost;
     public bool GradeLostFlash => gradeLost;
     public bool TimeLostFlash => timeLost;
@@ -382,6 +398,22 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             ApplyFrame(introTime);
         }
         Ambient();
+        AdvanceServer(deltaTime);
+    }
+
+    // 연구소 2차: 서버 상황 위젯 진행(값 읽기·점멸). 열린 동안 서버가 생기거나 사라지면 ⑥⑦ 배치를 다시 정한다(할당은 그 순간 글자 갱신뿐).
+    private void AdvanceServer(float deltaTime)
+    {
+        if (serverWidget == null) return;
+        bool has = server != null && !(server is UnityEngine.Object unityObject && unityObject == null) && server.HasServer;
+        if (has != cur.server)
+        {
+            cur.server = has;
+            ApplyTexts();
+            ApplyStatic();
+            ApplyFrame(introActive ? introTime : IntroLength);
+        }
+        if (cur.server) serverWidget.Advance(deltaTime);
     }
 
     private void Gather(IDungeonMapSource map, IDungeonObjectiveSource objectives, IDungeonThreatSource threat, IDungeonExitSource exit)
@@ -492,6 +524,10 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         }
         v.exit = exit != null && exit.HasExit;
         v.exitOpen = v.exit && exit.ExitUnlocked;
+        // 연구소 2차: 서버 방어 던전이면 ⑥⑦ 자리에 서버 상황 위젯(지도 원본 또는 목표 원본이 IDungeonServerSource).
+        server = map as IDungeonServerSource ?? objectives as IDungeonServerSource;
+        if (server is UnityEngine.Object unityObject && unityObject == null) server = null;
+        v.server = serverWidget != null && server != null && server.HasServer;
         cur = v;
     }
 
@@ -623,9 +659,10 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             else roomLabel.text = "";
         }
 
-        // ⑥⑦ 목표·출구(마름모 아이콘이 '목표' 머리말 대체, 레버 상태는 OK/!/? 기호로 간결화)
-        bool showObjectiveSection = cur.hasMap || cur.objective;
-        if (dividerObject != null && dividerObject.activeSelf != showObjectiveSection) dividerObject.SetActive(showObjectiveSection);
+        // ⑥⑦ 목표·출구(마름모 아이콘이 '목표' 머리말 대체, 레버 상태는 OK/!/? 기호로 간결화). 연구소 2차: 서버 방어 던전이면 접고 서버 상황 위젯(구분선은 유지).
+        bool showObjectiveSection = (cur.hasMap || cur.objective) && !cur.server;
+        bool showDivider = showObjectiveSection || cur.server;
+        if (dividerObject != null && dividerObject.activeSelf != showDivider) dividerObject.SetActive(showDivider);
         if (objectiveHeaderObject != null && objectiveHeaderObject.activeSelf != (showObjectiveSection && objectiveIcon == null))
             objectiveHeaderObject.SetActive(showObjectiveSection && objectiveIcon == null);
         if (objectiveIcon != null && objectiveIcon.enabled != showObjectiveSection) objectiveIcon.enabled = showObjectiveSection;
@@ -660,7 +697,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             {
                 var label = leverLabels[i];
                 if (label == null) continue;
-                bool show = cur.objective && i < cur.leverCount;
+                bool show = cur.objective && !cur.server && i < cur.leverCount;
                 if (label.enabled != show) label.enabled = show;
                 if (!show) continue;
                 bool isDone = (cur.leverDone & (1 << i)) != 0, known = (cur.leverKnown & (1 << i)) != 0;
@@ -764,8 +801,13 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         }
         // ⑤ 구역
         if (roomStrip != null) roomStrip.SetRooms(roomCodes, cur.roomCount, roomStrip.RoomVisible, cur.overflowTotal, cur.overflowCleared);
-        // ⑥⑦ 목표
-        if (objectiveGroup != null) objectiveGroup.alpha = cur.objective ? 1f : 0f;
+        // ⑥⑦ 목표(연구소 2차: 서버 방어 던전이면 접고 서버 상황 위젯)
+        if (objectiveGroup != null) objectiveGroup.alpha = cur.objective && !cur.server ? 1f : 0f;
+        if (serverWidget != null)
+        {
+            if (cur.server) serverWidget.Show(server, cur.exitOpen);
+            else serverWidget.Hide();
+        }
         // Sci-Fi 아이콘 색 갱신(값이 같으면 Mesh를 다시 만들지 않음)
         if (gradeReticle != null) gradeReticle.SetIconColor(cur.training ? (Color32)TrainingBoardStyle.GradeColor(cur.grade) : (Color32)Dim);
         if (threatIcon != null) threatIcon.SetIconColor(cur.threat ? (Color32)DungeonThreatText.Color(cur.level) : (Color32)Dim);
@@ -956,6 +998,9 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         if (conduit != null) conduit.SetLevers(levers, cur.leverDone, cur.leverKnown, cur.leverCurrent, leverVisible);
         if (leverFlash != null)
             leverFlash.canvasRenderer.SetAlpha(leverNewFirst >= 0 ? DungeonMinimap.ClearPulseAlpha(t - (LeverStart + leverNewFirst * LeverStep), LeverFlashDuration) : 0f);
+        // 연구소 2차: 서버 상황 위젯은 ⑥ 시간표 시작(LeverStart)부터 0.3초에 나타난다.
+        if (serverWidget != null && cur.server)
+            serverWidget.SetReveal(final ? 1f : TrainingBoardMotion.Smooth(TrainingBoardMotion.Seg(t, LeverStart, LeverStart + ServerRevealTime)));
 
         // ⑦ 출구: 전류가 닿은 뒤 램프가 하나씩 켜지고, 새로 해금됐으면 마지막에 열린다
         int lamps = cur.done;

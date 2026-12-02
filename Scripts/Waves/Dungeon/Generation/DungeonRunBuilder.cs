@@ -199,6 +199,11 @@ public static class DungeonRunBuilder
         var styleMaps = new Dictionary<DungeonRoomTemplateSO, int[]>();
         var padIndices = new List<int>();
         var slotIndices = new List<int>();
+        // 연구소 9차: 원격 콘솔 계획(서버 방어 던전 — layout.remotePlanned). (방, 콘솔 항목) → 연결 사본, 서버 홀 장치 사본(props 번호는 아래에서 채운다).
+        var planned = new Dictionary<(int room, int spawn), DungeonRemoteLink>();
+        foreach (var link in layout.remoteLinks) if (link != null) planned[(link.room, link.spawn)] = link.Copy();
+        var hallDevices = new List<DungeonHallDevice>();
+        foreach (var device in layout.hallDevices) if (device != null) hallDevices.Add(device.Copy());
         foreach (var node in layout.rooms)
         {
             var template = node.template;
@@ -287,8 +292,9 @@ public static class DungeonRunBuilder
 
             // Prop: 맵 층의 적·출입구·텔레포트 시설·목표 슬롯·출구 자리·생성 구역이 아닌 항목(클리어 조건에 넣지 않고, 테마 교체표를 적용한다)
             var props = new List<WaveSpawnInfo>();
-            foreach (var info in objects)
+            for (int s = 0; s < objects.Length; s++)
             {
+                var info = objects[s];
                 if (info == null || info.prefab == null) continue;
                 if (info.prefab.GetComponent<EnemyController>() != null || info.prefab.GetComponent<DungeonDoor>() != null || info.prefab.GetComponent<DungeonTeleporter>() != null) continue;
                 if (info.prefab.GetComponent<DungeonObjectiveSlot>() != null) continue;
@@ -322,6 +328,15 @@ public static class DungeonRunBuilder
                     room.spawnZones.Add(zone);
                     continue;
                 }
+                // 연구소 9차(2026-12-03 사용자 — '생성된 전체 방의 절반에만 원격 방어 시설'): 서버 방어 던전은 계획(layout.remoteLinks)에 든 무기 원격 콘솔만 세운다.
+                // 나머지 방·나머지 무기 콘솔은 빼고(지도 배지도 그리지 않는다), 방어막 재생성·서버 회복 콘솔은 그대로 둔다. 남긴 콘솔·서버 홀 장치의 props 번호를 적는다.
+                if (layout.remotePlanned && DungeonGenerator.IsWeaponConsole(info))
+                {
+                    if (!planned.TryGetValue((node.id, s), out var link)) continue;
+                    link.prop = props.Count;
+                }
+                if (node.id == layout.startRoom)
+                    foreach (var device in hallDevices) if (device.spawn == s) device.prop = props.Count;
                 var copy = CopySpawn(info);
                 copy.isRequiredToClear = false;
                 if (settings.theme != null) copy.prefab = settings.theme.Resolve(copy.prefab);
@@ -335,7 +350,65 @@ public static class DungeonRunBuilder
             room.HasFight = node.dynamicFight || room.encounter.Length > 0;
             floor.rooms[node.id] = room;
         }
+        // 9차: 연결의 서버 홀 props 번호(서버 홀 방을 세운 뒤에 안다). 콘솔·장치 props를 모두 찾은 연결만 남긴다(방 id·props 번호 순).
+        if (layout.remotePlanned)
+        {
+            var links = new List<DungeonRemoteLink>();
+            foreach (var link in planned.Values)
+            {
+                var device = hallDevices.Find(d => d.spawn == link.hallSpawn);
+                link.hallProp = device != null ? device.prop : -1;
+                if (link.prop >= 0 && link.hallProp >= 0) links.Add(link);
+            }
+            links.Sort((a, b) => a.room != b.room ? a.room.CompareTo(b.room) : a.prop.CompareTo(b.prop));
+            floor.remoteLinks = links.ToArray();
+            floor.hallDevices = hallDevices.FindAll(d => d.prop >= 0).ToArray();
+        }
+        // 연구소 서버 방어(상시 서버 홀): 시작 방(서버 홀)은 원점 그대로 두고 나머지 방을 원격 오프셋으로 옮긴다.
+        // 서버 홀은 던전 내내 세워 두고(DungeonManager.hallStage) 다른 방은 같은 원격 자리에 한 번에 하나씩 세우므로 둘이 겹치지 않는다.
+        if (settings.UsesServerDefense)
+        {
+            var offset = settings.serverDefense.remoteRoomOffset;
+            if (offset != Vector2Int.zero)
+                foreach (var room in floor.rooms)
+                    if (room != null && room.Id != layout.startRoom) OffsetRoom(room, offset);
+        }
         return floor;
+    }
+
+    // 방 하나의 실행 데이터 좌표(셀·실내·시작점·출입구·Prop·텔레포트·목표·출구/도착 자리·생성 구역·적 구성)를 offset만큼 옮긴다.
+    // 모두 이 방만의 복사본이다(셀 배열은 새로 만들고 WaveSpawnInfo는 CopySpawn 사본, 출입구 소켓은 값 형식) — 원본 템플릿은 바뀌지 않는다.
+    // 배치 설정 속 상대 좌표(크레인 경로 등)는 Prop 기준이라 그대로 둔다.
+    internal static void OffsetRoom(DungeonRoomData room, Vector2Int offset)
+    {
+        var shift = (Vector2)offset;
+        var cells = new WaveMapCell[room.cells.Length];
+        for (int i = 0; i < cells.Length; i++)
+        {
+            var cell = room.cells[i];
+            cell.position += offset;
+            cells[i] = cell;
+        }
+        room.cells = cells;
+        room.interior = new Rect(room.interior.position + shift, room.interior.size);
+        room.entry += shift;
+        foreach (var door in room.doors)
+        {
+            if (door == null) continue;
+            var info = door.info;
+            info.position += shift;
+            info.carve = new RectInt(info.carve.position + offset, info.carve.size);
+            info.floorY += offset.y;
+            info.wallFaceX += offset.x;
+            door.info = info;
+        }
+        foreach (var info in room.props) if (info != null) info.spawnPosition += shift;
+        foreach (var info in room.encounter) if (info != null) info.spawnPosition += shift;
+        foreach (var pad in room.teleports) if (pad?.info != null) pad.info.spawnPosition += shift;
+        foreach (var slot in room.objectives) if (slot?.info != null) slot.info.spawnPosition += shift;
+        if (room.exit != null) room.exit.spawnPosition += shift;
+        if (room.arrival != null) room.arrival.spawnPosition += shift;
+        foreach (var zone in room.spawnZones) if (zone != null) zone.spawnPosition += shift;
     }
 
     // 동적 구성 던전의 예열 힌트: 종류별로 한 방에서 꺼낼 수 있는 최악의 수(방 상한 ÷ 환산 단위, 방당 묶음 상한, 동시 생존 상한 중 작은 값).

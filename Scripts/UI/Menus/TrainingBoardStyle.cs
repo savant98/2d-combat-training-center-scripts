@@ -41,6 +41,7 @@ public static class TrainingBoardStyle
     {
         TrainingFailReason.HitLimit => "피격 한도 초과",
         TrainingFailReason.TimeLimit => "제한 시간 초과",
+        TrainingFailReason.ServerDestroyed => "서버 파괴",
         _ => "체력 소진",
     };
 

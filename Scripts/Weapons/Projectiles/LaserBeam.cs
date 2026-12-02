@@ -213,6 +213,14 @@ public class LaserBeam : WorldEntityBase
             ? blockHit.distance
             : length;
 
+        // 적 공격 막(연구소 방어 필드 — 3차): 적 레이저는 막 경계에서 끊긴다(피해 범위도 그만큼).
+        if (ownerFaction == Faction.Enemy && EnemyAttackBarriers.Any
+            && EnemyAttackBarriers.TryBlockSegment(origin, origin + direction * blockedDistance, out var barrierPoint, out var barrier))
+        {
+            blockedDistance = Vector2.Distance(origin, barrierPoint);
+            barrier.OnBarrierBlocked(barrierPoint);
+        }
+
         Vector2 endPoint = origin + direction * blockedDistance;
 
         RefreshBeam(endPoint);
@@ -315,6 +323,12 @@ public class LaserBeam : WorldEntityBase
                 if (trapDamage != null && trapSource != null && trapSource.isActiveAndEnabled && trapSource.SpawnVersion == trapSourceVersion)
                     trapDamage.TryDamage(trapSource, player, damageInfo, hitPoint, damageInfo.damage, trapReturnsToStart);
                 else player.TakeDamage(damageInfo, hitPoint);
+                PlayHitFeedback(hitPoint);
+            }
+            else if (ownerFaction == Faction.Enemy && health is ServerHealth server)
+            {
+                // 서버 코어(연구소 서버 방어): 적 레이저가 돔에 닿으면 빔 하나당 한 번 피해(damagedTargets).
+                server.TakeDamage(damageInfo, hitPoint);
                 PlayHitFeedback(hitPoint);
             }
         }

@@ -16,6 +16,12 @@ using DG.Tweening;
 /// - Pips: 작은 깎인 칸 점(난이도 '다음 단계까지' 남은 방 — 채운 점/빈 점).
 /// - Flash: '지난번 열람 뒤 바뀐 것' 강조 사각형·사각 꼴 목록(부르는 쪽이 대상 부품의 자리 함수로 채운다). 알파는 부르는 쪽이 CanvasRenderer로 움직인다.
 /// 시각 언어: 얇은 발광선 Sci-fi(굵은 부품·톱니·액체 효과 없음), 바탕 채움은 중립 남색, 테마색은 선·칸·글자에만. 크기 변형 없음. 할당 없음(고정 버퍼).
+/// 연구소(2026-11-30, optical-lab DESIGN §6): 서버 HUD·서버 경보·현장 단말기 CCTV 화면이 같은 그래픽을 쓴다(부품 끝에 추가 — 직렬화 번호 유지).
+/// - IconServer(육각 외곽 + 안쪽 육각 + 흰 코어 — 지도 서버 배지와 같은 말)·IconCamera(감시 카메라) — 색은 <see cref="SetIconColor"/>.
+/// - CctvScreen: 감시 화면 질감(가로 주사선 3px마다·가장자리 어둡게·모서리 꺾쇠·가운데 작은 십자). 사각형이 바뀔 때만 다시 만든다.
+/// - CctvTargets: 습격 적 표시 상자(빨강 꺾쇠 + 가운데 점 + 상자 아래 체력 막대, 공중 적은 위 작은 삼각형) — <see cref="TargetsClear"/>·<see cref="TargetAdd"/>·<see cref="TargetsCommit"/>(최대 <see cref="MaxTargets"/>).
+/// - Dot: 채운 원(REC 점 — 색은 iconColor). ActionButton 아이콘 <see cref="IconCctv"/>(감시 카메라).
+/// - 연구소 2차(2026-12-01): 샘플 기믹 삭제 — 캡슐 아이콘·목표 모양(캡슐 배지 줄)을 지웠다. 부품 번호 22는 1차 캡슐 아이콘 자리로 비워 둔다(<see cref="Part.Unused22"/> — 그리지 않음).
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
@@ -43,12 +49,26 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         Reticle = 18,
         ActiveFrame = 19,
         PopupFrame = 20,
+        /// <summary>연구소: 서버 코어 아이콘(육각).</summary>
+        IconServer = 21,
+        /// <summary>(비움) 1차 샘플 캡슐 아이콘 자리 — 2차에서 삭제. 생성 도구의 enumValueIndex(= 값) 대응을 지키려고 번호만 남긴다. 그리지 않는다.</summary>
+        Unused22 = 22,
+        /// <summary>연구소: 감시 카메라 아이콘.</summary>
+        IconCamera = 23,
+        /// <summary>연구소: CCTV 화면 질감(주사선·가장자리 어둡게·꺾쇠·십자).</summary>
+        CctvScreen = 24,
+        /// <summary>연구소: CCTV 습격 적 표시 상자·체력 막대.</summary>
+        CctvTargets = 25,
+        /// <summary>연구소: 채운 원(REC 점).</summary>
+        Dot = 26,
     }
 
     /// <summary>ActionButton 색상 톤(0 청록·1 앰버·2 경고 빨강).</summary>
     public const int ToneCyan = 0, ToneAmber = 1, ToneDanger = 2;
-    /// <summary>ActionButton 좌측 아이콘 종류(0 없음·1 지도·2 재시작·3 포기·4 확인·5 취소).</summary>
-    public const int IconNone = 0, IconMap = 1, IconRestart = 2, IconGiveUp = 3, IconCheck = 4, IconCancel = 5;
+    /// <summary>ActionButton 좌측 아이콘 종류(0 없음·1 지도·2 재시작·3 포기·4 확인·5 취소·6 CCTV 카메라 — 연구소).</summary>
+    public const int IconNone = 0, IconMap = 1, IconRestart = 2, IconGiveUp = 3, IconCheck = 4, IconCancel = 5, IconCctv = 6;
+    /// <summary>연구소: CCTV 표시 상자 상한(동시 생존 상한 12단위 — Swarmer 0.5단위 묶음까지 24).</summary>
+    public const int MaxTargets = 24;
     /// <summary>MapActiveFrame 표시 모드(0 숨김·1 구역 지도 대형 버튼 선택 하이라이트·2 상세 맵 탐색 활성).</summary>
     public const int MapFrameHidden = 0, MapFrameSelected = 1, MapFrameDetail = 2;
 
@@ -118,6 +138,17 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
     private bool popupDanger;
     private static readonly Color32 FocusFill = new Color32(17, 43, 53, 255);
     private static readonly Color32 HoverFill = new Color32(13, 33, 43, 255);
+    // 연구소: CCTV 표시 상자
+    private readonly Vector2[] targetCenters = new Vector2[MaxTargets];
+    private readonly float[] targetHalves = new float[MaxTargets];
+    private readonly float[] targetHealth = new float[MaxTargets];
+    private readonly bool[] targetFlying = new bool[MaxTargets];
+    private int targetCount;
+    private static readonly Color32 ScanDark = new Color32(0, 0, 0, 64);
+    private static readonly Color32 EdgeDark = new Color32(0, 0, 0, 150);
+    private static readonly Color32 EdgeClear = new Color32(0, 0, 0, 0);
+    private static readonly Color32 ScreenBracket = new Color32(214, 240, 255, 190);
+    private static readonly Color32 ScreenCross = new Color32(214, 240, 255, 70);
 
     private int dirtyCount, lastVertexCount;
 
@@ -173,6 +204,12 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
     public int MapFrameMode => mapFrameMode;
     public Color32 IconColor => iconColor;
     public bool PopupDanger => popupDanger;
+    /// <summary>연구소: CctvTargets 표시 상자 수·상자 i 가운데(부품 사각형 기준)·반폭·체력 비율·공중 여부(검증용).</summary>
+    public int TargetCount => targetCount;
+    public Vector2 TargetCenter(int i) => i >= 0 && i < targetCount ? targetCenters[i] : Vector2.zero;
+    public float TargetHalf(int i) => i >= 0 && i < targetCount ? targetHalves[i] : 0f;
+    public float TargetHealth(int i) => i >= 0 && i < targetCount ? targetHealth[i] : 0f;
+    public bool TargetFlying(int i) => i >= 0 && i < targetCount && targetFlying[i];
 
     private void MarkDirty()
     {
@@ -297,6 +334,23 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         leverVisible = visible;
         MarkDirty();
     }
+
+    /// <summary>연구소 CctvTargets: 목록을 비운다(다시 그리기는 <see cref="TargetsCommit"/>에서).</summary>
+    public void TargetsClear() => targetCount = 0;
+
+    /// <summary>연구소 CctvTargets: 표시 상자 하나(부품 사각형 기준 가운데·반폭 px·체력 0~1·공중). 상한을 넘으면 버린다.</summary>
+    public void TargetAdd(Vector2 center, float half, float health01, bool flying)
+    {
+        if (targetCount >= MaxTargets) return;
+        targetCenters[targetCount] = center;
+        targetHalves[targetCount] = Mathf.Max(3f, half);
+        targetHealth[targetCount] = Mathf.Clamp01(health01);
+        targetFlying[targetCount] = flying;
+        targetCount++;
+    }
+
+    /// <summary>연구소 CctvTargets: 목록을 바꾼 뒤 한 번 다시 그린다.</summary>
+    public void TargetsCommit() => MarkDirty();
 
     /// <summary>Conduit: 버스선이 해금(앰버)됐는지.</summary>
     public void SetConduitOpen(bool open)
@@ -553,6 +607,11 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
             case Part.Reticle: WriteReticle(vh, r); break;
             case Part.ActiveFrame: WriteActiveFrame(vh, r); break;
             case Part.PopupFrame: WritePopupFrame(vh, r); break;
+            case Part.IconServer: WriteIconServer(vh, r); break;
+            case Part.IconCamera: CameraIcon(vh, r.center, Mathf.Min(r.width, r.height) * .42f, iconColor); break;
+            case Part.CctvScreen: WriteCctvScreen(vh, r); break;
+            case Part.CctvTargets: WriteCctvTargets(vh, r); break;
+            case Part.Dot: Disc(vh, r.center, Mathf.Min(r.width, r.height) * .5f, iconColor); break;
         }
         lastVertexCount = vh.currentVertCount;
     }
@@ -868,6 +927,9 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
                 Draw.Line(vh, iconCenter + new Vector2(-d, d), iconCenter + new Vector2(d, -d), 1.9f, accent);
                 break;
             }
+            case IconCctv:
+                CameraIcon(vh, iconCenter, radius * 1.1f, accent);
+                break;
             default:
             {
                 // 재시작 되돌리기 고리 아이콘(원호 7분절 + 화살촉)
@@ -1053,6 +1115,134 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         iconColor = accent;
         WriteIconThreat(vh, iconRect);
         iconColor = saved;
+    }
+
+    // ===== 연구소(2026-11-30): 서버·카메라 아이콘, CCTV 화면 =====
+
+    // 꼭짓점이 위·아래인 육각형 단위 점(정적 — 할당 없음).
+    private static readonly Vector2[] HexUnit =
+    {
+        new Vector2(0f, 1f), new Vector2(-.866f, .5f), new Vector2(-.866f, -.5f), new Vector2(0f, -1f), new Vector2(.866f, -.5f), new Vector2(.866f, .5f),
+    };
+
+    private static void HexFill(VertexHelper vh, Vector2 c, float r, Color32 tint)
+    {
+        if (tint.a == 0 || r <= .2f) return;
+        int i0 = vh.currentVertCount;
+        vh.AddVert(c, tint, Vector2.zero);
+        for (int k = 0; k < 6; k++) vh.AddVert(c + HexUnit[k] * r, tint, Vector2.zero);
+        for (int k = 0; k < 6; k++) vh.AddTriangle(i0, i0 + 1 + k, i0 + 1 + (k + 1) % 6);
+    }
+
+    private static void HexLine(VertexHelper vh, Vector2 c, float r, float w, Color32 tint)
+    {
+        for (int k = 0; k < 6; k++) Draw.Line(vh, c + HexUnit[k] * r, c + HexUnit[(k + 1) % 6] * r, w, tint);
+    }
+
+    // 채운 원(12각).
+    private static void Disc(VertexHelper vh, Vector2 c, float r, Color32 tint)
+    {
+        if (tint.a == 0 || r <= .2f) return;
+        int i0 = vh.currentVertCount;
+        vh.AddVert(c, tint, Vector2.zero);
+        for (int k = 0; k < 12; k++)
+        {
+            float a = k * Mathf.PI / 6f;
+            vh.AddVert(c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r, tint, Vector2.zero);
+        }
+        for (int k = 0; k < 12; k++) vh.AddTriangle(i0, i0 + 1 + k, i0 + 1 + (k + 1) % 12);
+    }
+
+    // 서버 코어 아이콘: 옅은 육각 채움 + 육각 외곽 + 안쪽 육각 + 흰 코어(지도 서버 배지와 같은 말).
+    private void WriteIconServer(VertexHelper vh, Rect r)
+    {
+        var c = r.center;
+        float rad = Mathf.Min(r.width, r.height) * .46f;
+        Color32 fill = iconColor; fill.a = 45;
+        HexFill(vh, c, rad, fill);
+        HexLine(vh, c, rad, 1.6f, iconColor);
+        HexLine(vh, c, rad * .58f, 1.3f, iconColor);
+        HexFill(vh, c, rad * .27f, Frame);
+    }
+
+    // 감시 카메라 아이콘(반경 rad): 벽 받침 + 팔 + 몸통(외곽) + 앞쪽 렌즈 갓 + 흰 렌즈 점.
+    private static void CameraIcon(VertexHelper vh, Vector2 c, float rad, Color32 color)
+    {
+        if (rad < 3f) return;
+        float line = Mathf.Max(1.2f, rad * .16f);
+        Color32 fill = color; fill.a = 50;
+        // 벽 받침과 팔
+        Draw.Rect(vh, Rect.MinMaxRect(c.x - rad * .95f, c.y + rad * .55f, c.x - rad * .3f, c.y + rad * .55f + line), color);
+        Draw.Line(vh, new Vector2(c.x - rad * .55f, c.y + rad * .6f), new Vector2(c.x - rad * .4f, c.y + rad * .2f), line, color);
+        // 몸통(왼쪽 아래로 살짝 기운 사각형)
+        Vector2 a = c + new Vector2(-rad * .8f, -rad * .05f), b = c + new Vector2(rad * .4f, -rad * .3f);
+        Vector2 d = c + new Vector2(-rad * .7f, rad * .35f), e = c + new Vector2(rad * .5f, rad * .1f);
+        Draw.Quad(vh, a, b, e, d, fill);
+        Draw.Line(vh, a, b, line, color);
+        Draw.Line(vh, b, e, line, color);
+        Draw.Line(vh, e, d, line, color);
+        Draw.Line(vh, d, a, line, color);
+        // 렌즈 갓(앞으로 벌어짐)과 렌즈 점
+        Vector2 f = c + new Vector2(rad * .95f, -rad * .45f), g = c + new Vector2(rad * 1.0f, rad * .2f);
+        Draw.Line(vh, b, f, line, color);
+        Draw.Line(vh, e, g, line, color);
+        Disc(vh, (b + e) * .5f + new Vector2(rad * .18f, 0f), Mathf.Max(1f, rad * .16f), Frame);
+    }
+
+    // CCTV 화면 질감: 가로 주사선(3px마다 1px) + 가장자리 어둡게(안쪽으로 투명해지는 띠 4개) + 모서리 꺾쇠 + 가운데 작은 십자.
+    private void WriteCctvScreen(VertexHelper vh, Rect r)
+    {
+        if (r.width < 24f || r.height < 24f) return;
+        for (float y = r.yMin + 1f; y + 1f <= r.yMax; y += 3f) Draw.Rect(vh, new Rect(r.xMin, y, r.width, 1f), ScanDark);
+        float e = Mathf.Min(56f, Mathf.Min(r.width, r.height) * .2f);
+        Gradient(vh, new Vector2(r.xMin, r.yMin), new Vector2(r.xMin + e, r.yMin), new Vector2(r.xMin + e, r.yMax), new Vector2(r.xMin, r.yMax), EdgeDark, EdgeClear, EdgeClear, EdgeDark);
+        Gradient(vh, new Vector2(r.xMax - e, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMax), new Vector2(r.xMax - e, r.yMax), EdgeClear, EdgeDark, EdgeDark, EdgeClear);
+        Gradient(vh, new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMin + e), new Vector2(r.xMin, r.yMin + e), EdgeDark, EdgeDark, EdgeClear, EdgeClear);
+        Gradient(vh, new Vector2(r.xMin, r.yMax - e), new Vector2(r.xMax, r.yMax - e), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax), EdgeClear, EdgeClear, EdgeDark, EdgeDark);
+        var inner = Rect.MinMaxRect(r.xMin + 10f, r.yMin + 10f, r.xMax - 10f, r.yMax - 10f);
+        Draw.Brackets(vh, inner, 26f, 2f, ScreenBracket);
+        var c = r.center;
+        Draw.Rect(vh, Rect.MinMaxRect(c.x - 10f, c.y - .5f, c.x - 4f, c.y + .5f), ScreenCross);
+        Draw.Rect(vh, Rect.MinMaxRect(c.x + 4f, c.y - .5f, c.x + 10f, c.y + .5f), ScreenCross);
+        Draw.Rect(vh, Rect.MinMaxRect(c.x - .5f, c.y - 10f, c.x + .5f, c.y - 4f), ScreenCross);
+        Draw.Rect(vh, Rect.MinMaxRect(c.x - .5f, c.y + 4f, c.x + .5f, c.y + 10f), ScreenCross);
+    }
+
+    private static void Gradient(VertexHelper vh, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
+    {
+        int i = vh.currentVertCount;
+        vh.AddVert(a, ca, Vector2.zero); vh.AddVert(b, cb, Vector2.zero);
+        vh.AddVert(c, cc, Vector2.zero); vh.AddVert(d, cd, Vector2.zero);
+        vh.AddTriangle(i, i + 1, i + 2); vh.AddTriangle(i, i + 2, i + 3);
+    }
+
+    // CCTV 습격 적 표시 상자: 빨강 꺾쇠 + 가운데 점 + 상자 아래 체력 막대(어두운 바탕 + 남은 비율), 공중 적은 상자 위 작은 삼각형. 부품 사각형 밖 상자는 건너뛴다.
+    private void WriteCctvTargets(VertexHelper vh, Rect r)
+    {
+        for (int i = 0; i < targetCount; i++)
+        {
+            var c = targetCenters[i];
+            float h = targetHalves[i];
+            var box = Rect.MinMaxRect(Mathf.Max(r.xMin, c.x - h), Mathf.Max(r.yMin, c.y - h), Mathf.Min(r.xMax, c.x + h), Mathf.Min(r.yMax, c.y + h));
+            if (box.width < 2f || box.height < 2f) continue;
+            Draw.Brackets(vh, box, Mathf.Max(4f, h * .55f), 1.6f, BossRed);
+            if (r.Contains(c)) Draw.Rect(vh, new Rect(c.x - 1.2f, c.y - 1.2f, 2.4f, 2.4f), BossRed);
+            float barY = box.yMin - 6f;
+            if (barY >= r.yMin)
+            {
+                Draw.Rect(vh, new Rect(box.xMin, barY, box.width, 3f), TickDark);
+                Draw.Rect(vh, new Rect(box.xMin, barY, box.width * targetHealth[i], 3f), BossRed);
+            }
+            if (targetFlying[i] && box.yMax + 7f <= r.yMax)
+            {
+                float tx = box.center.x, ty = box.yMax + 2f;
+                int k = vh.currentVertCount;
+                vh.AddVert(new Vector2(tx - 3.5f, ty), BossRed, Vector2.zero);
+                vh.AddVert(new Vector2(tx + 3.5f, ty), BossRed, Vector2.zero);
+                vh.AddVert(new Vector2(tx, ty + 5f), BossRed, Vector2.zero);
+                vh.AddTriangle(k, k + 1, k + 2);
+            }
+        }
     }
 
     /// <summary>지금 상태로 Mesh를 만들어 output에 채운다(검증용, 화면 갱신과 무관). 정점 수를 돌려준다.</summary>

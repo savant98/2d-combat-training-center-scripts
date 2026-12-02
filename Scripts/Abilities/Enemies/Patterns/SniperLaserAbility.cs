@@ -30,20 +30,22 @@ public class SniperLaserAbility : AiAbility
     {
         get
         {
-            var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-            return player != null && player.gameObject.activeInHierarchy
-                && FlockMember.TryDetectPlayer(player.transform.position);
+            var aim = EnemyTargeting.TargetOf(controller);
+            return aim != null && aim.gameObject.activeInHierarchy
+                && FlockMember.TryDetectPlayer(aim.position);
         }
     }
     public bool CanBeginShot => HasDetectedTarget && (!usedSinceSpawn || IsReady());
+    /// <summary>소환(풀 대여) 뒤 조준을 한 번이라도 시작했는지. 순찰이 첫 사격 전 공격 위치 도착을 기다릴 때 쓴다.</summary>
+    public bool UsedSinceSpawn => usedSinceSpawn;
 
     // 총구에서 Player까지 지형 광선(RaycastMotor2D.RaycastEnvironment)이 열려 있는지. 순찰이 레이저 시작 전에 주기적으로 묻는다.
     public bool ShotLineOpen()
     {
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        if (player == null || controller == null || controller.Motor == null) return true;
+        var aim = EnemyTargeting.TargetOf(controller);
+        if (aim == null || controller == null || controller.Motor == null) return true;
         Vector2 origin = Origin;
-        Vector2 delta = (Vector2)player.transform.position - origin;
+        Vector2 delta = (Vector2)aim.position - origin;
         float distance = delta.magnitude;
         return distance < .01f || controller.Motor.RaycastEnvironment(origin, delta / distance, distance).collider == null;
     }
@@ -63,8 +65,7 @@ public class SniperLaserAbility : AiAbility
         usedSinceSpawn = true;
         FlockMember?.SetRole(EnemyFlockRole.Chase);
         controller.Velocity = Vector2.zero;
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        target = player != null ? player.transform : null;
+        target = EnemyTargeting.TargetOf(controller);
         hasTarget = target != null && target.gameObject.activeInHierarchy && HasDetectedTarget;
         aimPoint = hasTarget ? (Vector2)target.position : Origin;
         if (aimReticle != null) aimReticle.gameObject.SetActive(hasTarget);

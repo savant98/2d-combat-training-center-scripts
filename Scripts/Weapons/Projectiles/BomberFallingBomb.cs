@@ -16,6 +16,8 @@ public class BomberFallingBomb : ProjectileBase
     private ContactFilter2D playerFilter;
     private bool initialized;
     private float age;
+    // 적 공격 막(연구소 방어 필드 — 3차)에 막혀 막 경계에서 터졌는지(막 안의 대상은 다치지 않는다).
+    private bool barrierBlast;
     public bool Exploded { get; private set; }
     public float ExplosionRadius => explosionRadius;
     public Vector2 CurrentVelocity => velocity;
@@ -24,14 +26,14 @@ public class BomberFallingBomb : ProjectileBase
     public override void OnSpawnedFromPool()
     {
         base.OnSpawnedFromPool();
-        initialized = false; Exploded = false; age = 0; velocity = Vector2.zero;
+        initialized = false; Exploded = false; barrierBlast = false; age = 0; velocity = Vector2.zero;
         StopFuse();
         if (visualRoot != null) visualRoot.localRotation = Quaternion.identity;
     }
     public override void Initialize(CharacterController2D owner, WeaponBaseSO.DamageInfo damage, float speed, int count, LayerMask collideLayer)
     {
         base.Initialize(owner, damage, 0, count, collideLayer);
-        velocity = Vector2.zero; age = 0; Exploded = false;
+        velocity = Vector2.zero; age = 0; Exploded = false; barrierBlast = false;
         playerFilter.SetLayerMask(LayerMask.GetMask("Player")); playerFilter.useTriggers = true;
         initialized = true;
         if (fuseFlame != null) fuseFlame.Play(true);
@@ -54,15 +56,26 @@ public class BomberFallingBomb : ProjectileBase
         }
     }
     protected override void HitTarget(HealthBase health, Vector2 hitPoint) => Explode();
-    private void Explode()
+    // 막 경계에서 터진다(막 안의 대상은 다치지 않음).
+    protected override void OnBlockedByBarrier(Vector2 point)
+    {
+        barrierBlast = true;
+        Explode(point);
+    }
+    private void Explode() => Explode(transform.position);
+    private void Explode(Vector2 at)
     {
         if (Exploded || isReturning) return;
-        Exploded = true; ExplosionPosition = transform.position;
+        Exploded = true; ExplosionPosition = new Vector3(at.x, at.y, transform.position.z);
+        // 막 밖에서 터진 폭발은 막 안의 대상을 다치게 하지 않는다.
+        bool shieldInside = barrierBlast || (EnemyAttackBarriers.Any && !EnemyAttackBarriers.Inside(at));
         damaged.Clear(); motor.OverlapAttackCircle(ExplosionPosition, explosionRadius, playerFilter, blastHits);
         foreach (var hit in blastHits)
         {
             var health = hit.GetComponentInParent<PlayerHealth>();
-            if (health != null && damaged.Add(health)) health.TakeDamage(damageInfo, ExplosionPosition);
+            if (health == null || !damaged.Add(health)) continue;
+            if (shieldInside && EnemyAttackBarriers.Inside(hit.bounds.center)) continue;
+            health.TakeDamage(damageInfo, ExplosionPosition);
         }
         if (FeedbackPlayer.Instance != null) FeedbackPlayer.Instance.PlayExact(explosionFeedback, ExplosionPosition, Quaternion.identity);
         ReturnToPool();

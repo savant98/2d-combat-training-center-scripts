@@ -11,6 +11,17 @@ using System.Text;
 /// 7차(2026-11-26, DESIGN_V7 §1.4·§1.6): 현장 단말기 계기판형 정보 판('남은 피격'·'남은 시간'·'적 출현 x1.30'·'진행'·미확인 '?' — 은·적·x·진·행·?)과
 ///   지도 조작 바닥줄('[방향키/드래그] 이동  [휠] 확대/축소' — 축·소·휠·드·래·그)의 글자를 더했다(모두 esamanru 정적 글꼴에 있음 — 2026-11-26 글꼴 문자표 확인).
 ///   7차 V2로 범례 크레인 2칸은 지웠지만 크·로·정은 다른 문구가 쓸 수 있어 그대로 둔다. '×'·'▸'·'▲'는 글꼴에 없어 'x'·Mesh로 그린다.
+/// 연구소(2026-11-30, optical-lab DESIGN §6): 큰 지도 범례 '샘플'·'서버'·'송신기'·'수신기'와 CCTV 머리줄 '서버 홀 CCTV'의 글자(샘·플·서·송·신·홀)를 더했다.
+///   서버 HUD·경보·CCTV 화면 글자는 영문 대문자·숫자·':'·'/'·'-'·'x'만 쓴다. 매초 바뀌는 숫자는 <see cref="AppendNumber"/>·<see cref="AppendCountdown"/>로
+///   StringBuilder에 직접 써서 TMP SetText(StringBuilder)로 넘긴다(int.ToString 할당 없음).
+/// 연구소 2차(2026-12-01, DESIGN_V2 §6): 현장 단말기 서버 상황 위젯 안내 줄('모든 구역 제압 시 서버가 출구로 열림' — 모·든·압·열·림)의 글자를 더했다
+///   (KS X 1001 한글 — esamanru 정적 글꼴에 있음, 2026-12-01 글꼴 문자표 확인). 1차 범례 '샘플' 글자(샘·플)는 칸을 지웠지만 다른 문구가 쓸 수 있어 그대로 둔다.
+/// 연구소 3차(2026-12-01, DESIGN_V3 §6): 범례 '원격 콘솔', 원격 조종 화면 장치 이름('게틀링'·'레이저포'·'방어막 재생성'·'서버 회복')과
+///   키 안내('조준'·'발사'·'종료'·'장치 전환'·'마우스'·'좌클릭'·'미할당'·대신 쓰는 낱말 '공격'·'무기 교체')의 글자(원·콘·솔·게·틀·링·저·류·탄·막·생·성·복·마·스·조·사·종·좌·릭·환·당·공·교·체 — 모두 KS X 1001 한글)를 더했다.
+/// 연구소 7차(2026-12-02 사용자 — 전격 수류탄 방어 시설 삭제): 장치 이름 '전격 수류탄'을 지웠다. 그 이름에만 쓰던 류·탄은 다른 문구가 쓸 수 있어 그대로 둔다(크·로·정과 같은 원칙).
+/// 연구소 9차(2026-12-03): 원격 조종 화면 장치 이름(IDungeonRemoteDefenseSource.RemoteDeviceLabel — '1층 게틀링'·'2층 레이저포')의 '층'을 더했다
+///   (KS X 1001 한글 — esamanru 정적 글꼴에 있음, 2026-12-03 글꼴 문자표 확인). 상태 글자 '재장전'·'과열'(재·장·전·과·열)은 이미 있다.
+///   '장치 전환'·'무기 교체' 안내는 지웠지만 환·교·체는 다른 문구가 쓸 수 있어 그대로 둔다.
 /// </summary>
 public static class DungeonUiText
 {
@@ -32,7 +43,11 @@ public static class DungeonUiText
         "금해!크로정" +
         "은적x진행?축소휠드래그" +
         "튼선택실" +
-        "상세맵메뉴취아니오처부터할요을비돌갈";
+        "상세맵메뉴취아니오처부터할요을비돌갈" +
+        "샘플서송신홀" +
+        "모든압열림" +
+        "원콘솔게틀링저류탄막생성복마스조사종좌릭환당공교체" +
+        "층";
 
     /// <summary>공백을 여백 태그로 바꾼다(공백이 없으면 같은 문자열을 그대로 돌려준다 — 할당 없음).</summary>
     public static string Static(string text)
@@ -70,6 +85,30 @@ public static class DungeonUiText
         if (secs < 10) builder.Append('0');
         builder.Append(secs);
         return builder;
+    }
+
+    /// <summary>연구소: 0 이상 정수를 할당 없이 붙인다(음수는 0). StringBuilder.Append(int)는 이 런타임에서 문자열을 만들 수 있어 자리 숫자를 직접 쓴다.</summary>
+    public static StringBuilder AppendNumber(this StringBuilder builder, int value)
+    {
+        if (value <= 0) return builder.Append('0');
+        int div = 1;
+        while (value / div >= 10) div *= 10;
+        for (; div > 0; div /= 10) builder.Append((char)('0' + value / div % 10));
+        return builder;
+    }
+
+    /// <summary>연구소: 두 자리 숫자(0~99, 앞을 0으로 채움 — 시각 '07').</summary>
+    public static StringBuilder AppendTwoDigits(this StringBuilder builder, int value)
+    {
+        value = UnityEngine.Mathf.Clamp(value, 0, 99);
+        return builder.Append((char)('0' + value / 10)).Append((char)('0' + value % 10));
+    }
+
+    /// <summary>연구소: 남은 시간을 'm:ss'로(올림 — 0.2초 남으면 0:01, 음수는 0:00). 서버 HUD 'NEXT RAID 0:42'·'RAID INCOMING 0:12'.</summary>
+    public static StringBuilder AppendCountdown(this StringBuilder builder, float seconds)
+    {
+        int total = UnityEngine.Mathf.Max(0, UnityEngine.Mathf.CeilToInt(seconds - .0001f));
+        return builder.AppendNumber(total / 60).Append(':').AppendTwoDigits(total % 60);
     }
 
     /// <summary>7차: 배율을 'x1.30'처럼 소수 둘째 자리까지 붙인다(반올림, 음수는 0 — '×'는 정적 글꼴에 없어 소문자 x).</summary>

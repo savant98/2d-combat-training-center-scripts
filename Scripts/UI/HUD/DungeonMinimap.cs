@@ -27,6 +27,8 @@ using UnityEngine;
 ///   7차(2026-11-26, DESIGN_V7 V2): 경로 크레인·고정 크레인 표식은 그리지 않는다(DungeonMapMesh가 빈 case로 건너뜀 — 데이터는 계약대로 남는다).
 ///   Player 표식 = 반대각선 8 + 빛 고리 + 바라보는 쪽 꼬리(원본이 <see cref="IDungeonPlayerHeadingSource"/>도 구현하면 — 선택 인터페이스 — 바뀔 때만 localScale.x를 ±1로,
 ///   Mesh 재생성 없음) + 1.6초마다 퍼지는 핑 고리(PlayerPing 층, localScale·알파만).
+/// - 연구소 3차(2026-12-01, DESIGN_V3 §6): 원본이 <see cref="IDungeonRemoteDefenseSource"/>도 구현하면(선택 인터페이스) RemoteChanged를 구독해
+///   표식 층만 다시 그린다(1회 원격 콘솔을 다 쓰면 배지가 흐려진다 — <see cref="DungeonMapMesh.ConsoleSpent"/>).
 /// Prefab은 tools/Unity/DungeonMinimapSetup.cs가 만든다.
 /// </summary>
 [DisallowMultipleComponent]
@@ -93,6 +95,8 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
     private IDungeonDetailSource detailSource;
     private IDungeonObjectiveSource objectiveSource;
     private IDungeonExitSource exitSource;
+    // 연구소 3차: 원격 방어 원본(콘솔 소진 → 표식 다시 그림)
+    private IDungeonRemoteDefenseSource remoteSource;
     private IDungeonPlayerHeadingSource headingSource;
     private readonly System.Collections.Generic.List<DungeonMapRoom> shownRooms = new System.Collections.Generic.List<DungeonMapRoom>();
     private readonly System.Collections.Generic.Dictionary<int, DungeonMapMesh.RoomSilhouette> silhouettes = new System.Collections.Generic.Dictionary<int, DungeonMapMesh.RoomSilhouette>();
@@ -124,6 +128,8 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
     // ===== 검증·디버그가 읽는 값 =====
     public IDungeonMapSource Source => source;
     public IDungeonDetailSource DetailSource => detailSource;
+    /// <summary>연구소 3차: 원격 방어 원본(없으면 null).</summary>
+    public IDungeonRemoteDefenseSource RemoteSource => remoteSource;
     public IDungeonObjectiveSource ObjectiveSource => objectiveSource;
     public IDungeonExitSource ExitSource => exitSource;
     /// <summary>지금 그리는 방 상태 사본과 현재 방(던전이 끝난 뒤에도 페이드아웃 동안 남는다).</summary>
@@ -307,6 +313,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
         if (mapSource is IDungeonDetailSource details) BindDetail(details, false);
         if (mapSource is IDungeonObjectiveSource objectives) BindObjectives(objectives, false);
         if (mapSource is IDungeonExitSource exits) BindExit(exits, false);
+        if (mapSource is IDungeonRemoteDefenseSource remote) BindRemote(remote, false);
         if (headingSource == null && mapSource is IDungeonPlayerHeadingSource heading) headingSource = heading;
         Refresh(true);
     }
@@ -323,6 +330,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
         UnbindDetail();
         UnbindObjectives();
         UnbindExit();
+        UnbindRemote();
         headingSource = null;
         source = null;
         floorKey = 0;
@@ -356,8 +364,29 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
             if (detailSource != null) detailSource.DetailChanged += OnDetailChanged;
             // 5차: 상세 원본이 Player 방향도 내주면(DungeonManager) 함께 쓴다(선택 인터페이스).
             if (details is IDungeonPlayerHeadingSource heading) headingSource = heading;
+            // 연구소 3차: 상세 원본이 원격 방어도 내주면 콘솔 소진을 듣는다.
+            if (details is IDungeonRemoteDefenseSource remote) BindRemote(remote, false);
         }
         if (refresh) Refresh(false);
+    }
+
+    /// <summary>연구소 3차: 원격 방어 원본을 연결한다(같은 원본이면 그대로) — RemoteChanged 때 표식 층만 다시 그린다.</summary>
+    public void BindRemote(IDungeonRemoteDefenseSource remote, bool refresh = true)
+    {
+        EnsureInit();
+        if (!ReferenceEquals(remoteSource, remote))
+        {
+            UnbindRemote();
+            remoteSource = remote;
+            if (remoteSource != null) remoteSource.RemoteChanged += OnRemoteChanged;
+        }
+        if (refresh) RefreshMarks();
+    }
+
+    private void UnbindRemote()
+    {
+        if (remoteSource != null) remoteSource.RemoteChanged -= OnRemoteChanged;
+        remoteSource = null;
     }
 
     /// <summary>목표 원본을 연결한다(미니맵은 목표 표식의 완료 여부만 읽는다).</summary>
@@ -409,6 +438,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
     private void OnDetailChanged() => Refresh(false);
     private void OnObjectiveChanged() => RefreshMarks();
     private void OnExitChanged() => RefreshMarks();
+    private void OnRemoteChanged() => RefreshMarks();
     private void OnRoomCleared(int id)
     {
         Refresh(false);

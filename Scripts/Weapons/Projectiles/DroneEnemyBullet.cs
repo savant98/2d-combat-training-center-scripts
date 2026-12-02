@@ -62,7 +62,9 @@ public class DroneEnemyBullet : ProjectileBase
         if (visualTransform != null)
             visualTransform.localRotation = Quaternion.identity;
 
-        targetTr = GameManager.Instance.Player.transform;
+        // 쏜 적의 대상(서버 방어 습격 적은 서버 조준점, 아니면 Player).
+        targetTr = EnemyTargeting.TargetOf(owner as EnemyController);
+        if (targetTr == null) targetTr = owner.transform;
         ownerTr = owner.transform;
 
         // 적 기준 → 플레이어 방향

@@ -50,7 +50,10 @@ public sealed class DungeonRoomData
     /// <summary>시작 방이면 Wave 시작 좌표(템플릿 맵 층 시작 좌표).</summary>
     public Vector2 entry;
     public DungeonDoorPlacement[] doors = System.Array.Empty<DungeonDoorPlacement>();
-    /// <summary>맵 층의 적이 아닌 항목(Prop·고정 함정). 출입구는 빠진다. 방에 들어올 때 세운다.</summary>
+    /// <summary>
+    /// 맵 층의 적이 아닌 항목(Prop·고정 함정). 출입구는 빠진다. 방에 들어올 때 세운다.
+    /// 연구소 9차: 서버 방어 던전은 원격 콘솔 계획에 들지 않은 무기 원격 콘솔도 빠진다(DungeonFloor.remoteLinks — 지원 콘솔은 그대로).
+    /// </summary>
     public WaveSpawnInfo[] props = System.Array.Empty<WaveSpawnInfo>();
     /// <summary>고른 적 구성 항목(적 + 그 구성의 함정). 클리어 안 한 방에 들어오면 시각 순서대로 생성한다.</summary>
     public WaveSpawnInfo[] encounter = System.Array.Empty<WaveSpawnInfo>();
@@ -120,6 +123,29 @@ public sealed class DungeonFloor
     public bool Dynamic => settings != null && settings.UsesDynamicEncounters;
     /// <summary>동적 구성 규칙(Dynamic이 아니면 null).</summary>
     public DungeonEncounterRulesSO EncounterRules => Dynamic ? settings.encounterRules : null;
+    /// <summary>
+    /// 연구소 9차(2026-12-03): 무기 원격 콘솔 연결 — 세운 무기 콘솔마다 하나(방 id·props 번호 → 서버 홀 props 번호·장치 종류·층, 방 id 순).
+    /// 서버 방어 던전만 채운다(DungeonRunBuilder — layout.remoteLinks 계획을 실행 데이터 번호로 옮긴 사본). 그 밖의 던전은 비어 있다.
+    /// </summary>
+    public DungeonRemoteLink[] remoteLinks = System.Array.Empty<DungeonRemoteLink>();
+    /// <summary>9차: 서버 홀 방어 장치(서버 홀 방 props 번호·종류·층 — 조종 화면의 장치 이름 "1층 게틀링"). 서버 방어 던전만 채운다.</summary>
+    public DungeonHallDevice[] hallDevices = System.Array.Empty<DungeonHallDevice>();
+
+    /// <summary>9차: 방 room의 props 번호 prop에 선 무기 원격 콘솔의 연결(없으면 null).</summary>
+    public DungeonRemoteLink RemoteLink(int room, int prop)
+    {
+        if (prop < 0) return null;
+        foreach (var link in remoteLinks) if (link != null && link.room == room && link.prop == prop) return link;
+        return null;
+    }
+
+    /// <summary>9차: 서버 홀 방 props 번호 prop의 방어 장치(없으면 null).</summary>
+    public DungeonHallDevice HallDevice(int prop)
+    {
+        if (prop < 0) return null;
+        foreach (var device in hallDevices) if (device != null && device.prop == prop) return device;
+        return null;
+    }
 }
 
 /// <summary>

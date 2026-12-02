@@ -16,6 +16,8 @@ using UnityEngine;
 /// 생성 규칙 v4(DESIGN_V4 §3): 목표가 '시작 방 출구' 방식이면 출구 자리 표식(DungeonExitSlot)이 있는 템플릿만 시작 후보로 거른다(<see cref="ExitSlots"/> —
 /// 후보 목록만 바꾸고 난수는 그대로 쓴다, 없으면 알림 후 즉시 방식). 동적 적 구성(Dynamic) 던전은 전투 방에 dynamicFight를 표시한다(난수 없음).
 /// 새 모양(3×1·1×3·2×2)은 모양 표(DungeonShapes)만으로 배치된다.
+/// 연구소 9차(2026-12-03): 서버 방어 던전이면 목표 뒤 별도 난수(seed ^ <see cref="RemoteConsoleSeedSalt"/>)로 무기 원격 콘솔을 세울 방(서버 홀을 뺀 방의 절반)과
+/// 콘솔마다 연결할 서버 홀 장치를 고른다(<see cref="PlanRemoteConsoles"/> — 위 결과는 그대로다).
 /// </summary>
 public static class DungeonGenerator
 {
@@ -25,6 +27,13 @@ public static class DungeonGenerator
     public const int TeleportSeedSalt = 0x5EED7E1E;
     /// <summary>목표 배치 난수의 시드 섞기 값(seed ^ 이 값). 배치·적 구성·텔레포트 결과를 바꾸지 않게 따로 굴린다(생성 규칙 v3-12).</summary>
     public const int ObjectiveSeedSalt = 0x0B1EC7A1;
+    /// <summary>
+    /// 원격 콘솔 계획 난수의 시드 섞기 값(seed ^ 이 값 — 연구소 9차 2026-12-03). 무기 원격 콘솔을 세울 방·연결할 서버 홀 장치를 따로 굴려
+    /// 방 배치·적 구성·텔레포트·목표 결과를 바꾸지 않는다(<see cref="PlanRemoteConsoles"/>).
+    /// </summary>
+    public const int RemoteConsoleSeedSalt = 0x7E30C0DE;
+    // 9차 서버 홀 방어 장치 층 묶기: 아래 장치보다 이만큼(칸) 넘게 높이 서면 다음 층.
+    private const float HallLevelGap = 1.5f;
     // 한 번의 시도에서 출입구를 고르는 최대 횟수(막힌 출입구는 다시 고르지 않으므로 보통 훨씬 적게 쓴다).
     private const int MaxPicksPerAttempt = 512;
     // 텔레포트 끝점 방을 덧붙일 때 시도해 볼 출입구 수 상한(한 짝당).
@@ -141,6 +150,8 @@ public static class DungeonGenerator
             AssignTeleports(ctx, built, new System.Random(used ^ TeleportSeedSalt), attemptLog);
             // 목표도 별도 난수로 고른다(위 배치·적 구성·텔레포트는 목표 설정과 무관하게 같다). 고르지 못하면 이 시도는 실패다.
             if (!PlaceObjectives(ctx, built, used, baseCount, attemptLog, out string objectiveFailure)) { last = objectiveFailure; continue; }
+            // 연구소 9차: 서버 방어 던전이면 무기 원격 콘솔을 세울 방(서버 홀을 뺀 방의 절반)과 연결할 홀 장치를 별도 난수로 고른다(위 결과는 그대로, 실패하지 않는다).
+            PlanRemoteConsoles(settings, built, attemptLog);
             foreach (var line in Lines(attemptLog)) Note(notes, line);
             foreach (var line in ctx.attemptNotes) Note(notes, line);
             layout = built;
@@ -383,6 +394,164 @@ public static class DungeonGenerator
         layout.objectives.AddRange(result);
         foreach (var line in Lines(log)) Note(notes, line);
         return true;
+    }
+
+    /// <summary>9차: 서버 홀을 뺀 방 rooms곳 중 무기 원격 콘솔을 세울 방 수(사용자 — '생성된 전체 방의 절반', 내림).</summary>
+    public static int RemoteConsoleTarget(int rooms) => Mathf.Max(0, rooms) / 2;
+
+    /// <summary>9차: 무기 원격 콘솔 항목인지(Prefab에 PropRemoteConsole + 배치 설정 consoleKind 0 게틀링·1 레이저포 — 지원 콘솔 3·4와 지운 값 2는 아니다).</summary>
+    public static bool IsWeaponConsole(WaveSpawnInfo info)
+    {
+        if (info == null || info.prefab == null || info.prefab.GetComponentInChildren<PropRemoteConsole>(true) == null) return false;
+        var kind = PropRemoteConsole.KindOf(info);
+        return kind == LabDefenseKind.Gatling || kind == LabDefenseKind.LaserCannon;
+    }
+
+    /// <summary>9차: 템플릿 맵 층의 무기 원격 콘솔(<see cref="IsWeaponConsole"/>) 수. spawnIndices를 주면 항목 순번을 채운다.</summary>
+    public static int WeaponConsoles(DungeonRoomTemplateSO template, List<int> spawnIndices = null)
+    {
+        spawnIndices?.Clear();
+        var map = template != null ? template.MapLayer : null;
+        var objects = map != null && map.spawnObjects != null ? map.spawnObjects : Array.Empty<WaveSpawnInfo>();
+        int count = 0;
+        for (int i = 0; i < objects.Length; i++)
+        {
+            if (!IsWeaponConsole(objects[i])) continue;
+            count++;
+            spawnIndices?.Add(i);
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// 9차: 서버 홀 템플릿 맵 층의 방어 장치(PropDefenseWeapon — 게틀링·레이저포)를 읽고 층을 매긴다. 선 높이(spawnPosition.y)를 아래부터 묶어
+    /// (아래 장치보다 1.5칸 넘게 높으면 다음 층) 1층·2층…을 주고, 결과는 층·x 순이다(results는 비우고 채운다).
+    /// </summary>
+    public static void HallDevices(DungeonRoomTemplateSO template, List<DungeonHallDevice> results)
+    {
+        results.Clear();
+        var map = template != null ? template.MapLayer : null;
+        var objects = map != null && map.spawnObjects != null ? map.spawnObjects : Array.Empty<WaveSpawnInfo>();
+        for (int i = 0; i < objects.Length; i++)
+        {
+            var info = objects[i];
+            var weapon = info != null && info.prefab != null ? info.prefab.GetComponentInChildren<PropDefenseWeapon>(true) : null;
+            if (weapon == null || !weapon.Supported) continue;
+            results.Add(new DungeonHallDevice { spawn = i, kind = weapon.Kind, position = info.spawnPosition });
+        }
+        results.Sort((a, b) => a.position.y != b.position.y ? a.position.y.CompareTo(b.position.y)
+            : a.position.x != b.position.x ? a.position.x.CompareTo(b.position.x) : a.spawn.CompareTo(b.spawn));
+        int level = 0;
+        float below = float.NegativeInfinity;
+        foreach (var device in results)
+        {
+            if (device.position.y - below > HallLevelGap) level++;
+            below = device.position.y;
+            device.level = level;
+        }
+        results.Sort((a, b) => a.level != b.level ? a.level.CompareTo(b.level)
+            : a.position.x != b.position.x ? a.position.x.CompareTo(b.position.x) : a.spawn.CompareTo(b.spawn));
+    }
+
+    /// <summary>
+    /// 연구소 9차(2026-12-03 사용자 — '생성된 전체 방의 절반에만 원격 방어 시설', '게틀링·레이저포가 1층·2층에 나뉘어 있으니 원격 방어 시설도
+    /// 시설마다 연결된 방어 체계가 달라야'): 서버 방어 던전이면 무기 원격 콘솔을 세울 방과 콘솔마다 연결할 서버 홀 장치 한 대를 고른다
+    /// (서버 방어가 아니면 계획 없음 — 콘솔은 템플릿 그대로). layout.seed가 정해진 뒤에 부른다. 같은 설정·같은 레이아웃이면 같은 결과다.
+    /// - N = 서버 홀(시작 방)을 뺀 방 수, 목표 = ⌊N/2⌋(<see cref="RemoteConsoleTarget"/>). 후보 = 무기 콘솔 자리가 있고 그 종류의 홀 장치가 있는 방
+    ///   (방마다 무기 콘솔 하나 — 템플릿에 둘 이상이면 하나를 고른다).
+    /// - 홀 장치를 먼저 모두 잇는다: 종류마다 장치 수만큼 게틀링·레이저포 방을 번갈아 고르고(첫 종류는 난수), 남은 목표는 남은 후보 전체에서 고른다.
+    /// - 연결: 종류마다 장치를 층이 번갈도록 늘어놓고(1층 첫째, 2층 첫째 … — 시작 장치는 난수) 고른 순서대로 다음 장치에 잇는다.
+    ///   장치보다 그 종류 콘솔이 많으면 처음 장치로 돌아간다(한 장치에 콘솔 둘).
+    /// - 난수는 seed ^ <see cref="RemoteConsoleSeedSalt"/>로 따로 굴려 방 배치·적 구성·텔레포트·목표는 그대로다.
+    /// 방어막 재생성·서버 회복 콘솔은 이 계획과 무관하게 늘 세운다(사용자 — 적을 죽이는 장치가 아니라 예외). 실행 데이터는 DungeonRunBuilder가 계획대로 거른다.
+    /// </summary>
+    public static void PlanRemoteConsoles(DungeonWaveSettings settings, DungeonLayout layout, StringBuilder notes = null)
+    {
+        if (layout == null) return;
+        layout.remoteLinks.Clear();
+        layout.hallDevices.Clear();
+        layout.remoteRoomCount = layout.remoteConsoleTarget = 0;
+        layout.remotePlanned = settings != null && settings.UsesServerDefense;
+        if (!layout.remotePlanned) return;
+        var rng = new System.Random(layout.seed ^ RemoteConsoleSeedSalt);
+        HallDevices(layout.Room(layout.startRoom)?.template, layout.hallDevices);
+        // 종류 칸(0 게틀링·1 레이저포)마다 층이 번갈도록 늘어놓은 홀 장치.
+        var devices = new[] { LevelOrder(layout.hallDevices, LabDefenseKind.Gatling), LevelOrder(layout.hallDevices, LabDefenseKind.LaserCannon) };
+        // 후보: 서버 홀을 뺀 방 중 무기 콘솔 자리가 있고 그 종류의 홀 장치가 있는 방(방 id 순).
+        var pools = new[] { new List<(int room, int spawn)>(), new List<(int room, int spawn)>() };
+        var spawns = new List<int>();
+        var usable = new List<int>();
+        int rooms = 0;
+        foreach (var node in layout.rooms)
+        {
+            if (node == null || node.id == layout.startRoom) continue;
+            rooms++;
+            if (WeaponConsoles(node.template, spawns) == 0) continue;
+            var objects = node.template.MapLayer.spawnObjects;
+            usable.Clear();
+            foreach (int s in spawns) if (devices[KindSlot(PropRemoteConsole.KindOf(objects[s]))].Count > 0) usable.Add(s);
+            if (usable.Count == 0) continue;
+            int spawn = usable.Count == 1 ? usable[0] : usable[rng.Next(usable.Count)];
+            pools[KindSlot(PropRemoteConsole.KindOf(objects[spawn]))].Add((node.id, spawn));
+        }
+        layout.remoteRoomCount = rooms;
+        int target = layout.remoteConsoleTarget = RemoteConsoleTarget(rooms);
+        foreach (var pool in pools) Shuffle(pool, rng);
+        var picks = new List<(int room, int spawn, int slot)>();
+        // 1) 홀 장치를 모두 잇도록 종류마다 장치 수만큼 번갈아 고른다(첫 종류는 난수).
+        int[] need = { Mathf.Min(devices[0].Count, pools[0].Count), Mathf.Min(devices[1].Count, pools[1].Count) };
+        int turn = rng.Next(2);
+        while (picks.Count < target && need[0] + need[1] > 0)
+        {
+            int slot = need[turn] > 0 ? turn : 1 - turn;
+            picks.Add((pools[slot][0].room, pools[slot][0].spawn, slot));
+            pools[slot].RemoveAt(0);
+            need[slot]--;
+            turn = 1 - slot;
+        }
+        // 2) 남은 목표는 남은 후보 전체에서(종류 무관).
+        var rest = new List<(int room, int spawn, int slot)>();
+        for (int slot = 0; slot < pools.Length; slot++)
+            foreach (var c in pools[slot]) rest.Add((c.room, c.spawn, slot));
+        rest.Sort((a, b) => a.room.CompareTo(b.room));
+        Shuffle(rest, rng);
+        for (int i = 0; i < rest.Count && picks.Count < target; i++) picks.Add(rest[i]);
+        // 3) 연결: 종류마다 층이 번갈도록 늘어놓은 장치를 고른 순서대로(시작 장치는 난수).
+        int[] next = { devices[0].Count > 0 ? rng.Next(devices[0].Count) : 0, devices[1].Count > 0 ? rng.Next(devices[1].Count) : 0 };
+        foreach (var pick in picks)
+        {
+            var list = devices[pick.slot];
+            var device = list[next[pick.slot]++ % list.Count];
+            layout.remoteLinks.Add(new DungeonRemoteLink { room = pick.room, spawn = pick.spawn, hallSpawn = device.spawn, kind = device.kind, level = device.level });
+        }
+        layout.remoteLinks.Sort((a, b) => a.room.CompareTo(b.room));
+        if (picks.Count < target)
+            Note(notes, $"무기 원격 콘솔을 세울 방 {target}곳(서버 홀을 뺀 방 {rooms}곳의 절반) 중 {picks.Count}곳만 골랐습니다 — 서버 홀 장치(게틀링 {devices[0].Count}·레이저포 {devices[1].Count})와 "
+                + "같은 종류의 무기 콘솔 자리가 있는 방이 모자랍니다(연구소 9차).");
+    }
+
+    // 9차: 무기 종류 → 종류 칸(0 게틀링·1 레이저포).
+    private static int KindSlot(LabDefenseKind kind) => kind == LabDefenseKind.LaserCannon ? 1 : 0;
+
+    // 9차: 한 종류의 홀 장치를 층이 번갈도록 늘어놓는다(층마다 x 순 — 1층 첫째, 2층 첫째, 1층 둘째 …). devices는 층·x 순(HallDevices 결과).
+    private static List<DungeonHallDevice> LevelOrder(List<DungeonHallDevice> devices, LabDefenseKind kind)
+    {
+        var levels = new List<List<DungeonHallDevice>>();
+        foreach (var device in devices)
+        {
+            if (device == null || device.kind != kind) continue;
+            var level = levels.Find(l => l[0].level == device.level);
+            if (level == null) levels.Add(level = new List<DungeonHallDevice>());
+            level.Add(device);
+        }
+        var result = new List<DungeonHallDevice>();
+        for (int i = 0; ; i++)
+        {
+            bool any = false;
+            foreach (var level in levels)
+                if (i < level.Count) { result.Add(level[i]); any = true; }
+            if (!any) return result;
+        }
     }
 
     private static IEnumerable<string> Lines(StringBuilder text)

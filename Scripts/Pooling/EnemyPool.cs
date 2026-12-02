@@ -18,7 +18,10 @@ public class EnemyPool : MonoBehaviour
     {
         Instance = this;
     }
-    public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss = false)
+    public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss = false) => Spawn(prefab, pos, isBoss, false);
+
+    // instant: 기본 등장 연출 없이 낸다(2026-12-01 연구소 서버 습격 - 해치 문 연출이 등장을 맡는다). 무적 해제는 한 프레임 뒤.
+    public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss, bool instant)
     {
         // Enemy Spawn
         if (!pool.ContainsKey(prefab))
@@ -44,7 +47,7 @@ public class EnemyPool : MonoBehaviour
         enemy.Velocity = Vector2.zero;
         enemy.externalForce = Vector2.zero;
         enemy.transform.position = pos;
-        spawnRoutines[enemy] = StartCoroutine(SpawnRoutine(enemy)); // 커스텀 초기화 (HP 회복 등)
+        spawnRoutines[enemy] = StartCoroutine(SpawnRoutine(enemy, instant)); // 커스텀 초기화 (HP 회복 등)
         return enemy;
     }
 
@@ -80,10 +83,10 @@ public class EnemyPool : MonoBehaviour
         pool[enemy.Poolkey].Enqueue(enemy);
     }
 
-    private IEnumerator SpawnRoutine(EnemyController enemy)
+    private IEnumerator SpawnRoutine(EnemyController enemy, bool instant)
     {
         // 기존 StartCoroutine(OnSpawn)처럼 반환 전에 첫 단계(무적·생성 잠금)를 실행한다.
-        var sequence = enemy.OnSpawn();
+        var sequence = enemy.OnSpawn(instant);
         try
         {
             while (sequence.MoveNext())

@@ -114,6 +114,28 @@ public class EnemySpawnController : MonoBehaviour
         ResetSpawnSequence();
     }
 
+    /// <summary>
+    /// 즉시 생성(EnemyController.OnSpawn(true) - 등장 연출 없음)일 때 PlaySpawnSequence가 끝난 뒤의 표시 상태로 바로 맞춘다.
+    /// 연출을 건너뛰면 Prefab 기본값(마스크 안쪽만 보임)이 남아 적이 보이지 않는다(2026-12-01 연구소 서버 습격 적 버그).
+    /// </summary>
+    public void CompleteRevealInstantly()
+    {
+        StopRevealLoopSound();
+        if (animationOnly) return;
+        if (laserLine != null) laserLine.SetActive(false);
+        if (laserParticle != null) laserParticle.SetActive(false);
+        if (revealMask != null) revealMask.transform.localPosition = Vector3.zero;
+        if (maskOffSprites != null && maskOffSprites.Length > 0)
+        {
+            foreach (SpriteRenderer sprite in maskOffSprites)
+                if (sprite != null) sprite.maskInteraction = SpriteMaskInteraction.None;
+            if (revealMask != null) revealMask.enabled = false;
+        }
+        else if (revealMask != null) revealMask.enabled = true;
+        if (maskLine != null) maskLine.maskInteraction = SpriteMaskInteraction.None;
+        SetRevealIsolation(false);
+    }
+
     public IEnumerator PlaySpawnSequence()
     {
         // 이전 생성 연출 도중 남은 소리가 있을 경우 정리

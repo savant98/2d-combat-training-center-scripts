@@ -74,14 +74,9 @@ public class AiPatternDirector : MonoBehaviour
         return profile.Resolve(context, candidate);
     }
 
+    // 패턴 선택 규칙이 보는 대상(기본 Player, 서버 방어 습격 적은 재정의된 서버 조준점 — EnemyTargeting).
     private void RefreshPlayerTransform()
     {
-        if (GameManager.Instance == null || GameManager.Instance.Player == null)
-        {
-            playerTr = null;
-            return;
-        }
-
-        playerTr = GameManager.Instance.Player.transform;
+        playerTr = EnemyTargeting.TargetOf(controller);
     }
 }

@@ -32,6 +32,8 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop
     /// <summary>지금 방 덮어쓰기로 켠 벽면 키트(없으면 null).</summary>
     public RoomWallBackdrop RoomWall => roomWall;
     public bool HasRoomOverride => roomWall != null;
+    /// <summary>지금 켠 정적 벽면 키트의 Prefab(없으면 null). 화면 가독성 안개가 키트별 안개(backdropHazes)를 고르는 열쇠다(연구소 흰 벽면, 2026-11-30).</summary>
+    public GameObject RoomWallPrefab { get; private set; }
     public GameObject SelectedPrefab => selectedPrefab;
     public bool FitsRoom => fitToRoom;
 
@@ -149,6 +151,7 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop
         if (wall == null) { ClearRoom(); return; }
         if (roomWall != null && roomWall != wall) roomWall.gameObject.SetActive(false);
         roomWall = wall;
+        RoomWallPrefab = prefab;
         var node = wall.transform;
         node.localPosition = Vector3.zero;
         node.localRotation = Quaternion.identity;
@@ -168,6 +171,7 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop
         if (roomWall == null) return;
         roomWall.gameObject.SetActive(false);
         roomWall = null;
+        RoomWallPrefab = null;
         GetComponent<WaveRoomBackdrop>()?.SetSuppressed(false);
         if (roomHidInstance && instance != null && !instance.activeSelf) instance.SetActive(true);
         roomHidInstance = false;

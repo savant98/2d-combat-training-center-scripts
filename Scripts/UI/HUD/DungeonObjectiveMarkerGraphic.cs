@@ -8,6 +8,8 @@ using UnityEngine.UI;
 /// - Edge: 대상이 화면 밖이고 Ready면 화면 가장자리에서 대상 쪽을 가리키는 앰버 이중 화살촉(적 위치 화살과 같은 좌표·0.7배 — 색으로 구분) + 뒤쪽 작은 마름모.
 /// - Locked: 방 미클리어·출구 해금 전이면 흐린 앰버 자물쇠(몸통 + 고리). 화면 밖이면 띄우지 않는다(관리자 <see cref="DungeonObjectiveMarkers"/>가 정한다).
 /// 모양·글리프가 바뀔 때만 Mesh를 다시 만들고, 자리·회전은 RectTransform, 페이드는 CanvasRenderer 알파로 바꾼다. 정점 색은 아래 고정 색(Graphic.color는 흰색 그대로).
+/// 연구소 2차(2026-12-01, optical-lab DESIGN_V2 §6): 샘플 기믹 삭제로 1차 샘플·반납구 글리프를 지웠다(대상 종류는 레버·출구만 — 그 밖의 값은 레버 글리프).
+///   가장자리 화살·자물쇠 모양은 종류와 무관하다.
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class DungeonObjectiveMarkerGraphic : MaskableGraphic
@@ -111,8 +113,11 @@ public sealed class DungeonObjectiveMarkerGraphic : MaskableGraphic
                 Diamond(vh, Vector2.zero, h + 2f, Shade);
                 Diamond(vh, Vector2.zero, h, Amber);
                 Diamond(vh, Vector2.zero, h * .7f, Shade);
-                if (glyph == DungeonObjectiveTargetKind.Exit) ExitGlyph(vh, h * .46f, AmberBright);
-                else LeverGlyph(vh, h * .46f, AmberBright);
+                switch (glyph)
+                {
+                    case DungeonObjectiveTargetKind.Exit: ExitGlyph(vh, h * .46f, AmberBright); break;
+                    default: LeverGlyph(vh, h * .46f, AmberBright); break;
+                }
                 break;
             }
             default:

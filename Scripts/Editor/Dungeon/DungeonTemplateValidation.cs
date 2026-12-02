@@ -30,6 +30,10 @@ using UnityEngine;
 /// 심각도: 테마 폴더(Assets/Data/Dungeon/Templates/&lt;테마&gt;)의 실물 템플릿과 빌더(<see cref="Options.Strict"/>)는 빌더와 같은 기준(오류)으로,
 /// 그 밖(메모리 사본·회귀 고정물·테마 폴더 밖 에셋)은 예전 편집기 기준으로 본다(빌더에만 있던 규칙은 경고).
 /// Prop 규칙(종류·설치면·충돌·허용 회전·길이 키·위험 범위)은 카탈로그(DungeonPropCatalogSO)를 읽는다.
+/// 연구소(2026-11-30 광학병기훈련 연구소 리메이크 — DungeonTemplateValidation.RulesLab.cs): 테마 폴더 'Lab'은 크레인 1개 이상 규칙(v4-3) 대신 경로 크레인·이동 장치 규칙
+/// (L1 — 2차 2026-12-01: 경로 크레인 LabPathCrane 정확히 1개 + 견인 광선·그래플 노드·점프대)과 연구소 규칙(L2~L9 — 그래플 노드 수·광선 경로·원격 방어 콘솔(3차 — 귀환 송신기 대신)·
+/// 상호작용 간격·서버 홀(3차 방어 장치 포함)·포탑/방어 필드·레이저 수/간격·바닥 통로)을 받는다. 3차 연구소 텔레포트 LabTeleportPad는 DungeonTeleporter Variant라 아래 텔레포트 규칙을 그대로 받는다. 경로 크레인 자체는 아래 v4-3 경로 크레인 규칙(쓸기 상자·출입구 앞 통과·끝 도크)을 그대로 받는다.
+/// 도달성 탐색은 카탈로그 이동 장치(견인 광선)를 테마와 무관하게 쓴다(2차에 광자 다리는 지웠다). 옛 광학 테마의 광학 크레인(광학 이동 경로) 특례는 지웠다.
 /// </summary>
 public static partial class DungeonTemplateValidation
 {
@@ -522,6 +526,9 @@ public static partial class DungeonTemplateValidation
             if (spawn?.prefab == null || NotSolidAtStart(WavePrefabVisuals.DungeonFacilityName(spawn.prefab))) continue;
             var cells = new HashSet<Vector2Int>();
             SolidCells(spawn.prefab, spawn.spawnPosition + mapOffset, spawn.rotationSteps, cells);
+            // 2026-12-02: 길이 설정형 Prop(컨베이어 conveyorLength 등)은 실행 때 충돌 상자를 설정 길이만큼 늘린다(PropConveyor) — Prefab의 고정 상자(기본 길이)만 세면
+            // 늘어난 칸 위가 '받침 없음'이 되어 생성 구역·서는 칸을 잘못 알린다(CombatHorizontalTunnel 생성 구역 오탐). Rules6·빌더와 같은 늘어난 칸으로 센다.
+            StretchedCells(spawn, mapOffset, cells, propSurfaces);
             if (cells.Count > 0) propSolids[i] = cells;
             SolidCells(spawn.prefab, spawn.spawnPosition + mapOffset, spawn.rotationSteps, propSurfaces, OneWayLayer());
         }
@@ -661,7 +668,8 @@ public static partial class DungeonTemplateValidation
         var floorSegments = AmpleSegments(stands, floors, region);
 
         // ── 4차 크레인(규칙 v4-3): 수·경로 쓸기 상자·실내·출입구 앞 통과·전투 구간(넉넉한 바닥 구간)·고정 크레인 사슬. 돌려주는 값 = 크레인 차지 칸 + 경로 쓸기 칸(빌더 craneCells) ──
-        var craneCells = CheckCranes(template, facilities, doors, region, stands, floorSegments, Hard, PropAt, solids, Error, Warn, Firm);
+        //    연구소(Lab 테마): 크레인 1개 이상 규칙 대신 경로 크레인·이동 장치 규칙(L1 — DungeonTemplateValidation.RulesLab.cs)을 쓴다(경로 크레인 자체의 경로 규칙은 그대로).
+        var craneCells = CheckCranes(template, facilities, doors, region, stands, floorSegments, Hard, PropAt, solids, Error, Warn, Firm, IsLabTheme(options));
 
         // ── 자리 표식 ↔ 크레인 차지 칸·경로 쓸기 칸(빌더와 같은 칸 기준 — 생성 구역과의 겹침은 CheckZones가 본다) ──
         foreach (var slot in slots)
@@ -789,7 +797,8 @@ public static partial class DungeonTemplateValidation
     // 돌려주는 값 = 크레인 칸(칸 → 크레인 이름): 크레인마다 차지 칸(집 발 x − 1 ~ x, 발 ~ 발 + 3) + 경로 크레인의 0.5칸 경로 표본마다 쓸기 칸(발 ~ 발 + 4칸, 폭 2칸).
     // 통합 4차 검토 반영: 빌더 InspectV4의 craneCells와 같은 칸 정의(목표/출구 자리·생성 구역 겹침 검사용 — 맞닿은 면은 겹침이 아니다).
     private static Dictionary<Vector2Int, string> CheckCranes(DungeonRoomTemplateSO template, List<Facility> facilities, List<DungeonDoorSocket> doors, HashSet<Vector2Int> region,
-        List<Vector2Int> stands, List<(int y, int x0, int x1)> floorSegments, Func<Vector2Int, bool> hard, Func<Vector2Int, string> propAt, HashSet<Vector2Int> solids, Action<string> error, Action<string> warn, Action<string> firm)
+        List<Vector2Int> stands, List<(int y, int x0, int x1)> floorSegments, Func<Vector2Int, bool> hard, Func<Vector2Int, string> propAt, HashSet<Vector2Int> solids, Action<string> error, Action<string> warn, Action<string> firm,
+        bool mobilityRule = false)
     {
         var craneCells = new Dictionary<Vector2Int, string>();
         var cranes = facilities.Where(f => f.kind == Hook || f.kind == Anchor).ToList();
@@ -800,10 +809,10 @@ public static partial class DungeonTemplateValidation
                 firm($"NoCrane 꼬리표는 휴식 방·{string.Join("·", DungeonTemplateMeta.NoCraneAllowedNames)}만 씁니다(빌더·정적 검사기는 오류).");
             if (cranes.Count > 0) warn($"NoCrane 꼬리표인데 크레인이 {cranes.Count}개 있습니다.");
         }
-        // 수: 템플릿마다 1개 이상(큰 방 오류 · 작은 방 경고), 예외 꼬리표 NoCrane.
+        // 수: 템플릿마다 1개 이상(큰 방 오류 · 작은 방 경고), 예외 꼬리표 NoCrane. 연구소(mobilityRule)는 이동 장치 규칙(L1)이 대신 본다.
         if (cranes.Count == 0)
         {
-            if (!DungeonTemplateMeta.HasNoCraneTag(template))
+            if (!mobilityRule && !DungeonTemplateMeta.HasNoCraneTag(template))
             {
                 string message = $"크레인(경로·고정)이 없습니다. 템플릿마다 1개 이상 둡니다(템플릿 규칙 v4-3 — 예외 꼬리표 NoCrane: 휴식 방·{string.Join("·", DungeonTemplateMeta.NoCraneAllowedNames)}).";
                 if (template.sizeClass == DungeonRoomSize.Large) error(message); else warn(message + "(작은 방이라 경고)");
@@ -836,14 +845,12 @@ public static partial class DungeonTemplateValidation
                 for (int y = Mathf.RoundToInt(home.y); y < Mathf.RoundToInt(home.y) + DungeonCranePaths.Size.y; y++) craneCells.TryAdd(new Vector2Int(x, y), f.label);
             if (f.kind == Hook)
             {
-                bool optical = DungeonCranePaths.IsOpticalCrane(f.spawn.prefab);
-                var route = DungeonCranePaths.Route(f.spawn.prefab, feet);
-                float length = DungeonCranePaths.Length(route);
+                float length = DungeonCranePaths.Length(feet);
                 if (length < .5f) { error($"{f.label}: 경로 크레인의 경로 길이가 {length:0.#}칸입니다. 점 1을 집과 다른 곳에 두세요(배치 설정 {DungeonCranePaths.CountKey}·{DungeonCranePaths.PointXKey(1)}·{DungeonCranePaths.PointYKey(1)})."); }
                 // 쓸기 상자: 0.5칸 경로 표본(빌더 PolylineSamples)마다 쓸기 칸(빌더 SweepCells — 발 ~ 발 + 4칸, 폭 2칸)이 고체 지형·고체 Prop과 겹치면 안 된다(OneWay 통과 허용).
                 // 통합 4차 검토 반영: 표본 간격·칸 경계를 빌더와 같게 맞췄다(전에는 0.25칸 표본 + 0.08 여유라 대각선 구간에서 판정이 갈릴 수 있었다).
                 Vector2Int? blocked = null; int blockedSegment = -1;
-                for (int i = 0; !optical && i + 1 < feet.Count && blocked == null; i++)
+                for (int i = 0; i + 1 < feet.Count && blocked == null; i++)
                 {
                     int samples = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(feet[i], feet[i + 1]) / CranePathSampleStep));
                     for (int k = i == 0 ? 0 : 1; k <= samples && blocked == null; k++)
@@ -858,27 +865,16 @@ public static partial class DungeonTemplateValidation
                     if (Vector2.Distance(feet[i], feet[i - 1]) < .001f) { error($"{f.label}: 경로 점 {i}가 앞 점과 같은 자리입니다(빌더와 같은 오류)."); break; }
                 // 집·끝점·꺾이는 점에 매달린 몸(빌더 BodyCells — 발 기준 폭 1.5 · 높이 1.5칸)이 모두 실내 빈 칸 안이어야 한다(빌더와 같은 범위 — 집 점도 본다).
                 if (region != null)
-                    for (int i = 0; i < feet.Count; i += optical ? Mathf.Max(1, feet.Count - 1) : 1)
+                    for (int i = 0; i < feet.Count; i++)
                     {
-                        if (BodyCells(feet[i]).All(cell => region.Contains(cell) && (!optical || !hard(cell)))) continue;
+                        if (BodyCells(feet[i]).All(region.Contains)) continue;
                         error($"{f.label}: 경로 점 {i}의 발 ({feet[i].x:0.#}, {feet[i].y:0.#})에 매달린 몸(1.5칸)이 실내 밖입니다. 끝점·꺾이는 점은 실내 안에 둡니다.");
                         break;
                     }
                 // 경로 표본: 빌더 PolylineSamples와 같은 0.5칸 간격(첫 점 + 구간마다 끝 포함). 출입구 통과·바닥 구간 통과·쓸기 칸을 모두 이 표본으로 센다.
-                var samplesOnPath = PathSamples(route);
-                if (optical && template.TryGetCellBounds(out var roomBox))
-                {
-                    var wall = DungeonRoomTemplateSO.WallThickness;
-                    var interior = new RectInt(roomBox.xMin + wall, roomBox.yMin + wall, roomBox.width - 2 * wall, roomBox.height - 2 * wall);
-                    var shapeSize = DungeonShapes.Size(template.shape);
-                    bool Inside(Vector2Int cell) => interior.Contains(cell) && DungeonShapes.Contains(template.shape, new Vector2Int(
-                        (cell.x - interior.xMin) * shapeSize.x / interior.width, (cell.y - interior.yMin) * shapeSize.y / interior.height));
-                    if (samplesOnPath.Any(p => BodyCells(p).Any(cell => !Inside(cell))))
-                        error(f.label + ": 광학 이동 경로는 방 외벽 밖을 통과할 수 없습니다.");
-                }
-                var clearancePoints = optical ? (IEnumerable<Vector2>)new[] { feet[0], feet[feet.Count - 1] } : samplesOnPath;
-                foreach (var p in clearancePoints)
-                    foreach (var cell in optical ? BodyCells(p) : SweepCells(p)) craneCells.TryAdd(cell, f.label);
+                var samplesOnPath = PathSamples(feet);
+                foreach (var p in samplesOnPath)
+                    foreach (var cell in SweepCells(p)) craneCells.TryAdd(cell, f.label);
                 // 출입구 앞 통과(빌더와 같은 판정): 표본 발이 어느 출입구의 서는 자리 x ± CraneDoorReach(1.5), 바닥 ~ 바닥 + CraneDoorRise 안을 지나야 한다.
                 var passed = doors.Where(d => samplesOnPath.Any(p => Mathf.Abs(p.x - DoorStandX(d)) <= CraneDoorReach && p.y >= d.floorY && p.y <= d.floorY + CraneDoorRise)).ToList();
                 if (doors.Count > 0 && passed.Count == 0)
@@ -1173,6 +1169,19 @@ public static partial class DungeonTemplateValidation
 
     // Prop의 고체 칸: Platform 레이어의 트리거 아닌 BoxCollider2D를 Prefab 루트 기준으로 모아 회전·배치한 뒤 맞닿은 면(BodyMargin)을 빼고 센다.
     // 4차: layer를 주면 그 레이어(예: OneWay Prop 윗면 TransparentPlatform)의 칸을 센다. 음수면 아무것도 넣지 않는다.
+    // 길이 설정형 카탈로그 Prop(lengthKey)의 늘어난 차지 칸(WavePrefabVisuals.OccupiedCells — 회전 0·180°만 늘어남): 충돌 Solid면 모든 칸을 고체로, OneWay면 윗줄을 발판 윗면으로 더한다.
+    // 카탈로그에 없거나 길이 키가 없는 Prop은 그대로(Prefab 충돌 상자만 센다).
+    private static void StretchedCells(WaveSpawnInfo spawn, Vector2 offset, HashSet<Vector2Int> solid, HashSet<Vector2Int> surfaces)
+    {
+        var entry = DungeonPropCatalogSO.Lookup(spawn.prefab);
+        if (entry == null || !entry.HasLength) return;
+        var area = WavePrefabVisuals.OccupiedCells(spawn.prefab, spawn.spawnPosition + offset, spawn.rotationSteps, spawn.deviceSettings);
+        if (entry.collision == DungeonPropCatalogSO.Collision.Solid)
+            foreach (var c in area.allPositionsWithin) solid.Add(c);
+        else if (entry.collision == DungeonPropCatalogSO.Collision.OneWay)
+            for (int x = area.xMin; x < area.xMax; x++) surfaces.Add(new Vector2Int(x, area.yMax - 1));
+    }
+
     private static void SolidCells(GameObject prefab, Vector2 root, int rotationSteps, HashSet<Vector2Int> into, int layer = int.MinValue)
     {
         if (layer == int.MinValue)

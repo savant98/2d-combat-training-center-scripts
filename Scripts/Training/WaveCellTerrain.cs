@@ -1444,7 +1444,7 @@ public sealed class WaveCellTerrain : MonoBehaviour
         // Wave 전환 중에는 미리 넓혀 둔 배경·통창을 줄이지 않는다(끼우기가 먼저 끝나도 뒤이어 빠질 벽 뒤에 배경이 있어야 한다).
         // 전환이 끝나면 Prepare가 한 번 더 불러 실제 공간에 맞춘다.
         // 사방 3칸 외벽 방은 셀 외접도 범위를 정하므로, 공간이 같아도 셀 외접이나 Wave 종류가 바뀌면 다시 맞춘다(일반 Wave는 기존 조건 그대로).
-        var cells = borderFrame ? SolidBox() : default;
+        var cells = borderFrame ? SolidBoxAround(bounds) : default;
         bool cameraChanged = !ConnectedBounds.HasValue || ConnectedBounds.Value != bounds
             || borderFrame != cameraFrameDungeon || (borderFrame && !cells.Equals(cameraCells));
         if (cameraChanged) SetCameraBounds(bounds, resetting || immediateCamera || !ConnectedBounds.HasValue, borderFrame, cells);
@@ -1528,6 +1528,27 @@ public sealed class WaveCellTerrain : MonoBehaviour
     /// </summary>
     public static int FrameWaveIndex(int current, int count, bool resetting)
         => resetting || count <= 0 ? 0 : Mathf.Clamp(current, 0, count - 1);
+    // 연구소 상시 서버 홀(2026-11-30): 켜진 칸에 멀리 떨어진 묶음(원점 서버 홀 ↔ 원격 방)이 함께 있으면 지금 연결 공간 근처(±SolidBoxReach)의 칸만으로
+    // 외접을 구한다. 한 방만 켜진 기존 던전은 모든 칸이 근처라 SolidBox() 그대로다(결과 불변).
+    private const int SolidBoxReach = 24;
+    private RectInt SolidBoxAround(Rect space)
+    {
+        var box = SolidBox();
+        if (box.width <= 0 || box.height <= 0) return box;
+        int xMin = Mathf.FloorToInt(space.xMin) - SolidBoxReach, yMin = Mathf.FloorToInt(space.yMin) - SolidBoxReach;
+        int xMax = Mathf.CeilToInt(space.xMax) + SolidBoxReach, yMax = Mathf.CeilToInt(space.yMax) + SolidBoxReach;
+        if (box.xMin >= xMin && box.yMin >= yMin && box.xMax <= xMax && box.yMax <= yMax) return box;
+        int nxMin = int.MaxValue, nyMin = int.MaxValue, nxMax = int.MinValue, nyMax = int.MinValue;
+        foreach (var cell in roomSolids)
+        {
+            if (cell.x < xMin || cell.x >= xMax || cell.y < yMin || cell.y >= yMax) continue;
+            if (cell.x < nxMin) nxMin = cell.x;
+            if (cell.x > nxMax) nxMax = cell.x;
+            if (cell.y < nyMin) nyMin = cell.y;
+            if (cell.y > nyMax) nyMax = cell.y;
+        }
+        return nxMin == int.MaxValue ? default : new RectInt(nxMin, nyMin, nxMax - nxMin + 1, nyMax - nyMin + 1);
+    }
     // 켜진 Platform 칸(roomSolids)의 외접 사각형(방 좌표). 같은 집합이면 지난 값을 쓴다.
     private RectInt SolidBox()
     {
