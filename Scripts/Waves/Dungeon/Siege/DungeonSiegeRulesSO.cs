@@ -37,24 +37,39 @@ public sealed class DungeonSiegeRulesSO : ScriptableObject
     public float[] raidIntervals = { 225f, 204f, 180f, 156f, 135f }; // 9차(2026-12-03 사용자 — '서버실 침입 주기를 지금의 3배로'): 75·68·60·52·45초의 3배
     [Tooltip("난이도 단계(0~4)별 습격대 크기(단위).")]
     public float[] raidUnits = { 3f, 4f, 5f, 6.5f, 8f };
-    [Tooltip("홀에 동시에 살아 있을 수 있는 습격 적 단위 상한(넘으면 새 습격대를 줄인다).")]
-    [Min(1f)] public float maxAliveUnits = 12f;
+    [Tooltip("안전 상한: 홀에 살아 있는 습격 적 단위가 이 값 이상이면 다음 생성을 미룬다(처치되면 이어서 나온다). "
+        + "2026-12-04 사용자 — 이전 습격대가 남아 있어도 다음 습격 카운트는 진행되고 습격대도 줄이지 않고 나온다(예전에는 남은 단위만큼 새 습격대를 줄였다).")]
+    [Min(1f)] public float maxAliveUnits = 40f;
     [Tooltip("습격대 묶음 사이 최소 간격(초). 묶음 안(Swarmer 3마리)은 0.08초 간격으로 함께 나온다.")]
     [Min(0f)] public float spawnSpacing = .35f;
-    [Tooltip("켜면 습격대 묶음을 습격 시작부터 다음 예고 전까지(습격 간격 − 예고 시간) 같은 간격으로 나눠 낸다 — 묶음 n개면 그 시간/n초마다 하나, 첫 묶음은 습격 시작에"
-        + "(10차 2026-12-03 사용자 — '한꺼번에 많이 나와서 갑자기 어려워지는 구간'). 끄면 습격 시작에 spawnSpacing 간격으로 몰아 낸다.")]
+    [Tooltip("켜면 1배 기준으로 습격 시작부터 다음 습격 lastSpawnLead초 전까지 묶음을 나눠 낸다. 끄면 습격 시작부터 spawnSpacing 간격으로 낸다.")]
     public bool spreadUntilNextWarning = true;
-    [Tooltip("습격 적 목록.")]
+    [Tooltip("생성 속도 1배 기준으로 마지막 묶음부터 다음 습격 시작까지 남기는 시간(초).")]
+    [Min(0f)] public float lastSpawnLead = 20f;
+    [Tooltip("습격 중 적 생성 속도. 첫 묶음 이후의 생성 대기 시간을 이 값으로 나눈다.")]
+    [Min(1f)] public float spawnRateMultiplier = 1f;
+
+    [Header("습격 적 테이블")]
+    [Tooltip("켜면 습격 적의 종·단계별 가중치·공중 여부·단위·묶음 수를 던전 동적 구성 규칙에서 가져온다. 보장 습격 적과 같은 Prefab은 가중치 추첨에서 뺀다.")]
+    public bool rosterFromEncounter = true;
+    [Tooltip("습격 적 목록(rosterFromEncounter를 끄거나 던전에 동적 구성 규칙이 없을 때만 쓴다).")]
     public Raider[] roster = Array.Empty<Raider>();
+    [Tooltip("난이도 단계가 guaranteedFromTier 이상이면 습격마다 정확히 guaranteedCount마리 넣는 적(2026-12-04 사용자 — '상급 이상부터 Aegis 한 마리'). "
+        + "습격대 크기 예산에 포함되고 습격 첫 묶음으로 나온다. 단위·공중 여부는 동적 구성 규칙에 같은 Prefab이 있으면 그 값을 쓴다. 가중치는 쓰지 않는다.")]
+    public Raider guaranteedRaider = new Raider { units = 3f, flying = true };
+    [Tooltip("보장 습격 적이 나오기 시작하는 난이도 단계(0 입문 ~ 4 특급, 3 = 상급).")]
+    [Range(0, 4)] public int guaranteedFromTier = 3;
+    [Tooltip("습격마다 넣는 보장 습격 적 수.")]
+    [Min(0)] public int guaranteedCount = 1;
 
     [Header("서버")]
-    [Tooltip("서버 쉴드 최대치(2026-12-02 사용자 요청으로 1300의 2.5배).")]
+    [Tooltip("서버 쉴드 최대치.")]
     [Min(1f)] public float shieldMax = 3250f;
     [Tooltip("마지막 피해 뒤 쉴드 재생이 시작되기까지(초).")]
     [Min(0f)] public float shieldRegenDelay = 4f;
     [Tooltip("쉴드 재생 속도(초당).")]
     [Min(0f)] public float shieldRegenRate = 40f;
-    [Tooltip("서버 본체 체력 최대치(재생 없음, 2026-12-02 사용자 요청으로 2000의 2.5배).")]
+    [Tooltip("서버 본체 체력 최대치(재생 없음).")]
     [Min(1f)] public float healthMax = 5000f;
     [Tooltip("본체가 이 비율 이하로 내려가면 위험 경보.")]
     [Range(0f, 1f)] public float criticalRatio = .35f;

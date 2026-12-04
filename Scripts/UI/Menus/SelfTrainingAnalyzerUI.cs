@@ -86,6 +86,8 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
         {
             promptCanvas = interactionPrompt.GetComponent<Canvas>();
             InputBindingHint.Bind(interactionPrompt.transform, "Prompt", "{Interact}  전투 분석기");
+            // 근접 키 안내도 다른 상호작용 표지와 같은 키캡으로 현재 키를 보여 준다(2026-12-04 — 옛 ↑ Sprite 대신, 방향키는 화살표 도형).
+            WorldInteractionBindingHint.Bind(interactionPrompt);
         }
         InputBindingHint.Bind(hintText, "{MenuDirections} 선택 · {Confirm} 확인 · {Cancel} 닫기 · 마우스 휠로 피해 내역 탐색");
     }
@@ -262,7 +264,7 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
         if (maximumText != null) maximumText.text = Number(stats.MaximumHit);
         if (summaryText != null) summaryText.text = "측정 시간  " + Number(stats.Duration) + "초     최고 DPS  " + Number(stats.PeakDps) + "     적중  " + stats.HitCount + "회";
         if (startLabel != null) startLabel.text = busy ? "측정 취소" : controller.Phase == SelfTrainingPhase.Results ? "다시 분석 시작" : "전투 분석 시작";
-        if (timeFill != null) timeFill.fillAmount = controller.Phase == SelfTrainingPhase.Measuring ? Mathf.Clamp01(controller.Elapsed / 10f)
+        if (timeFill != null) timeFill.fillAmount = controller.Phase == SelfTrainingPhase.Measuring ? Mathf.Clamp01(controller.Elapsed / SelfTrainingController.MeasurementSeconds)
             : controller.Phase == SelfTrainingPhase.Results ? 1f : 0f;
         if (shieldToggle != null)
         {

@@ -12,6 +12,7 @@ using UnityEngine.InputSystem;
 //   서 있던 높이보다 fallLookDepth 넘게 떨어지면 낙하 속도에 따라 아래를 보이고, 떨어지거나 빠르게 오를 때는 속도만큼 앞세워 바짝 따라간다.
 // - 가로: 몸이 데드존(deadZoneX) 안에서 움직이면 카메라 기준점이 움직이지 않는다. 움직이는 동안 그 방향으로 moveLead만큼 천천히 앞세운다.
 // - 멈춰 서서 ↑·↓를 lookDelay 넘게 누르면 위·아래를 더 본다. 추적 지연은 maxLag를 넘지 않고, 순간이동은 OnTargetObjectWarped로 함께 옮긴다.
+// - 세로 고정(LockedBottomY — 던전 방 템플릿 lockCameraY를 켠 방): 높이를 고정값으로 둔다(가로는 그대로).
 // 설정은 CameraFramingSO(Resources/Camera/CameraFraming).
 [DisallowMultipleComponent]
 [AddComponentMenu("Cinemachine/Procedural/Extensions/Player Camera Framing")]
@@ -22,8 +23,8 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     {
         public int frame;
         public float weight;
-        public bool grounded, settled, dropping, rising;
-        public float referenceY, frameY, lead, look, anchorX, feedX;
+        public bool grounded, settled, dropping, rising, lockedY;
+        public float referenceY, frameY, lead, look, anchorX, feedX, ortho;
         public Vector2 aim, target, framed, bodyVelocity, output;
     }
 
@@ -37,10 +38,18 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     /// <summary>Play 중 비교용 켜기·끄기(저장하지 않는다). null이면 설정 에셋의 framingEnabled를 따른다.</summary>
     public static bool? RuntimeOverride { get; set; }
 
+    /// <summary>
+    /// 세로 고정(던전 방 템플릿 lockCameraY — 2026-12-04 전투훈련 Wave 2 Stomper 보스방): 값이 있으면 Player를 따르는 동안 화면 아랫변을 이 월드 높이에 둔다
+    /// (카메라 중심 = 값 + 직교 크기 — 둘러보기·점프 창·낙하 앞세우기 무시). 크레인에 매달려도 바닥의 보스가 화면에 남는다. 가로 프레이밍은 그대로.
+    /// DungeonManager가 방에 들어갈 때 켜고 나갈 때 끈다.
+    /// </summary>
+    public static float? LockedBottomY { get; set; }
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
     {
         RuntimeOverride = null;
+        LockedBottomY = null;
         lastState = default;
     }
 
@@ -73,7 +82,8 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         base.OnTargetObjectWarped(vcam, target, positionDelta);
         if (!hasState) return;
         Vector2 d = positionDelta;
-        current += d;
+        // 세로 고정 중에는 화면 높이를 옮기지 않는다(기준 높이는 몸을 따라간다 — 고정이 풀리면 그 자리에서 이어서 맞춘다).
+        current += LockedBottomY.HasValue ? new Vector2(d.x, 0f) : d;
         lastBody += d;
         anchorX += d.x;
         referenceY += d.y;
@@ -208,13 +218,16 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         else aim = Vector2.SmoothDamp(aim, aimGoal, ref aimVelocity, .35f, Mathf.Infinity, dt);
 
         // 4) 목표와 추적. 걷는 속도는 거른 값만큼 앞세워 추적 지연을 없애고, 서 있던 높이 아래로 떨어지거나 빠르게 오를 때는 세로도 앞세워 바짝 따라간다.
-        bool fastY = rising || (!settled && v.y < 0f && body.y < groundY - .2f * scale);
+        bool lockedY = LockedBottomY.HasValue;
+        bool fastY = !lockedY && (rising || (!settled && v.y < 0f && body.y < groundY - .2f * scale));
         Vector2 maxLag = settings.maxLag * scale;
         float feedX = Mathf.Clamp(feedVelocity.x * settings.smoothTimeX, -maxLag.x * .5f, maxLag.x * .5f) * sustainWeight;
         float feedY = fastY ? Mathf.Clamp(v.y * settings.fastSmoothTimeY, -maxLag.y, maxLag.y) : 0f;
         var target = new Vector2(anchorX + offset.x + lead + aim.x + feedX, referenceY + offset.y + frameY + look + aim.y + feedY);
         // 서 있을 때는 발밑 minRowsBelowFeet칸이 늘 화면에 남게 카메라를 그보다 위로 올리지 않는다(위 보기·마우스 조준 선행 포함).
         if (settled) target.y = Mathf.Min(target.y, body.y - halfHeight + ortho - settings.minRowsBelowFeet * scale);
+        // 방 세로 고정: 높이는 고정값(화면 아랫변 = LockedBottomY). Confiner 경계 보정은 아래 HardLimit·Confiner2D가 그대로 맡는다.
+        if (lockedY) target.y = LockedBottomY.Value + ortho;
         if (cut)
         {
             current = target;
@@ -233,8 +246,8 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         state.RawPosition = Place(output);
         lastState = new State
         {
-            frame = frame, weight = weight, grounded = grounded, settled = settled, dropping = dropping, rising = rising,
-            referenceY = referenceY, frameY = frameY, lead = lead, look = look, anchorX = anchorX, feedX = feedX, aim = aim, target = target,
+            frame = frame, weight = weight, grounded = grounded, settled = settled, dropping = dropping, rising = rising, lockedY = lockedY,
+            referenceY = referenceY, frameY = frameY, lead = lead, look = look, anchorX = anchorX, feedX = feedX, ortho = ortho, aim = aim, target = target,
             framed = state.RawPosition, bodyVelocity = bodyVelocity, output = output,
         };
     }

@@ -143,6 +143,11 @@ public sealed class PropExitGate : MonoBehaviour, IDungeonPropPart, IDungeonExit
     /// <summary>문짝 열림(0 닫힘 ~ 1 열림, 검사용).</summary>
     public float LeafOpen => Ease(leafT);
     public bool Sequencing => phase != Phase.Idle;
+    /// <summary>
+    /// 해금 연출의 첫 지연(revealDelay)에서 기다리게 한다(2026-12-04 — 연구소 서버 문: 코어가 올라와 결합하고 하우징이 열린 뒤에 볼트·봉인·문짝이 이어지게
+    /// LabServerGate가 켜고 끈다). 켜져 있는 동안 지연 시간이 흐르지 않는다. 대여·비활성화 때 꺼진다.
+    /// </summary>
+    public bool HoldSequence { get; set; }
     /// <summary>연출 단계 기록('bolt0'·'seal'·'leaves'·'open', 시각 = Time.time). 대여마다 비운다(검사용).</summary>
     public IReadOnlyList<(string label, float time)> PhaseLog => phaseLog;
     public int Impulses { get; private set; }
@@ -216,6 +221,7 @@ public sealed class PropExitGate : MonoBehaviour, IDungeonPropPart, IDungeonExit
     {
         // 풀 반환·방 거둠: 진행 중인 연출은 끝난 모습으로, 흡입 중이면 구속·바쁨을 푼다(실패 시 해제). 코루틴은 비활성화로 이미 멈췄다.
         entering = null;
+        HoldSequence = false;
         if (phase != Phase.Idle) FinishSequence();
         // 6차: 닫힘·도착 움직임도 끝난 모습으로 둔다.
         if (motion != Motion.None) FinishMotion();
@@ -233,6 +239,7 @@ public sealed class PropExitGate : MonoBehaviour, IDungeonPropPart, IDungeonExit
         RoomId = -1;
         state = State.Locked;
         phase = Phase.Idle;
+        HoldSequence = false;
         phaseLog.Clear();
         Impulses = 0;
         LastImpulse = 0f;
@@ -384,6 +391,7 @@ public sealed class PropExitGate : MonoBehaviour, IDungeonPropPart, IDungeonExit
         switch (phase)
         {
             case Phase.Delay:
+                if (HoldSequence) break;
                 phaseTime += dt;
                 if (phaseTime < revealDelay) break;
                 phase = Phase.Bolts;

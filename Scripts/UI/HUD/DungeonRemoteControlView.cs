@@ -8,7 +8,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 연구소 3차(2026-12-01, optical-lab DESIGN_V3 §3.3·§6) 원격 조종 화면 — 원격 콘솔(또는 서버 홀·일반 방 방어 장치 직접 조종)로 게틀링·레이저포를 다루는 동안 보인다.
-/// 계약 <see cref="IDungeonRemoteDefenseSource"/>(DungeonManager)만 읽고 취소(ESC)로 EndRemote를 부른다. 서버 막대는 같은 원본의 <see cref="IDungeonServerSource"/>를 읽는다.
+/// 계약 <see cref="IDungeonRemoteDefenseSource"/>(DungeonManager)만 읽고 ESC로 EndRemote를 부른다(점프 키 나가기는 세션 — DungeonManager.Remote — 이 직접 읽는다).
+/// 서버 판은 같은 원본의 <see cref="IDungeonServerSource"/>를 매 프레임 읽는다.
 /// - 생성·연결: <see cref="Spawn"/>(Resources/UI/DungeonRemoteControl → 암전 바로 앞 자리 — DungeonRoomStatus가 원본을 받을 때 한 번 부른다) → <see cref="Bind"/>.
 /// - 보임: RemoteActive가 켜지면 0.14초에 걸쳐 켜고 UIManager 입력 층(Gameplay)을 올린다. 세션이 따로 PushGameplayBlock을 하므로 이 층은 ESC가 일시정지 메뉴로
 ///   새지 않게 막는 용도다. 열린 동안 DungeonHudGate.RemoteViewOpen = true(던전 HUD 숨김 — 서버 경보 띠는 계속 보임). 꺼지면 층을 내리고 0.1초에 끈다(영상은 바로 끔).
@@ -28,13 +29,21 @@ using UnityEngine.UI;
 ///   · 레이저포: HEAT 막대 + '과열 %'(70% 이상이면 막대·값 앰버 경고), 상태 'READY'/'CHARGING'(충전은 조준점 호로도 보인다).
 ///     과열 잠금이면 막대가 남은 잠금(1 → 0)으로 줄고(빨강) 상태 '과열'(빨강), 값은 비운다.
 ///   머리줄('REMOTE LINK'·'LOCAL CONTROL')·영문 장치 코드·장치 번호('1/2')·레이저 CHARGE 막대·'장치 전환' 안내는 지웠다(장치 이름이 층까지 알려 주고, 콘솔은 장치 하나에 묶인다).
-///   키 안내(실제 키 이름 — InputBindingDisplay): 키보드 프로필 '[방향키] 조준  [X] 발사  [ESC] 종료', 마우스 조준 프로필(InputManager.MouseAim)
-///   '[마우스] 조준  [좌클릭] 발사  [ESC] 종료'. 글꼴(정적 아틀라스)에 없는 글자가 섞인 키 이름은 낱말(방향키·공격)로 대신한다.
-///   서버 판: SHIELD·CORE 막대와 값(ServerChanged 때만 다시 씀).
+///   키 안내(실제 키 이름 — InputBindingDisplay): 2026-12-04 사용자('공격 키로 공격, 점프 키로 취소')로 나가기 키를 점프 키로 바꿨다 —
+///   키보드 프로필 '[방향키] 조준  [X] 발사  [Z] 나가기', 마우스 조준 프로필(InputManager.MouseAim) '[마우스] 조준  [좌클릭] 발사  [SPACE] 나가기'.
+///   글꼴(정적 아틀라스)에 없는 글자가 섞인 키 이름은 낱말(방향키·공격·점프)로 대신하고, 점프 키가 없으면(미할당) ESC를 안내한다.
+///   서버 판(2026-12-04 사용자 — '서버실 상태는 숫자 대신 아이콘으로, 한국어로'): HUD 서버 판과 같은 줄 그리기(<see cref="DungeonServerStatusRows"/>)로
+///   방패·서버 아이콘 + 칸 막대, 습격 줄(고리 타이머·경고 삼각·체크 + 습격 적 표지·남은 방 점) + 상태 낱말. 숫자 글자 없음, 매 프레임 정수 비교로 바뀐 것만 다시 그린다.
+/// - 2026-12-04 사용자('원격 방어 시설을 이용할 때 CCTV 화면처럼(화면 효과 포함)'): 원격일 때만 Feed 자식 CCTV 효과(Cctv)를 켠다 — 영상 색감(RawImage 곱 videoTint)·
+///   색감 막·주사선·가장자리 어둡게(DungeonRemoteControlGraphic CctvScreen)·흐르는 잡음(실행 중 만든 64×64 잡음, uvRect를 noiseStep마다 옮김)·위에서 아래로 흐르는
+///   간섭 띠(Interference)·깜박이는 REC 빨간 점·카메라 이름 'CAM-01 서버실'·시각(켤 때의 벽시계 + 흐른 실제 시간, 초가 바뀔 때만 글자).
+///   Feed는 실행 중 UI Canvas 맨 아래에 깔리므로 조준점·장치 판·키 안내·서버 판·Player HUD는 효과 위에 또렷하게 그려진다. 직접 조종이면 효과를 끈다(게임 화면 그대로).
 /// - 7차(2026-12-02 사용자 — 전격 수류탄 방어 시설 삭제): 장치 종류 값 2는 삭제된 종류라 이름이 빈 칸이고 계기·상태를 숨긴다(값 3·4 — 방어막 재생성·서버 회복 — 는 그대로).
 /// - 종료 입력: 이번 프레임 ESC(Player.Escape 또는 키보드 Esc)면 EndRemote. UIManager 메뉴 취소(UI.Cancel)는 지금 키 설정에서 공격 키 X와 겹치므로, 취소가 들어와도
 ///   ESC가 아니고 그 취소 컨트롤이 공격 키에도 묶여 있으면 무시한다(공격 키를 바꿔 겹치지 않게 되면 취소 키도 허용 — 사용자 결정).
 ///   방향키 반복이 UIManager 입력 잠금을 이어 걸어 ESC가 삼켜질 수 있어 이 화면이 맨 위 입력이면 ESC를 직접도 읽는다(같은 프레임에 두 번 부르지 않는다).
+///   2026-12-04: 점프 키(Z — 메뉴 확인과 같은 키)는 세션(DungeonManager.Remote.TickRemote)이 읽어 끝낸다. 이 화면의 메뉴 확인(OnConfirm)은 아무것도 하지 않으므로
+///   같은 Z가 두 번 처리되지 않는다.
 /// - 할당 0(보이는 동안): 글자는 보이는 값이 바뀔 때만 StringBuilder → TMP SetText, 막대는 칸 수·색이 바뀔 때만 다시 그린다.
 ///   장치 이름은 장치 종류가 바뀌거나 RemoteChanged가 올 때만 읽는다. 키 안내는 열 때·키 설정이 바뀔 때만 만든다.
 /// Prefab은 tools/Unity/DungeonRemoteControlSetup.cs가 만든다.
@@ -85,12 +94,22 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
 
     [Header("위 오른쪽 서버 판")]
     [SerializeField] private RectTransform serverRoot;
-    [SerializeField] private TMP_Text shieldLabel;
-    [SerializeField] private DungeonTerminalGaugeGraphic shieldBar;
-    [SerializeField] private TMP_Text shieldValue;
-    [SerializeField] private TMP_Text coreLabel;
-    [SerializeField] private DungeonTerminalGaugeGraphic coreBar;
-    [SerializeField] private TMP_Text coreValue;
+    [Tooltip("2026-12-04: 서버 상태 줄(방어막·본체·습격 — HUD 서버 판과 같은 그리기, 숫자 없음)")]
+    [SerializeField] private DungeonServerStatusRows serverRows = new DungeonServerStatusRows();
+
+    [Header("원격 CCTV 효과(2026-12-04 — 원격일 때만, Feed 자식)")]
+    [Tooltip("CCTV 효과 루트(Feed 자식 — 원격일 때만 켠다, Prefab에서는 꺼 둠)")]
+    [SerializeField] private GameObject cctvRoot;
+    [Tooltip("흐르는 잡음(실행 중 만든 64×64 회색 잡음 — uvRect를 noiseStep마다 옮긴다)")]
+    [SerializeField] private RawImage cctvNoise;
+    [Tooltip("색감 막·주사선·가장자리 어둡게")]
+    [SerializeField] private DungeonRemoteControlGraphic cctvScreen;
+    [Tooltip("위에서 아래로 흐르는 간섭 띠(자리만 옮긴다)")]
+    [SerializeField] private DungeonRemoteControlGraphic cctvBand;
+    [SerializeField] private DungeonTerminalGaugeGraphic recDot;
+    [SerializeField] private TMP_Text recText;
+    [SerializeField] private TMP_Text cameraText;
+    [SerializeField] private TMP_Text clockText;
 
     [Header("Text (정적 글꼴 — DungeonUiText.Glyphs 안, 공백은 여백 태그)")]
     [Tooltip("장치 이름(LabDefenseKind 정수 순서: 게틀링·레이저포·(2 삭제 — 빈 칸)·방어막 재생성·서버 회복) — RemoteDeviceLabel이 비었을 때")]
@@ -102,17 +121,21 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
     [SerializeField] private string chargingCaption = "CHARGING";
     [SerializeField] private string reloadCaption = "재장전";
     [SerializeField] private string overheatCaption = "과열";
-    [SerializeField] private string shieldCaption = "SHIELD";
-    [SerializeField] private string coreCaption = "CORE";
     [SerializeField] private string noSignalCaption = "NO SIGNAL";
-    [Tooltip("키 안내 낱말: 조준·발사·종료, 키 이름 대신 쓰는 말(방향키·마우스·공격)")]
+    [Tooltip("키 안내 낱말: 조준·발사·나가기, 키 이름 대신 쓰는 말(방향키·마우스·공격·점프)")]
     [SerializeField] private string aimCaption = "조준";
     [SerializeField] private string fireCaption = "발사";
-    [SerializeField] private string exitCaption = "종료";
+    [Tooltip("2026-12-04: 나가기(점프 키) — 옛 '종료'(ESC) 대신")]
+    [SerializeField] private string leaveCaption = "나가기";
     [SerializeField] private string arrowKeysWord = "방향키";
     [SerializeField] private string mouseWord = "마우스";
     [SerializeField] private string attackWord = "공격";
+    [Tooltip("2026-12-04: 점프 키 이름이 글꼴에 없을 때 대신 쓰는 말")]
+    [SerializeField] private string jumpWord = "점프";
     [SerializeField] private string escapeWord = "ESC";
+    [Tooltip("2026-12-04 CCTV: 녹화 표시·카메라 이름")]
+    [SerializeField] private string recCaption = "REC";
+    [SerializeField] private string cameraCaption = "CAM-01 서버실";
 
     [Header("Colors")]
     [SerializeField] private Color textColor = new Color32(244, 248, 255, 255);
@@ -120,25 +143,39 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
     [SerializeField] private Color warnColor = new Color32(255, 176, 33, 255);
     [SerializeField] private Color dangerColor = new Color32(255, 90, 60, 255);
     [SerializeField] private Color chargeColor = new Color32(63, 169, 255, 255);
-    [SerializeField] private Color shieldColor = new Color32(63, 169, 255, 255);
-    [SerializeField] private Color coreColor = new Color32(102, 246, 255, 255);
-    [SerializeField, Range(0f, 1f)] private float coreWarnAt = .5f, coreDangerAt = .25f;
     [Tooltip("9차: 게틀링 남은 탄이 탄창의 이 비율 이하면 막대·값 앰버")]
     [SerializeField, Range(0f, 1f)] private float ammoWarnAt = .25f;
     [Tooltip("9차: 레이저포 과열 게이지가 이 비율 이상이면 막대·값 앰버 경고(가득 차면 과열 잠금 — 빨강)")]
     [SerializeField, Range(0f, 1f)] private float heatWarnAt = .7f;
     [SerializeField, Range(4, 40)] private int barCells = 20;
-    [SerializeField, Range(4, 30)] private int serverCells = 14;
+    [Tooltip("2026-12-04 CCTV: 원격 영상 색감(RawImage 곱 — 붉은 기를 줄인 감시 카메라 톤)")]
+    [SerializeField] private Color videoTint = new Color(.8f, .95f, 1f, 1f);
+    [Tooltip("CCTV 잡음 알파(영상 있음·신호 없음)")]
+    [SerializeField, Range(0f, 1f)] private float noiseAlpha = .08f;
+    [SerializeField, Range(0f, 1f)] private float noSignalNoiseAlpha = .5f;
+    [Tooltip("CCTV 잡음 한 칸 크기(px)")]
+    [SerializeField, Min(1f)] private float noisePixel = 2f;
 
     [Header("Motion (실제 시간, 초)")]
     [SerializeField, Min(.01f)] private float fadeIn = .14f;
     [SerializeField, Min(.01f)] private float fadeOut = .1f;
     [SerializeField, Min(.1f)] private float linkPeriod = 1f;
+    [Tooltip("CCTV 잡음 자리를 옮기는 간격")]
+    [SerializeField, Min(.01f)] private float noiseStep = .06f;
+    [Tooltip("CCTV 간섭 띠가 위에서 아래로 한 번 지나는 시간")]
+    [SerializeField, Min(.1f)] private float bandPeriod = 3.2f;
+    [Tooltip("CCTV REC 점 깜박임 주기")]
+    [SerializeField, Min(.1f)] private float recPeriod = 1f;
 
+    private const int NoiseSize = 64;
     private IDungeonRemoteDefenseSource source;
     private IDungeonServerSource server;
-    private bool initialized, shown, pushed, endRequested, feedMoved, serverDirty = true, keysDirty = true;
-    private float alpha, clock;
+    private bool initialized, shown, pushed, endRequested, feedMoved, keysDirty = true, hadServer, cctvOn;
+    private float alpha, clock, cctvClock, noiseClock;
+    private Texture2D noiseTexture;
+    private uint noiseSeed = 2463534242u;
+    private double wallBase;
+    private int wallYear, wallMonth, wallDay, shownWallSecond = -1;
     private int shownKind = -1, statusKey = int.MinValue, endFrame = -1;
     private int amountMode = -1, amountA, amountB, amountTone = -1;
     private Canvas canvas;
@@ -174,18 +211,36 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
     /// <summary>게틀링 'FIRING' 판단을 직접 지정한다(검증용 — null이면 공격 키(Player.Attack)를 누르고 있는지).</summary>
     public bool? FiringOverride { get; set; }
     public RectTransform ServerRoot => serverRoot;
-    public DungeonTerminalGaugeGraphic ShieldBar => shieldBar;
-    public DungeonTerminalGaugeGraphic CoreBar => coreBar;
-    public TMP_Text ShieldValue => shieldValue;
-    public TMP_Text CoreValue => coreValue;
+    /// <summary>2026-12-04: 서버 상태 줄(HUD 서버 판과 같은 그리기 — 아이콘·칸 막대·고리·적 표지·상태 낱말).</summary>
+    public DungeonServerStatusRows ServerRows => serverRows;
+    public DungeonTerminalGaugeGraphic ShieldBar => serverRows.ShieldBar;
+    public DungeonTerminalGaugeGraphic CoreBar => serverRows.CoreBar;
     public int BarCells => barCells;
-    public int ServerCells => serverCells;
+    public int ServerCells => serverRows.BarCells;
     public Color TextColor => textColor;
     public Color CoolColor => coolColor;
     public Color DangerColor => dangerColor;
     public Color WarnColor => warnColor;
     public Color ChargeColor => chargeColor;
-    public Color ShieldColor => shieldColor;
+    public Color ShieldColor => serverRows.ShieldColor;
+    // 2026-12-04 원격 CCTV 효과(검증용)
+    public GameObject CctvRoot => cctvRoot;
+    /// <summary>CCTV 효과가 켜져 있는지(원격 + 보이는 동안).</summary>
+    public bool CctvOn => cctvOn;
+    public RawImage CctvNoise => cctvNoise;
+    public DungeonRemoteControlGraphic CctvScreen => cctvScreen;
+    public DungeonRemoteControlGraphic CctvBand => cctvBand;
+    public DungeonTerminalGaugeGraphic RecDot => recDot;
+    public TMP_Text RecText => recText;
+    public TMP_Text CameraText => cameraText;
+    public TMP_Text ClockText => clockText;
+    /// <summary>실행 중 만든 잡음 텍스처(편집 모드 검증은 OnDestroy가 불리지 않아 직접 지운다).</summary>
+    public Texture2D NoiseTexture => noiseTexture;
+    public Color VideoTint => videoTint;
+    public float NoiseAlpha => noiseAlpha;
+    public float NoSignalNoiseAlpha => noSignalNoiseAlpha;
+    /// <summary>CCTV 시각의 초 안 위치(0~1 — 검증이 초 경계를 피해 할당을 잰다. 시각 기준은 정수 초다).</summary>
+    public float CctvSecondPhase => Mathf.Repeat(cctvClock, 1f);
     public float AmmoWarnAt => ammoWarnAt;
     public float HeatWarnAt => heatWarnAt;
     public string NameFor(int kind) => deviceNames != null && kind >= 0 && kind < deviceNames.Length ? deviceNames[kind] : "";
@@ -237,9 +292,14 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
             noSignalText.text = DungeonUiText.Static(noSignalCaption);
             noSignalText.enabled = false;
         }
-        if (shieldLabel != null) shieldLabel.text = DungeonUiText.Static(shieldCaption);
-        if (coreLabel != null) coreLabel.text = DungeonUiText.Static(coreCaption);
+        if (serverRows == null) serverRows = new DungeonServerStatusRows();
+        serverRows.Init();
         if (linkDot != null) linkDot.SetIconColor((Color32)coolColor);
+        if (recText != null) recText.text = DungeonUiText.Static(recCaption);
+        if (cameraText != null) cameraText.text = DungeonUiText.Static(cameraCaption);
+        if (recDot != null) recDot.SetIconColor((Color32)dangerColor);
+        cctvOn = false;
+        SetCctvActive(false);
     }
 
     private void OnDisable()
@@ -258,11 +318,20 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
             if (Application.isPlaying) Destroy(feedRoot.gameObject);
             else DestroyImmediate(feedRoot.gameObject);
         }
+        if (noiseTexture != null)
+        {
+            if (Application.isPlaying) Destroy(noiseTexture);
+            else DestroyImmediate(noiseTexture);
+            noiseTexture = null;
+        }
     }
 
     // ===== 연결 =====
 
-    /// <summary>원격 방어 원본을 연결한다(같은 원본이면 그대로). 원본이 IDungeonServerSource도 구현하면 서버 막대도 읽는다.</summary>
+    /// <summary>
+    /// 원격 방어 원본을 연결한다(같은 원본이면 그대로). 원본이 IDungeonServerSource도 구현하면 서버 판도 읽는다
+    /// (2026-12-04: 서버 판은 매 프레임 값을 읽어 비교하므로 ServerChanged를 구독하지 않는다 — 남은 시간·재생 방어막처럼 이벤트 없는 변화도 보인다).
+    /// </summary>
     public void Bind(IDungeonRemoteDefenseSource remote)
     {
         EnsureInit();
@@ -272,8 +341,9 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         if (source == null) return;
         source.RemoteChanged += OnRemoteChanged;
         server = remote as IDungeonServerSource;
-        if (server != null) server.ServerChanged += OnServerChanged;
-        serverDirty = keysDirty = true;
+        keysDirty = true;
+        hadServer = false;
+        serverRows.ResetShown();
         shownKind = -1;
     }
 
@@ -281,7 +351,6 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
     public void Unbind()
     {
         if (source != null) source.RemoteChanged -= OnRemoteChanged;
-        if (server != null) server.ServerChanged -= OnServerChanged;
         source = null;
         server = null;
         if (!initialized) return;
@@ -297,8 +366,6 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         keysDirty = true;
         if (shown && !(SourceAlive() && source.RemoteActive)) Hide();
     }
-
-    private void OnServerChanged() => serverDirty = true;
 
     private void OnBindingsChanged() => keysDirty = true;
 
@@ -329,7 +396,7 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         clock += deltaTime;
         if (IsTopInput) PollEscape();
         if (!shown || !SourceAlive()) return;
-        UpdateLive(false);
+        UpdateLive(false, deltaTime);
     }
 
     private bool IsTopInput => UIManager.Instance == null || UIManager.Instance.IsCurrentInputTarget(this);
@@ -350,8 +417,10 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         InputManager.BindingsChanged -= OnBindingsChanged;
         InputManager.BindingsChanged += OnBindingsChanged;
         shownKind = -1;
-        keysDirty = serverDirty = true;
-        if (SourceAlive()) UpdateLive(true);
+        keysDirty = true;
+        hadServer = false;
+        serverRows.ResetShown();
+        if (SourceAlive()) UpdateLive(true, 0f);
     }
 
     private void Hide()
@@ -372,6 +441,8 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
             feed.enabled = false;
         }
         if (noSignalText != null) noSignalText.enabled = false;
+        cctvOn = false;
+        SetCctvActive(false);
         ApplyAlpha();
     }
 
@@ -403,7 +474,7 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         attackAction = actions != null ? actions.FindAction("Player/Attack") : null;
     }
 
-    private void UpdateLive(bool force)
+    private void UpdateLive(bool force, float deltaTime)
     {
         int kind = (int)source.RemoteKind;
         if (force || kind != shownKind)
@@ -413,10 +484,11 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         }
         if (keysDirty) WriteKeys();
         UpdateFeed(source.RemoteIsLocal);
+        if (cctvOn) TickCctv(deltaTime);
         UpdateReticle(kind);
         UpdateGauges(kind);
         if (linkDot != null) linkDot.canvasRenderer.SetAlpha(Mathf.Repeat(clock, linkPeriod) < linkPeriod * .6f ? 1f : .2f);
-        if (serverDirty) WriteServer();
+        UpdateServer(deltaTime);
     }
 
     // 장치 이름과 장치별 계기 보임(장치 종류가 바뀌거나 RemoteChanged가 올 때만 — 장치 이름은 이때만 읽는다).
@@ -452,15 +524,117 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         if (feed != null)
         {
             if (feed.texture != tex) feed.texture = tex;
-            var color = tex != null ? Color.white : Color.black;
+            // 2026-12-04 CCTV: 영상 색감(붉은 기를 줄인 감시 카메라 톤 — RawImage 곱). 영상이 없으면 검정.
+            var color = tex != null ? videoTint : Color.black;
             if (feed.color != color) feed.color = color;
             if (feed.enabled != on) feed.enabled = on;
         }
-        if (noSignalText != null)
+        bool noSignal = on && tex == null;
+        if (noSignalText != null && noSignalText.enabled != noSignal) noSignalText.enabled = noSignal;
+        SetCctv(on, !noSignal);
+    }
+
+    // ===== 2026-12-04: 원격 CCTV 효과 =====
+
+    // 원격이면 CCTV 효과를 켠다(직접 조종이면 끈다 — 게임 화면 그대로). 켤 때 잡음 텍스처(한 번만)·시각 기준(켤 때의 벽시계, 정수 초)을 잡는다.
+    private void SetCctv(bool on, bool signal)
+    {
+        SetCctvActive(on);
+        if (on && !cctvOn)
         {
-            bool noSignal = on && tex == null;
-            if (noSignalText.enabled != noSignal) noSignalText.enabled = noSignal;
+            EnsureNoise();
+            cctvClock = noiseClock = 0f;
+            var now = DateTime.Now;
+            wallYear = now.Year;
+            wallMonth = now.Month;
+            wallDay = now.Day;
+            wallBase = Math.Floor(now.TimeOfDay.TotalSeconds);
+            shownWallSecond = -1;
         }
+        cctvOn = on;
+        if (!on || cctvNoise == null) return;
+        var c = new Color(1f, 1f, 1f, signal ? noiseAlpha : noSignalNoiseAlpha);
+        if (cctvNoise.color != c) cctvNoise.color = c;
+    }
+
+    // CCTV 루트 켜고 끄기. 부모가 켜지거나 꺼지는 도중(OnDisable 안 등 — 부모가 꺼져 있음)에는 바꾸지 않는다(다음에 보일 때 맞춘다).
+    private void SetCctvActive(bool on)
+    {
+        if (cctvRoot == null || cctvRoot.activeSelf == on) return;
+        var parent = cctvRoot.transform.parent;
+        if (parent != null && !parent.gameObject.activeInHierarchy) return;
+        cctvRoot.SetActive(on);
+    }
+
+    // 보이는 동안 매 프레임(할당 없음): 잡음 uvRect(noiseStep마다 임의 자리)·간섭 띠(위 → 아래)·REC 점 깜박임·시각(초가 바뀔 때만 글자).
+    private void TickCctv(float deltaTime)
+    {
+        cctvClock += deltaTime;
+        noiseClock += deltaTime;
+        if (cctvNoise != null && (noiseClock >= noiseStep || deltaTime == 0f))
+        {
+            noiseClock = 0f;
+            var size = cctvNoise.rectTransform.rect.size;
+            float uw = size.x / (NoiseSize * noisePixel), uh = size.y / (NoiseSize * noisePixel);
+            var uv = new Rect(NextRandom(), NextRandom(), Mathf.Max(.01f, uw), Mathf.Max(.01f, uh));
+            if (cctvNoise.uvRect != uv) cctvNoise.uvRect = uv;
+        }
+        if (cctvBand != null && cctvBand.rectTransform.parent is RectTransform space)
+        {
+            // 띠가 화면 위 밖에서 들어와 아래 밖으로 나간다(bandPeriod마다 한 번).
+            var band = cctvBand.rectTransform;
+            float edge = (space.rect.height + band.rect.height) * .5f;
+            var p = new Vector2(0f, Mathf.Lerp(edge, -edge, Mathf.Repeat(cctvClock / bandPeriod, 1f)));
+            if (band.anchoredPosition != p) band.anchoredPosition = p;
+        }
+        if (recDot != null) recDot.canvasRenderer.SetAlpha(Mathf.Repeat(cctvClock, recPeriod) < recPeriod * .6f ? 1f : .15f);
+        // 시각: 켤 때의 벽시계(정수 초) + 흐른 실제 시간(초가 바뀔 때만 글자 — 'yyyy-MM-dd HH:mm:ss').
+        int second = (int)Math.Floor(wallBase + cctvClock);
+        if (second != shownWallSecond && clockText != null)
+        {
+            shownWallSecond = second;
+            int s = second % 86400;
+            builder.Clear();
+            builder.AppendNumber(wallYear).Append('-').AppendTwoDigits(wallMonth).Append('-').AppendTwoDigits(wallDay)
+                   .Append(DungeonUiText.SpaceTag).AppendTwoDigits(s / 3600).Append(':').AppendTwoDigits(s / 60 % 60).Append(':').AppendTwoDigits(s % 60);
+            clockText.SetText(builder);
+        }
+    }
+
+    private void EnsureNoise()
+    {
+        if (cctvNoise == null) return;
+        if (noiseTexture == null) noiseTexture = BuildNoise();
+        if (cctvNoise.texture != noiseTexture) cctvNoise.texture = noiseTexture;
+    }
+
+    // 64×64 회색 잡음(한 번만 — 점 필터·반복). 실행 중 만든 텍스처라 에셋을 더하지 않는다(현장 단말기 CCTV와 같은 방식).
+    private static Texture2D BuildNoise()
+    {
+        var tex = new Texture2D(NoiseSize, NoiseSize, TextureFormat.RGBA32, false)
+        {
+            name = "DungeonRemoteCctvNoise", hideFlags = HideFlags.DontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat,
+        };
+        var pixels = new Color32[NoiseSize * NoiseSize];
+        uint s = 0x9E3779B9u;
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+            byte v = (byte)(s & 0xFF);
+            pixels[i] = new Color32(v, v, v, 255);
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(false, false);
+        return tex;
+    }
+
+    // xorshift 난수(0~1, 할당 없음).
+    private float NextRandom()
+    {
+        noiseSeed ^= noiseSeed << 13;
+        noiseSeed ^= noiseSeed >> 17;
+        noiseSeed ^= noiseSeed << 5;
+        return (noiseSeed & 0xFFFF) / 65536f;
     }
 
     private void UpdateReticle(int kind)
@@ -547,41 +721,22 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         gaugeValue.color = warn ? warnColor : textColor;
     }
 
-    // 위 오른쪽 서버 판(ServerChanged 때만). 서버가 없으면 판을 숨긴다.
-    private void WriteServer()
+    // 위 오른쪽 서버 판(2026-12-04 — 매 프레임 정수 비교로 바뀐 것만 다시 그린다, 숫자 없음). 서버가 없으면 판을 숨긴다.
+    private void UpdateServer(float deltaTime)
     {
-        serverDirty = false;
         bool has = ServerAlive() && server.HasServer;
         if (serverRoot != null && serverRoot.gameObject.activeSelf != has && gameObject.activeInHierarchy) serverRoot.gameObject.SetActive(has);
-        if (!has) return;
-        float shield = Mathf.Max(0f, server.ShieldCurrent), shieldMax = Mathf.Max(0f, server.ShieldMax);
-        float health = Mathf.Max(0f, server.HealthCurrent), healthMax = Mathf.Max(0f, server.HealthMax);
-        float ratio = healthMax > 0f ? health / healthMax : 0f;
-        var tone = ratio <= coreDangerAt ? dangerColor : ratio <= coreWarnAt ? warnColor : coreColor;
-        if (shieldBar != null) shieldBar.SetCells(serverCells, Lit(shield, shieldMax, serverCells), serverCells, (Color32)shieldColor, -1, default, -1, default);
-        if (coreBar != null) coreBar.SetCells(serverCells, Lit(health, healthMax, serverCells), serverCells, (Color32)tone, -1, default, -1, default);
-        SetNumber(shieldValue, Mathf.CeilToInt(shield - .0001f));
-        SetNumber(coreValue, Mathf.CeilToInt(health - .0001f));
-        if (coreValue != null)
-        {
-            var c = ratio <= coreWarnAt ? tone : textColor;
-            if (coreValue.color != c) coreValue.color = c;
-        }
+        if (has && !hadServer) serverRows.ResetShown();
+        hadServer = has;
+        serverRows.Tick(has ? server : null, deltaTime);
     }
 
     private static int Lit(float value, float max, int cells) => max > 0f ? Mathf.Clamp(Mathf.CeilToInt(value / max * cells - .0001f), 0, cells) : 0;
 
-    private void SetNumber(TMP_Text text, int value)
-    {
-        if (text == null) return;
-        builder.Clear();
-        builder.AppendNumber(Mathf.Max(0, value));
-        text.SetText(builder);
-    }
-
     // ===== 키 안내(열 때·키 설정이 바뀔 때만 — 할당 있음) =====
 
     // 9차: 콘솔은 장치 하나에 묶여 무기 교체 키로 장치를 바꾸지 않는다 — '장치 전환' 안내를 지웠다.
+    // 2026-12-04 사용자('공격 키로 공격, 점프 키로 취소'): 나가기 키 = 점프 키('[Z] 나가기'). ESC로도 끝나지만 안내는 점프 키만 보인다.
     private void WriteKeys()
     {
         keysDirty = false;
@@ -591,19 +746,22 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         bool mouse = im != null && im.MouseAim;
         string aim = mouse ? mouseWord : MoveKeys(font);
         string fire = KeyText(InputBindingDisplay.Get("Attack"), font) ?? attackWord;
-        string exit = KeyText(InputBindingDisplay.Get("Escape"), font) ?? escapeWord;
-        if (CancelAllowed())
-        {
-            string cancel = KeyText(InputBindingDisplay.Get("UI/Cancel"), font);
-            if (!string.IsNullOrEmpty(cancel) && cancel != exit) exit += "/" + cancel;
-        }
+        string leave = LeaveKey(font);
         builder.Clear();
         AppendKey(aim, aimCaption);
         AppendGap();
         AppendKey(fire, fireCaption);
         AppendGap();
-        AppendKey(exit, exitCaption);
+        AppendKey(leave, leaveCaption);
         keysText.SetText(builder);
+    }
+
+    // 나가기 키 이름: 점프 키(세션이 점프 눌림으로 끝낸다). 점프에 키보드 키가 없으면(미할당) ESC를, 글꼴에 없는 글자가 섞인 키 이름이면 '점프'를 안내한다.
+    private string LeaveKey(TMP_FontAsset font)
+    {
+        string raw = InputBindingDisplay.Get("Jump");
+        if (string.IsNullOrEmpty(raw) || raw == "미할당") return KeyText(InputBindingDisplay.Get("Escape"), font) ?? escapeWord;
+        return KeyText(raw, font) ?? jumpWord;
     }
 
     private void AppendKey(string key, string caption) => builder.Append('[').AppendStatic(key).Append(']').Append(DungeonUiText.SpaceTag).AppendStatic(caption);
@@ -643,6 +801,7 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
     // IUIInputReceiver — UIManager가 맨 위 입력에게 넘긴다(ESC = HandleEscapeInput, 메뉴 취소 X = HandleUIInput).
     public bool IsActive => shown;
     public void OnMove(Vector2 dir) { }     // 조준은 세션이 InputManager에서 직접 읽는다
+    // 2026-12-04: 메뉴 확인(Z)은 점프 키와 같은 키다 — 나가기는 세션(DungeonManager.Remote)이 점프 눌림으로 처리하므로 여기서는 아무것도 하지 않는다(두 번 처리 방지).
     public void OnConfirm() { }
 
     public void OnCancel()
@@ -694,9 +853,6 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
 
     // 이번 취소가 공격 키 컨트롤에서 왔는지(액션을 모르면 겹친다고 본다 — 지금 키 설정 X).
     private bool CancelPressIsAttack() => cancelAction == null || attackAction == null || CancelControlIsAttack(cancelAction, attackAction);
-
-    // 공격 키와 취소 키 묶음이 겹치지 않으면 취소 키도 종료 키로 안내한다(액션을 모르면 겹친다고 본다).
-    private bool CancelAllowed() => cancelAction != null && attackAction != null && !BindingsOverlap(cancelAction, attackAction);
 
     /// <summary>
     /// 이번 프레임 취소(cancel)를 누른 컨트롤이 모두 공격(attack)에도 묶인 컨트롤인지. 공격 키가 아닌 취소 컨트롤을 눌렀으면 false(종료 허용).

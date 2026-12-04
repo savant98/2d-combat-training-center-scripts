@@ -21,6 +21,11 @@ public class DungeonEncounterRulesSO : ScriptableObject
     public int[] minCounts = { 3, 4, 5, 6, 7 };
     [Tooltip("방당 최대 적 수(환산 단위).")]
     [Min(1)] public int maxCount = 30;
+    [Tooltip("면적 지수 α(2026-12-04): 적 수 ∝ (빈 칸 ÷ 기준 면적)^α. 1이면 빈 칸에 정비례(옛 공식)입니다. 1보다 작으면 큰 방은 덜 늘고 작은 방은 덜 줄어, "
+        + "방 크기보다 난이도 배율이 적 수를 더 크게 가릅니다(큰 방이 더 많은 것은 그대로).")]
+    [Range(.2f, 1f)] public float areaExponent = 1f;
+    [Tooltip("기준 면적(빈 칸): 이 크기의 방은 면적 지수와 상관없이 D0 × 배율 × 기준 면적 ÷ 100마리입니다.")]
+    [Min(50)] public int referenceArea = 900;
 
     [Header("난이도 단계")]
     [Tooltip("단계가 되는 첫 클리어 방 수(훈련 한 판 누적, 오름차순). 기본 0·2·4·6·8 → 입문·하급·중급·상급·특급.")]
@@ -88,13 +93,25 @@ public class DungeonEncounterRulesSO : ScriptableObject
     public int ConcurrentCap(DungeonThreatLevel level) => Mathf.Max(1, At(concurrentCaps, level, 8));
 
     /// <summary>
-    /// 방 적 수(환산 단위, DESIGN_V4 §2.8): clamp(round(D0 × m[단계] × 빈 칸 / 100), min[단계], max).
+    /// 면적 항(빈 칸 100칸 단위): 기준 면적 R ÷ 100 × (빈 칸 ÷ R)^α. α = 1이면 빈 칸 ÷ 100(옛 공식과 같음).
+    /// 2026-12-04 사용자 — '작은 방은 난이도가 높아도 적이 너무 적고, 큰 방은 난이도가 낮아도 너무 많다 — 큰 방이 많은 것은 유지하되 난이도 차이를 더 크게'.
+    /// </summary>
+    public float AreaFactor(int emptyCells)
+    {
+        float area = Mathf.Max(0, emptyCells);
+        float reference = Mathf.Max(50, referenceArea);
+        float alpha = Mathf.Clamp(areaExponent, .2f, 1f);
+        return Mathf.Approximately(alpha, 1f) ? area / 100f : reference / 100f * Mathf.Pow(area / reference, alpha);
+    }
+
+    /// <summary>
+    /// 방 적 수(환산 단위, DESIGN_V4 §2.8): clamp(round(D0 × m[단계] × 면적 항), min[단계], max). 면적 항 = <see cref="AreaFactor"/>(α = 1이면 빈 칸 / 100).
     /// 순찰(patrol)이면 그 값 × patrolRatio(반올림), 최소 patrolMin(max는 넘지 않음).
     /// </summary>
     public int TargetUnits(DungeonThreatLevel level, int emptyCells, bool patrol)
     {
         int max = Mathf.Max(1, maxCount);
-        int units = Mathf.RoundToInt(baseDensity * Multiplier(level) * Mathf.Max(0, emptyCells) / 100f);
+        int units = Mathf.RoundToInt(baseDensity * Multiplier(level) * AreaFactor(emptyCells));
         units = Mathf.Clamp(units, Mathf.Min(MinCount(level), max), max);
         if (!patrol) return units;
         return Mathf.Clamp(Mathf.RoundToInt(units * patrolRatio), Mathf.Min(patrolMin, max), max);

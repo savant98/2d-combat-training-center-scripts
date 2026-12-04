@@ -117,6 +117,12 @@ public class MeleeHitbox : WorldEntityBase
             player.TakeDamage(damageInfo, transform.position);
             FeedbackPlayer.Instance.Play(hitFeedbackData, hitPoint);
         }
+        // 2026-12-04 연구소 서버 방어: 습격 Aegis의 내려찍기(RedCube) 같은 적 근접 판정이 서버 코어 돔(ServerHealth)도 맞힌다. 판정 하나당 한 번(hitSet).
+        else if (ownerFaction == Faction.Enemy && health is ServerHealth server)
+        {
+            server.TakeDamage(damageInfo, hitPoint);
+            FeedbackPlayer.Instance.Play(hitFeedbackData, hitPoint);
+        }
     }
 }
 

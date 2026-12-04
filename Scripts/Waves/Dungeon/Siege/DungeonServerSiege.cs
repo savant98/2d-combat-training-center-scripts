@@ -32,6 +32,8 @@ internal interface IDungeonSiegeHost
 /// 서버 방어 진행(연구소 광학병기훈련 W1, 2026-11-30). DungeonManager가 하나 갖는 일반 C# 클래스다.
 /// - 서버 상태(쉴드 → 본체, 쉴드 재생)를 갖고 ServerHealth(서버 코어 돔)의 피해를 받는다(IServerDamageSink).
 /// - 주기 습격(사용자 결정 — 예고 15초, 타이머 항상 진행): Dormant → (첫 클리어 n) Calm → Warning → 습격대 생성 → 다음 예고까지 Calm/Raid → … ,
+///   이전 습격대가 남아 있어도 다음 습격은 예정대로 같은 크기로 나온다. 한 습격 안에서 묶음을 내는 간격은 생성 속도 배율로 조정한다.
+///   광학병기훈련은 서버실 습격 적 목록을 쓰며 상급 이상 습격마다 Aegis를 1마리 넣는다.
 ///   모든 전투 구역 제압 = Secured(2차: 새 습격 없음·남은 습격 적은 Player를 노림·서버는 더 피해를 받지 않음).
 /// - 습격 적은 서버 홀(원점, 상시 세워 둔 방)의 격리 해치에서 WaveManager.SpawnEnemy로 실제로 나와 서버 조준점을 노린다(EnemyController.TargetOverride).
 ///   Player가 홀에 없어도 실제로 싸운다(사용자 결정 — 상시 실제 방). 그동안 연산을 줄인다: 체력바 Canvas·소리 끔, Animator는 AlwaysAnimate(멈춰 보이지 않게).
@@ -67,6 +69,9 @@ public sealed class DungeonServerSiege : IServerDamageSink
     private readonly List<RaiderRef> raiders = new List<RaiderRef>();
     private readonly List<PendingSpawn> pending = new List<PendingSpawn>();
     private readonly List<DungeonSiegeRulesSO.Raider> raidPacks = new List<DungeonSiegeRulesSO.Raider>();
+    // 이번 습격의 가중치 후보(rosterFromEncounter면 동적 구성 규칙의 종, 보장 습격 적 제외)와 보장 습격 적.
+    private readonly List<DungeonSiegeRulesSO.Raider> candidates = new List<DungeonSiegeRulesSO.Raider>();
+    private DungeonSiegeRulesSO.Raider guaranteed;
     private readonly List<DungeonRaiderInfo> raiderInfos = new List<DungeonRaiderInfo>();
     private readonly List<Canvas> canvasBuffer = new List<Canvas>();
     private readonly List<AudioSource> audioBuffer = new List<AudioSource>();
@@ -316,7 +321,8 @@ public sealed class DungeonServerSiege : IServerDamageSink
                     foreach (var hatch in hatches) hatch.SetWarning(false);
                     float interval = DungeonSiegeRulesSO.At(rules.raidIntervals, tier, 60f);
                     untilNextWarning = Mathf.Max(5f, interval - rules.warningTime);
-                    StartRaid(tier, untilNextWarning);
+                    // 다음 습격 시작까지 = 다음 예고까지 + 예고 시간.
+                    StartRaid(tier, untilNextWarning + rules.warningTime);
                     Phase = DungeonSiegePhase.Raid;
                     changed = true;
                 }
@@ -324,17 +330,23 @@ public sealed class DungeonServerSiege : IServerDamageSink
         }
     }
 
-    // window = 다음 예고까지(습격 간격 − 예고 시간). 묶음을 먼저 고른 뒤 생성 시각을 정한다.
-    // 10차(2026-12-03 사용자 — '한꺼번에 많이 나와서 갑자기 어려워지는 구간'): spreadUntilNextWarning이면 묶음 k를 습격 시작 + k × window/n초에 낸다
-    // (간격은 spawnSpacing 이상, 마지막 묶음은 다음 예고 한 칸 전). 끄면 예전처럼 습격 시작에 spawnSpacing 간격으로 몰아 낸다.
-    private void StartRaid(int tier, float window)
+    // untilNextRaid = 다음 습격 시작까지(습격 간격). 묶음을 먼저 고른 뒤 생성 시각을 정한다.
+    // 10차(2026-12-03 사용자 — '한꺼번에 많이 나와서 갑자기 어려워지는 구간'): spreadUntilNextWarning이면 묶음을 습격 시작부터 같은 간격으로 나눠 낸다.
+    // 생성 속도 1배 기준으로 마지막 묶음은 다음 습격 시작 lastSpawnLead초 전이다. 배율은 한 습격 내 생성 대기 시간에 적용한다.
+    // 이전 습격대가 남아 있어도 이번 습격대를 줄이지 않는다(안전 상한 maxAliveUnits는 생성 시점에 미루기만 한다 — ProcessPending).
+    // 상급 이상이면 보장 습격 적(Aegis)을 첫 묶음으로 넣고 예산에서 뺀다. 끄면 예전처럼 습격 시작에 spawnSpacing 간격으로 몰아 낸다.
+    private void StartRaid(int tier, float untilNextRaid)
     {
         RaidNumber++;
         float budget = DungeonSiegeRulesSO.At(rules.raidUnits, tier, 3f);
-        float alive = 0f;
-        foreach (var r in raiders) if (!r.dead) alive += r.units;
-        budget = Mathf.Min(budget, Mathf.Max(0f, rules.maxAliveUnits - alive));
+        BuildCandidates();
         raidPacks.Clear();
+        if (guaranteed != null && tier >= rules.guaranteedFromTier)
+            for (int i = 0; i < rules.guaranteedCount; i++)
+            {
+                raidPacks.Add(guaranteed);
+                budget -= guaranteed.units;
+            }
         int guard = 0;
         while (budget > .01f && guard++ < 32)
         {
@@ -343,31 +355,69 @@ public sealed class DungeonServerSiege : IServerDamageSink
             raidPacks.Add(pick);
             budget -= pick.units;
         }
-        bool spread = rules.spreadUntilNextWarning && raidPacks.Count > 0;
-        float gap = spread ? Mathf.Max(rules.spawnSpacing, window / raidPacks.Count) : 0f;
-        float at = clock;
+        bool spread = rules.spreadUntilNextWarning && raidPacks.Count > 1;
+        float window = Mathf.Max(0f, untilNextRaid - rules.lastSpawnLead);
+        float gap = spread ? Mathf.Max(rules.spawnSpacing, window / (raidPacks.Count - 1)) : 0f;
+        float rate = Mathf.Max(1f, rules.spawnRateMultiplier);
+        float delay = 0f;
         for (int k = 0; k < raidPacks.Count; k++)
         {
             var pick = raidPacks[k];
-            if (spread) at = clock + k * gap;
+            if (spread) delay = k * gap;
             for (int i = 0; i < Mathf.Max(1, pick.pack); i++)
             {
-                pending.Add(new PendingSpawn { raider = pick, at = at });
-                at += i == pick.pack - 1 ? rules.spawnSpacing : .08f;
+                pending.Add(new PendingSpawn { raider = pick, at = clock + delay / rate });
+                delay += i == pick.pack - 1 ? rules.spawnSpacing : .08f;
             }
         }
         raidPacks.Clear();
         Alert(DungeonSiegeAlert.RaidStarted);
     }
 
+    // 습격 적 후보: rosterFromEncounter면 던전 동적 구성 규칙의 종을 그대로 쓰고(가중치 배열은 공유),
+    // 보장 습격 적(상급 이상 Aegis)과 같은 Prefab은 가중치 추첨에서 뺀다. 규칙이 없으면 습격 적 목록(roster)을 쓴다. 습격마다 다시 만든다(Tool에서 고친 값 반영).
+    private void BuildCandidates()
+    {
+        candidates.Clear();
+        guaranteed = null;
+        var encounter = rules.rosterFromEncounter && host != null ? host.SiegeEncounterRules : null;
+        var special = rules.guaranteedRaider;
+        var specialPrefab = special != null && rules.guaranteedCount > 0 ? special.prefab : null;
+        if (encounter != null && encounter.species != null && encounter.species.Length > 0)
+        {
+            foreach (var species in encounter.species)
+            {
+                if (species == null || species.prefab == null) continue;
+                var raider = new DungeonSiegeRulesSO.Raider
+                {
+                    prefab = species.prefab,
+                    units = species.GroupUnits,
+                    pack = Mathf.Max(1, species.groupSize),
+                    flying = species.air,
+                    weights = species.weights,
+                };
+                if (species.prefab == specialPrefab) guaranteed = raider;
+                else candidates.Add(raider);
+            }
+        }
+        else if (rules.roster != null)
+            foreach (var r in rules.roster) if (r != null && r.prefab != null && r.prefab != specialPrefab) candidates.Add(r);
+        if (guaranteed == null && specialPrefab != null) guaranteed = special;
+    }
+
+    /// <summary>이번 습격의 가중치 후보 Prefab 이름(검사용 — 습격 시작 때 다시 만든다).</summary>
+    public IEnumerable<string> CandidateNames { get { foreach (var r in candidates) if (r?.prefab != null) yield return r.prefab.name; } }
+    /// <summary>이번 습격의 보장 습격 적 Prefab 이름(검사용, 없으면 null).</summary>
+    public string GuaranteedName => guaranteed?.prefab != null ? guaranteed.prefab.name : null;
+
     // 단계 가중치로 하나 고른다(남은 예산보다 큰 것은 예산이 1단위 넘게 남았을 때만).
     private DungeonSiegeRulesSO.Raider Pick(int tier, float budget)
     {
         float total = 0f;
-        foreach (var r in rules.roster) total += Weight(r, tier, budget);
+        foreach (var r in candidates) total += Weight(r, tier, budget);
         if (total <= 0f) return null;
         double roll = rng.NextDouble() * total;
-        foreach (var r in rules.roster)
+        foreach (var r in candidates)
         {
             float w = Weight(r, tier, budget);
             if (w <= 0f) continue;
@@ -386,14 +436,26 @@ public sealed class DungeonServerSiege : IServerDamageSink
 
     private void ProcessPending()
     {
+        float alive = -1f;
         for (int i = 0; i < pending.Count; i++)
         {
             if (pending[i].at > clock) continue;
+            // 안전 상한(2026-12-04): 살아 있는 습격 적 단위가 상한 이상이면 생성을 미룬다(처치되면 다음 프레임부터 이어서 나온다).
+            if (alive < 0f) alive = AliveUnits();
+            if (alive >= rules.maxAliveUnits) break;
             var entry = pending[i];
             pending.RemoveAt(i);
             i--;
             Spawn(entry.raider);
+            alive += entry.raider.units;
         }
+    }
+
+    private float AliveUnits()
+    {
+        float alive = 0f;
+        foreach (var r in raiders) if (!r.dead) alive += r.units;
+        return alive;
     }
 
     private void Spawn(DungeonSiegeRulesSO.Raider raider)

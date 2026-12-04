@@ -8,7 +8,8 @@ public enum SelfTrainingPhase { Free, Countdown, Measuring, Results }
 public class SelfTrainingController : MonoBehaviour
 {
     public const float CountdownSeconds = 3f;
-    public const float MeasurementSeconds = 10f;
+    // 정식 분석 측정 시간(2026-12-04 사용자 요청으로 10초 → 7초). 초별 피해 칸 수·진행 막대·결과 평균 분모가 모두 이 값을 따른다.
+    public const float MeasurementSeconds = 7f;
 
     [SerializeField] private EnemyController dummyPrefab;
     [SerializeField] private EnemyController shieldDummyPrefab;

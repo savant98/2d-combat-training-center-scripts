@@ -18,10 +18,16 @@ public partial class WaveEditorWindow
         { "warningTime", "예고 시간(초)" },
         { "raidIntervals", "단계별 습격 간격(초)" },
         { "raidUnits", "단계별 습격대 크기(단위)" },
-        { "maxAliveUnits", "동시 생존 상한(단위)" },
+        { "maxAliveUnits", "동시 생존 안전 상한(단위)" },
         { "spawnSpacing", "묶음 최소 간격(초)" },
-        { "spreadUntilNextWarning", "다음 예고까지 나눠 생성" },
-        { "roster", "습격 적 목록" },
+        { "spreadUntilNextWarning", "습격 기간에 나눠 생성" },
+        { "lastSpawnLead", "다음 습격까지 여유(1배 기준, 초)" },
+        { "spawnRateMultiplier", "습격 중 생성 속도 배율" },
+        { "rosterFromEncounter", "적 테이블 = 던전 동적 구성 규칙" },
+        { "roster", "서버실 습격 적 목록" },
+        { "guaranteedRaider", "보장 습격 적" },
+        { "guaranteedFromTier", "보장 시작 단계(3 = 상급)" },
+        { "guaranteedCount", "습격마다 보장 수" },
         { "shieldMax", "서버 쉴드" },
         { "shieldRegenDelay", "쉴드 재생 대기(초)" },
         { "shieldRegenRate", "쉴드 재생(초당)" },
@@ -72,13 +78,18 @@ public partial class WaveEditorWindow
         }
         foreach (var issue in SiegeIssues(rules)) EditorGUILayout.HelpBox(issue, MessageType.Warning);
         EditorGUILayout.LabelField(new GUIContent(
-            $"습격: 첫 클리어 {rules.startAfterClears}방 뒤 {rules.firstRaidDelay:0}초 → 예고 {rules.warningTime:0}초 · 간격 {string.Join("/", rules.raidIntervals ?? Array.Empty<float>())}초 · 서버 쉴드 {rules.shieldMax:0} + 본체 {rules.healthMax:0}",
-            "난이도 단계(입문~특급)별 값입니다. 습격 간격은 습격 시작 시각 기준이고, 이전 습격대가 남아 있으면 동시 생존 상한까지 더해집니다."), EditorStyles.wordWrappedMiniLabel);
+            $"습격: 첫 클리어 {rules.startAfterClears}방 뒤 {rules.firstRaidDelay:0}초 → 예고 {rules.warningTime:0}초 · 간격 {string.Join("/", rules.raidIntervals ?? Array.Empty<float>())}초 · 습격 중 생성 {rules.spawnRateMultiplier:0.##}배 · 서버 쉴드 {rules.shieldMax:0} + 본체 {rules.healthMax:0}",
+            "난이도 단계(입문~특급)별 값입니다. 습격 간격은 습격 시작 시각 기준이고, 이전 습격대가 남아 있어도 다음 습격대는 같은 크기로 나옵니다"
+            + $"(생성 속도 1배 기준 마지막 묶음은 다음 습격 {rules.lastSpawnLead:0}초 전, 동시 생존 안전 상한을 넘으면 생성만 미룸)."), EditorStyles.wordWrappedMiniLabel);
     }
 
     // 서버 방어 규칙의 간단한 검사(Tool 표시용).
     private static IEnumerable<string> SiegeIssues(DungeonSiegeRulesSO rules)
     {
+        if (rules.guaranteedCount > 0 && (rules.guaranteedRaider == null || rules.guaranteedRaider.prefab == null))
+            yield return "보장 습격 적 Prefab이 비어 있어 상급 이상 습격에 보장 적이 나오지 않습니다.";
+        // 적 테이블을 던전 동적 구성 규칙에서 가져오면 습격 적 목록은 규칙이 없을 때만 쓴다.
+        if (rules.rosterFromEncounter) yield break;
         if (rules.roster == null || rules.roster.Length == 0) { yield return "습격 적 목록이 비어 있어 습격대가 나오지 않습니다."; yield break; }
         foreach (var raider in rules.roster)
         {

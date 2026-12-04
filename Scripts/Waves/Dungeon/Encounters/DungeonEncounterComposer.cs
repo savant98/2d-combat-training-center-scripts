@@ -61,7 +61,7 @@ public static class DungeonEncounterComposer
         int height = request.interiorHeight > 0 ? request.interiorHeight : map != null ? map.InteriorHeight : 0;
         int target = rules.TargetUnits(level, empty, patrol);
         notes?.Add($"단계 {DungeonThreatText.Label(level)}({DungeonThreatText.Short(level)}) · 빈 칸 {empty} · 실내 높이 {height} · 방향 {request.orientation}{(patrol ? " · 재입장 순찰" : "")}"
-            + $" → 목표 {target}단위(D0 {rules.baseDensity:0.##} × 배율 {rules.Multiplier(level):0.##} × 빈 칸 / 100, 최소 {rules.MinCount(level)}·최대 {rules.maxCount}"
+            + $" → 목표 {target}단위(D0 {rules.baseDensity:0.##} × 배율 {rules.Multiplier(level):0.##} × 면적 항 {rules.AreaFactor(empty):0.##}(빈 칸 {empty}·α {rules.areaExponent:0.##}), 최소 {rules.MinCount(level)}·최대 {rules.maxCount}"
             + (patrol ? $", 순찰 × {rules.patrolRatio:0.##} 최소 {rules.patrolMin}" : "") + ")");
         if (map == null || map.Count == 0)
         {

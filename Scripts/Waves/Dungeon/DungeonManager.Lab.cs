@@ -9,6 +9,7 @@ using UnityEngine;
 ///   옮겨져 있고(DungeonRunBuilder.OffsetRoom) 주 무대(stage)가 하나씩 세운다 — 그동안 지형은 그 방 셀 ∪ 홀 셀(stage.PinnedCells)이다.
 /// - 2차: 서버 = 출구 문. 서버 홀 출구 자리(DungeonExitSlot)에 목표 SO의 출구 문 LabServerGate(PropExitGate + PropServerCore + LabServerGate)가 선다.
 ///   모든 전투 구역을 제압하면(출구 해금) 습격이 끝나고(Secured — 남은 습격 적은 Player를 노림, 서버 무적), Player가 홀에서 출구 해금 연출을 보면 서버가 문으로 변한다.
+///   2026-12-04 사용자: Player가 홀 밖이면 그 자리에서 서버 변신 컷씬(DungeonCutsceneDirector.TryPlayServerReveal — 홀 실시간 영상)으로 보인다.
 /// - 3차: 송신기·수신기(귀환 터널)를 지우고 원격 방어로 바꿨다(사용자 3차 — DungeonManager.Remote.cs). 서버 홀 이동은 일반 출입구·텔레포트로 한다.
 /// UI 접점: IDungeonServerSource(읽기 전용 + 이벤트), IDungeonRemoteDefenseSource(원격 조종 — Remote.cs).
 /// </summary>
@@ -25,6 +26,9 @@ public sealed partial class DungeonManager
     // 9차(2026-12-03 사용자 — '서버실 내부의 전투 소리가 들리는 건 없애 줘, 원격 방어 시설을 이용할 때만'): 홀 소리 차단 판정(SoundManager.WorldMuted에 등록).
     private Func<Vector3, bool> hallMute;
     private const float HallMuteMargin = 4f;
+    // 서버 변신 컷씬(2026-12-04): 홀 실시간 시야를 컷씬 감독이 화면 가득 까는 동안(홀 소리를 열고 습격 적 절감을 푼다)과 아직 보이지 못한 컷씬.
+    private bool hallShowcase;
+    private bool serverRevealPending;
 
     /// <summary>상시 서버 홀을 쓰는 던전인지.</summary>
     public bool HallMode => floor != null && hallStage != null && hallRoom >= 0;
@@ -54,6 +58,8 @@ public sealed partial class DungeonManager
     public int HallRoom => HallMode ? hallRoom : -1;
     public Rect HallInterior => HallMode && floor.Room(hallRoom) is DungeonRoomData hall ? hall.interior : default;
     public Texture CctvTexture => cctv != null ? cctv.Texture : null;
+    /// <summary>서버 변신 컷씬이 홀 실시간 시야를 쓰는 중인지(검사용).</summary>
+    public bool HallShowcaseActive => hallShowcase;
     public Rect CctvLocalRect => cctv != null ? cctv.LocalRect : default;
     public event Action ServerChanged;
     public event Action<DungeonSiegeAlert> Alert;
@@ -120,7 +126,7 @@ public sealed partial class DungeonManager
     /// </summary>
     public bool HallMutedAt(Vector3 world)
     {
-        if (this == null || !HallMode || RemoteViewingHall || world == Vector3.zero || Mathf.Abs(world.z) > 20f) return false;
+        if (this == null || !HallMode || RemoteViewingHall || hallShowcase || world == Vector3.zero || Mathf.Abs(world.z) > 20f) return false;
         var hall = floor.Room(hallRoom);
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         if (hall == null || player == null) return false;
@@ -143,6 +149,8 @@ public sealed partial class DungeonManager
     private void EndLabFloor(bool graceful)
     {
         if (hallMute != null && SoundManager.WorldMuted == hallMute) SoundManager.WorldMuted = null;
+        EndHallShowcase();
+        serverRevealPending = false;
         ResetRemote();
         siege.End(true);
         if (hallStage != null) hallStage.Leave(!graceful);
@@ -167,7 +175,87 @@ public sealed partial class DungeonManager
             siege.Secure();
             Alert?.Invoke(DungeonSiegeAlert.SectorSecured);
             ServerChanged?.Invoke();
+            // 2026-12-04 사용자: 홀 밖이면 서버 변신 컷씬. 지금 시작하지 못하면(방 이동·다른 컷씬 중) 조건이 맞을 때 다시 시도한다.
+            serverRevealPending = !PlayerInHall;
         }
+        if (serverRevealPending) TryServerReveal();
+    }
+
+    // 서버 변신 컷씬 시도: 홀에 들어왔거나 이미 보였거나 출구에 들어갔거나 컷씬을 끈 설정이면 그만둔다(홀에서는 기존 지연 재생이 보인다).
+    private void TryServerReveal()
+    {
+        if (!HallMode || cutscenes == null || !cutscenes.ServerRevealEnabled || objectives.ExitEntered || objectives.ExitShownUnlocked || PlayerInHall)
+        {
+            serverRevealPending = false;
+            return;
+        }
+        if (passing || CutsceneBlocking || IsHalted) return;
+        if (remoteWeapon != null) EndRemoteSession(true);
+        if (cutscenes.TryPlayServerReveal()) serverRevealPending = false;
+    }
+
+    // ── 서버 변신 컷씬 접점(DungeonCutsceneDirector가 부른다) ──
+
+    /// <summary>
+    /// 홀 실시간 시야(원격 조종과 같은 카메라 — 메인 카메라 후처리)를 화면 크기로 켠다: 서버 문을 가로 가운데, 서버 전체(바닥 받침 ~ 꼭대기 요람)와 둘레를 담는다.
+    /// 그동안 홀 소리를 열고(HallMutedAt·LabFeedback.RemoteListener) 습격 적 절감을 푼다. 텍스처(실패하면 null).
+    /// </summary>
+    internal Texture BeginHallShowcase()
+    {
+        if (!HallMode) return null;
+        if (hallShowcase) return cctv != null ? cctv.LiveTexture : null;
+        if (remoteWeapon != null) EndRemoteSession(true);
+        EnsureCctv();
+        var hall = floor.Room(hallRoom);
+        var gate = ServerGate;
+        if (cctv == null || hall == null || gate == null) return null;
+        var main = Camera.main;
+        float ortho = main != null && main.orthographic ? main.orthographicSize : 0f;
+        // 서버 문 루트 = 출구 자리 가운데(바닥 위 3칸). 바닥 아래 1칸 ~ 꼭대기 요람 위(루트 위 6칸), 좌우 6칸.
+        Vector2 anchor = gate.transform.position;
+        var keep = Rect.MinMaxRect(anchor.x - 6f, anchor.y - 4f, anchor.x + 6f, anchor.y + 6f);
+        if (!cctv.BeginLive(hall.interior, Origin(), terrain != null ? terrain.transform : transform, HallViewKit(hall), PlayerInHall,
+            new DungeonServerCctv.LiveFrame(anchor, keep), ortho)) return null;
+        hallShowcase = true;
+        LabFeedback.RemoteListener = cctv.LiveCenter;
+        return cctv.LiveTexture;
+    }
+
+    /// <summary>홀 실시간 시야 매 프레임(화면 크기 변화 반영).</summary>
+    internal void TickHallShowcase()
+    {
+        if (!hallShowcase || cctv == null) return;
+        cctv.TickLive();
+        LabFeedback.RemoteListener = cctv.LiveCenter;
+    }
+
+    /// <summary>지금 홀 실시간 영상(컷씬 중이 아니면 null).</summary>
+    internal Texture HallShowcaseTexture => hallShowcase && cctv != null ? cctv.LiveTexture : null;
+
+    /// <summary>홀 실시간 시야를 끄고 홀 소리를 다시 닫는다(여러 번 불러도 된다).</summary>
+    internal void EndHallShowcase()
+    {
+        if (!hallShowcase) return;
+        hallShowcase = false;
+        if (remoteWeapon != null) return;
+        if (cctv != null) cctv.EndLive();
+        LabFeedback.RemoteListener = null;
+    }
+
+    /// <summary>
+    /// 서버 홀 출구(서버 문)에 지금 진행을 연출과 함께 밀어 넣고 보인 것으로 기록한다(서버 변신 컷씬 — Player가 홀 밖이어도. 홀은 원점에 계속 서 있다).
+    /// 서버 문이 없거나 출구가 홀에 없으면 null.
+    /// </summary>
+    internal PropExitGate RevealHallExit()
+    {
+        if (!HallMode || !objectives.UsesExit || objectives.ExitRoom != hallRoom) return null;
+        var exit = hallStage.Exit;
+        if (exit == null) return null;
+        int done = objectives.Done, total = objectives.Total;
+        bool unlocked = objectives.ExitUnlocked;
+        SafeCall(() => exit.SetProgress(done, total, unlocked, false));
+        objectives.MarkExitShown(done, unlocked);
+        return exit as PropExitGate;
     }
 
     // 구역 제압 진행을 서버 진행 칸·화면에 밀어 넣는다(바뀐 때만).
@@ -202,7 +290,7 @@ public sealed partial class DungeonManager
     int IDungeonSiegeHost.SiegeTier => Mathf.Clamp((int)threat.ThreatLevel, 0, 4);
     int IDungeonSiegeHost.SiegeFirstClears => threat.ClearedRooms;
     // 3차: 원격 콘솔로 서버 홀을 보는 동안에는 '홀에 있음'으로 본다(습격 적 체력바·소리 절감을 푼다).
-    bool IDungeonSiegeHost.PlayerInHall => PlayerInHall || RemoteViewingHall;
+    bool IDungeonSiegeHost.PlayerInHall => PlayerInHall || RemoteViewingHall || hallShowcase;
     Vector3 IDungeonSiegeHost.SiegeOrigin => Origin();
     int IDungeonSiegeHost.HallRoomId => hallRoom;
     int IDungeonSiegeHost.SiegeFloorSerial => floorSerial;

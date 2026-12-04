@@ -22,6 +22,9 @@ using DG.Tweening;
 /// - CctvTargets: 습격 적 표시 상자(빨강 꺾쇠 + 가운데 점 + 상자 아래 체력 막대, 공중 적은 위 작은 삼각형) — <see cref="TargetsClear"/>·<see cref="TargetAdd"/>·<see cref="TargetsCommit"/>(최대 <see cref="MaxTargets"/>).
 /// - Dot: 채운 원(REC 점 — 색은 iconColor). ActionButton 아이콘 <see cref="IconCctv"/>(감시 카메라).
 /// - 연구소 2차(2026-12-01): 샘플 기믹 삭제 — 캡슐 아이콘·목표 모양(캡슐 배지 줄)을 지웠다. 부품 번호 22는 1차 캡슐 아이콘 자리로 비워 둔다(<see cref="Part.Unused22"/> — 그리지 않음).
+/// - 2026-12-04 사용자('서버실 상태는 숫자 대신 아이콘으로 한눈에'): 서버 상태 줄(DungeonServerStatusRows — HUD 서버 판·원격 조종 화면 서버 판)이 쓰는 부품을 끝에 더했다(기존 부품 동작은 그대로).
+///   IconShieldBroken(방어막 0 — 방패를 지그재그 금으로 갈라 벌림)·RingTimer(줄어드는 고리 + 시계 바늘, <see cref="SetRing"/> — <see cref="RingSteps"/>칸 단위)·
+///   RaiderPips(살아 있는 습격 적 수만큼 적 표지, 넘치면 '+' — <see cref="SetRaiders"/>)·IconSecured(고리 + 체크). 색은 모두 <see cref="SetIconColor"/>.
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
@@ -61,6 +64,14 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         CctvTargets = 25,
         /// <summary>연구소: 채운 원(REC 점).</summary>
         Dot = 26,
+        /// <summary>2026-12-04: 깨진 방패(방어막 0) — IconShield 외곽을 지그재그 금으로 갈라 두 쪽을 벌린다(채움 없음).</summary>
+        IconShieldBroken = 27,
+        /// <summary>2026-12-04: 줄어드는 고리 타이머(남은 비율 — <see cref="SetRing"/>) + 흰 시계 바늘.</summary>
+        RingTimer = 28,
+        /// <summary>2026-12-04: 살아 있는 습격 적 표지 점(아래를 가리키는 삼각 — <see cref="SetRaiders"/>, 상한을 넘으면 '+').</summary>
+        RaiderPips = 29,
+        /// <summary>2026-12-04: 확보 완료(고리 + 흰 체크).</summary>
+        IconSecured = 30,
     }
 
     /// <summary>ActionButton 색상 톤(0 청록·1 앰버·2 경고 빨강).</summary>
@@ -82,6 +93,11 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
     public const float Slant = .364f;
     /// <summary>Flash 사각 꼴 상한.</summary>
     public const int MaxFlashQuads = 64;
+    /// <summary>2026-12-04 RingTimer: 고리를 끊어 그리는 칸 수(남은 비율이 이 단위로 바뀔 때만 다시 그린다).</summary>
+    public const int RingSteps = 48;
+    /// <summary>2026-12-04 RaiderPips: 적 표지 상한(부품이 좁으면 더 적다 — <see cref="RaiderCapFor"/>).</summary>
+    public const int MaxRaiderPips = 12;
+    private const float RaiderGap = 3f;
 
     // 구역 칩 상태(하위 3비트 = 종류, 위 비트 = 덧붙임)
     public const int RoomUnknown = 0, RoomKnown = 1, RoomVisited = 2, RoomCleared = 3, RoomBoss = 4, RoomBossCleared = 5;
@@ -149,6 +165,8 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
     private static readonly Color32 EdgeClear = new Color32(0, 0, 0, 0);
     private static readonly Color32 ScreenBracket = new Color32(214, 240, 255, 190);
     private static readonly Color32 ScreenCross = new Color32(214, 240, 255, 70);
+    // 2026-12-04 서버 상태 아이콘: 고리 타이머 켠 칸·습격 적 표지 수(상한 + 1까지 — 넘침 표시)
+    private int ringSteps, raiderShown;
 
     private int dirtyCount, lastVertexCount;
 
@@ -210,6 +228,13 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
     public float TargetHalf(int i) => i >= 0 && i < targetCount ? targetHalves[i] : 0f;
     public float TargetHealth(int i) => i >= 0 && i < targetCount ? targetHealth[i] : 0f;
     public bool TargetFlying(int i) => i >= 0 && i < targetCount && targetFlying[i];
+    /// <summary>2026-12-04 RingTimer: 켠 칸 수(0~<see cref="RingSteps"/>).</summary>
+    public int RingShown => ringSteps;
+    /// <summary>2026-12-04 RaiderPips: 받은 적 수(상한 + 1에서 멈춤)·이 부품 크기의 표지 상한·그린 표지 수·넘침('+') 여부(검증용).</summary>
+    public int RaiderShown => raiderShown;
+    public int RaiderCap => RaiderCapFor(rectTransform.rect);
+    public int RaiderDots => Mathf.Min(raiderShown, RaiderCap);
+    public bool RaiderOverflow => raiderShown > RaiderCap;
 
     private void MarkDirty()
     {
@@ -460,6 +485,34 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         MarkDirty();
     }
 
+    /// <summary>2026-12-04 RingTimer: 남은 비율(0~1). <see cref="RingSteps"/>칸 단위로 올림해 칸이 바뀔 때만 다시 그린다.</summary>
+    public void SetRing(float remaining01)
+    {
+        int steps = Mathf.Clamp(Mathf.CeilToInt(Mathf.Clamp01(remaining01) * RingSteps - .0001f), 0, RingSteps);
+        if (steps == ringSteps) return;
+        ringSteps = steps;
+        MarkDirty();
+    }
+
+    /// <summary>2026-12-04 RaiderPips: 살아 있는 습격 적 수. 상한(<see cref="RaiderCapFor"/>)을 넘는 수는 모두 같은 넘침 표시라 다시 그리지 않는다.</summary>
+    public void SetRaiders(int count)
+    {
+        int shown = Mathf.Clamp(count, 0, RaiderCapFor(rectTransform.rect) + 1);
+        if (shown == raiderShown) return;
+        raiderShown = shown;
+        MarkDirty();
+    }
+
+    /// <summary>2026-12-04 RaiderPips: 사각형 r에 들어가는 적 표지 수(표지 n개 + 넘침 '+' 한 자리, 1~<see cref="MaxRaiderPips"/>).</summary>
+    public static int RaiderCapFor(Rect r)
+    {
+        float s = RaiderSize(r);
+        return Mathf.Clamp(Mathf.FloorToInt((r.width - s) / (s + RaiderGap) + 1e-3f), 1, MaxRaiderPips);
+    }
+
+    // 적 표지 한 개의 크기(px) = 부품 높이(6~12).
+    private static float RaiderSize(Rect r) => Mathf.Clamp(r.height, 6f, 12f);
+
     // ===== 자리(부품 사각형 r 기준 — 부르는 쪽·검증이 같은 함수를 쓴다) =====
 
     /// <summary>Ladder4 칸 i(0 미흡 … 3 무결점)의 사각 꼴(아래 왼쪽부터 반시계).</summary>
@@ -612,6 +665,10 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
             case Part.CctvScreen: WriteCctvScreen(vh, r); break;
             case Part.CctvTargets: WriteCctvTargets(vh, r); break;
             case Part.Dot: Disc(vh, r.center, Mathf.Min(r.width, r.height) * .5f, iconColor); break;
+            case Part.IconShieldBroken: WriteIconShieldBroken(vh, r); break;
+            case Part.RingTimer: WriteRingTimer(vh, r); break;
+            case Part.RaiderPips: WriteRaiderPips(vh, r); break;
+            case Part.IconSecured: WriteIconSecured(vh, r); break;
         }
         lastVertexCount = vh.currentVertCount;
     }
@@ -1242,6 +1299,104 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
                 vh.AddVert(new Vector2(tx, ty + 5f), BossRed, Vector2.zero);
                 vh.AddTriangle(k, k + 1, k + 2);
             }
+        }
+    }
+
+    // ===== 2026-12-04: 서버 상태 아이콘(깨진 방패·고리 타이머·습격 적 표지·확보 완료) =====
+
+    // 깨진 방패(방어막 0): IconShield와 같은 외곽을 가운데 지그재그 금으로 가르고 두 쪽을 양옆으로 벌린다(왼쪽은 조금 내려앉음). 채움 없음.
+    private void WriteIconShieldBroken(VertexHelper vh, Rect r)
+    {
+        var c = r.center;
+        float hw = r.width * .38f, hh = r.height * .42f, w = 1.6f;
+        float gap = Mathf.Max(1.5f, hw * .16f);
+        // 벌린 쪽 바깥 꼭짓점(틈 + 폭 + 선 두께 절반)이 사각형 안에 들게 폭을 줄인다(18px에서 0.1px 넘쳤다).
+        hw = Mathf.Min(hw, r.width * .5f - gap - w * .5f);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            Vector2 o = new Vector2(side * gap, side < 0 ? -gap * .3f : 0f);
+            Vector2 top = c + o + new Vector2(0f, hh), bot = c + o + new Vector2(0f, -hh);
+            Vector2 upper = c + o + new Vector2(side * hw, hh * .52f), lower = c + o + new Vector2(side * hw * .86f, -hh * .25f);
+            Draw.Line(vh, top, upper, w, iconColor);
+            Draw.Line(vh, upper, lower, w, iconColor);
+            Draw.Line(vh, lower, bot, w, iconColor);
+            // 금(두 쪽이 같은 지그재그를 나눠 가진다)
+            Vector2 k1 = c + o + new Vector2(-hw * .2f, hh * .38f), k2 = c + o + new Vector2(hw * .16f, -hh * .02f), k3 = c + o + new Vector2(-hw * .12f, -hh * .46f);
+            Draw.Line(vh, top, k1, w, iconColor);
+            Draw.Line(vh, k1, k2, w, iconColor);
+            Draw.Line(vh, k2, k3, w, iconColor);
+            Draw.Line(vh, k3, bot, w, iconColor);
+        }
+    }
+
+    // 고리 타이머: 흐린 바탕 고리 + 남은 호(12시에서 시계 방향으로 남은 만큼 — 시간이 갈수록 줄어든다) + 흰 시계 바늘(12시·3시) + 가운데 점.
+    private void WriteRingTimer(VertexHelper vh, Rect r)
+    {
+        var c = r.center;
+        float rad = Mathf.Min(r.width, r.height) * .46f;
+        if (rad < 3f) return;
+        float t = Mathf.Max(2f, rad * .24f);
+        Color32 back = iconColor; back.a = 56;
+        RingBand(vh, c, rad, t, 90f, -360f, back);
+        if (ringSteps > 0) RingBand(vh, c, rad, t, 90f, -360f * ringSteps / RingSteps, iconColor);
+        float hand = Mathf.Max(1.2f, rad * .14f), inner = rad - t;
+        Draw.Line(vh, c, c + new Vector2(0f, inner * .78f), hand, Frame);
+        Draw.Line(vh, c, c + new Vector2(inner * .58f, 0f), hand, Frame);
+        Disc(vh, c, hand * 1.1f, Frame);
+    }
+
+    // 습격 적 표지: 왼쪽부터 아래를 가리키는 삼각(적 표지 — 색 iconColor) + 가운데 어두운 마름모. 상한을 넘으면 다음 자리에 '+'.
+    private void WriteRaiderPips(VertexHelper vh, Rect r)
+    {
+        if (raiderShown <= 0) return;
+        int cap = RaiderCapFor(r);
+        int n = Mathf.Min(raiderShown, cap);
+        float s = RaiderSize(r), y = r.center.y;
+        for (int i = 0; i < n; i++)
+        {
+            float x = r.xMin + i * (s + RaiderGap);
+            int k = vh.currentVertCount;
+            vh.AddVert(new Vector2(x, y + s * .42f), iconColor, Vector2.zero);
+            vh.AddVert(new Vector2(x + s, y + s * .42f), iconColor, Vector2.zero);
+            vh.AddVert(new Vector2(x + s * .5f, y - s * .5f), iconColor, Vector2.zero);
+            vh.AddTriangle(k, k + 1, k + 2);
+            Draw.Diamond(vh, new Vector2(x + s * .5f, y + s * .1f), s * .17f, TickDark);
+        }
+        if (raiderShown > cap)
+        {
+            float x = r.xMin + cap * (s + RaiderGap);
+            Draw.Cross(vh, new Vector2(x + s * .5f, y), s * .42f, Mathf.Max(1.6f, s * .2f), iconColor);
+        }
+    }
+
+    // 확보 완료: 옅은 원 채움 + 고리 + 흰 체크.
+    private void WriteIconSecured(VertexHelper vh, Rect r)
+    {
+        var c = r.center;
+        float rad = Mathf.Min(r.width, r.height) * .46f;
+        if (rad < 3f) return;
+        float t = Mathf.Max(1.6f, rad * .16f);
+        Color32 fill = iconColor; fill.a = 45;
+        Disc(vh, c, rad - t, fill);
+        RingBand(vh, c, rad, t, 90f, -360f, iconColor);
+        float w = Mathf.Max(1.8f, rad * .2f);
+        Vector2 a = c + new Vector2(-rad * .45f, rad * .02f), b = c + new Vector2(-rad * .12f, -rad * .32f), d = c + new Vector2(rad * .48f, rad * .34f);
+        Draw.Line(vh, a, b, w, Frame);
+        Draw.Line(vh, b, d, w, Frame);
+    }
+
+    // 고리 띠(가운데 c, 바깥 반지름 rad, 두께 t): startDeg부터 sweepDeg만큼(음수 = 시계 방향), 7.5°마다 한 조각.
+    private static void RingBand(VertexHelper vh, Vector2 c, float rad, float t, float startDeg, float sweepDeg, Color32 tint)
+    {
+        if (tint.a == 0 || Mathf.Abs(sweepDeg) < .01f) return;
+        int segs = Mathf.Max(1, Mathf.CeilToInt(Mathf.Abs(sweepDeg) / 7.5f - .001f));
+        float inner = Mathf.Max(0f, rad - t);
+        float step = sweepDeg / segs * Mathf.Deg2Rad, a0 = startDeg * Mathf.Deg2Rad;
+        for (int k = 0; k < segs; k++)
+        {
+            float a = a0 + step * k, b = a + step;
+            Vector2 da = new Vector2(Mathf.Cos(a), Mathf.Sin(a)), db = new Vector2(Mathf.Cos(b), Mathf.Sin(b));
+            Draw.Quad(vh, c + da * inner, c + da * rad, c + db * rad, c + db * inner, tint);
         }
     }
 

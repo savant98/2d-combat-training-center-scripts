@@ -14,6 +14,10 @@ using UnityEngine;
 ///   DungeonRoomStage.BeginPreview, 방 상태 변경 없음) → 카메라를 출구 문으로 → 볼트 풀림·램프 점등(마지막 레버는 봉인·문짝 열림, PropExitGate.SetProgress) → 머묾 →
 ///   덮개(반대 방향) → 레버 방 복원(보류 해제 — Wave 장치 재조립·경로 크레인 집 복귀·중력 Prop 위치 손실 없음) → 끝. 문이 진행을 보였으면 지연 재생 기록(MarkExitShown)을 남긴다.
 ///   끊기면(패배·재도전·퇴장) 레버 방을 되살리고 기록을 남기지 않는다 → 시작 방에 돌아왔을 때 4차 지연 재생이 대신한다.
+/// - 서버 변신 컷씬(<see cref="TryPlayServerReveal"/>, 2026-12-04 사용자 — 광학병기훈련 모든 방 소탕 시 서버실과 코어가 문으로 변하는 장면): Player가 서버 홀 밖이면
+///   잠깐 머묾 → 덮개(던전 지도에서 서버 홀 쪽) → 서버 홀 실시간 영상(DungeonServerCctv 실시간 시야 — 메인 카메라와 같은 후처리)을 화면 가득(UI Canvas 맨 아래) → 서버 문에 진행을 밀어 넣어
+///   변신 시작(코어 상승·결합 → 하우징 → 문 열림, LabServerGate) → 끝날 때까지 + 머묾 → 덮개 → 영상 걷기 → 걷힘. 홀은 원점에 계속 서 있고 카메라 범위는 지금 방을 따르므로
+///   메인 카메라를 옮기지 않는다. 그동안 홀 소리를 연다(DungeonManager.BeginHallShowcase). 진행은 밀어 넣는 순간 보인 것으로 기록한다(끊겨도 홀의 서버 문은 스스로 변신을 마친다).
 /// - 문 컷씬(<see cref="PlayExitEntry"/>): 흡입(문 실물 또는 직접) → 문틀·문짝을 Player 앞에 그리고 문짝 닫힘 → 맞물리면 Player 숨김 → 봉인 원위치 → '닫히고 불 켜진 문'.
 ///   그동안 SetFacilityBusy로 Wave 종료를 미룬다. 다음 Wave 시작 방에 도착 자리(DungeonArrivalSlot)가 있으면 실행 사본의 다음 Wave teleportAtStart = false(크레인 생략,
 ///   문 좌표가 일치하면 정렬 전환을 쓰고, 좌표가 다르거나 다음 Wave에서 암전을 켜면 화면이 가려진 동안 방을 교체한다.
@@ -24,9 +28,9 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class DungeonCutsceneDirector : MonoBehaviour
 {
-    public enum Kind { None, LeverReveal, ExitEntry }
+    public enum Kind { None, LeverReveal, ExitEntry, ServerReveal }
     public enum ArrivalPlan { None, Aligned, Blackout }
-    public enum Step { Idle, LeverWatch, CoverIn, Preview, CoverOut, Return, Intake, Closing, Blackout, Waiting, ArrivalWait, ArrivalOpen, WalkOut }
+    public enum Step { Idle, LeverWatch, CoverIn, Preview, CoverOut, Return, Intake, Closing, Blackout, Waiting, ArrivalWait, ArrivalOpen, WalkOut, HallFeed }
 
     // 다음 던전 시작(FloorStarted)을 기다리는 최대 시간(초, 판단값 — Wave 종료 대기 1.2초 + 지형 패널 최대 약 3초보다 넉넉히).
     private const float ArrivalWaitLimit = 20f;
@@ -62,6 +66,8 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
     private int boltTotal;
     private Vector2 arrivalBodyLocal;
     private int standSide = 1;
+    // 서버 변신 컷씬의 서버 홀 실시간 영상(UI Canvas 맨 아래 — 실행 중 한 번 만들고 다시 쓴다).
+    private UnityEngine.UI.RawImage hallFeed;
 
     public Kind Current { get; private set; }
     public Step CurrentStep { get; private set; }
@@ -76,6 +82,10 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
     public ArrivalPlan LastPlan { get; private set; }
     /// <summary>끝까지 마친 레버 컷씬·문 닫힘·문 도착 수(검사용).</summary>
     public int LeverReveals { get; private set; }
+    /// <summary>끝까지 본 서버 변신 컷씬 수(검사용).</summary>
+    public int ServerReveals { get; private set; }
+    /// <summary>서버 홀 실시간 영상을 화면에 깔고 있는지(검사용).</summary>
+    public bool HallFeedShown => hallFeed != null && hallFeed.enabled && hallFeed.texture != null;
     public int ExitClosures { get; private set; }
     public int Arrivals { get; private set; }
     /// <summary>끊긴 수와 마지막 까닭(검사용).</summary>
@@ -110,6 +120,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         if (dungeon != null) dungeon.FloorStarted -= OnFloorStarted;
         if (overlay != null) Destroy(overlay.gameObject);
         if (focus != null) Destroy(focus.gameObject);
+        if (hallFeed != null) Destroy(hallFeed.gameObject);
     }
 
     // ── 레버 컷씬 ──
@@ -231,6 +242,169 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
             LastDuration = Time.time - began;
             Cleanup(finished ? null : "레버 컷씬 끊김");
         }
+    }
+
+    // ── 서버 변신 컷씬(2026-12-04) ──
+
+    /// <summary>서버 변신 컷씬을 쓸 수 있는 설정인지(레버 컷씬 설정을 따른다 — 같은 '출구 해금 공개' 묶음).</summary>
+    public bool ServerRevealEnabled => DungeonRulesSO.Default != null && DungeonRulesSO.Default.leverCutscene;
+
+    /// <summary>
+    /// 광학병기훈련(상시 서버 홀)에서 모든 전투 구역을 제압한 뒤 DungeonManager.Lab이 부른다. Player가 서버 홀 밖이고 다른 컷씬이 없으면 시작하고 true.
+    /// 홀에 있으면 false(그 자리에서 서버가 문으로 변하는 모습을 직접 본다 — 기존 지연 재생).
+    /// </summary>
+    public bool TryPlayServerReveal()
+    {
+        if (!ServerRevealEnabled || IsPlaying || dungeon == null || !isActiveAndEnabled || !dungeon.HallMode || dungeon.PlayerInHall || dungeon.IsHalted) return false;
+        var objectives = dungeon.Objectives;
+        if (dungeon.Floor == null || !objectives.UsesExit || objectives.ExitEntered || !objectives.ExitUnlocked) return false;
+        var player = Player();
+        if (player == null || player.Motor == null) return false;
+        Current = Kind.ServerReveal;
+        routine = StartCoroutine(ServerRevealRoutine(dungeon.CurrentRoom, dungeon.HallRoom));
+        return Current == Kind.ServerReveal;
+    }
+
+    private IEnumerator ServerRevealRoutine(int fromRoom, int hallRoom)
+    {
+        float began = Time.time;
+        bool finished = false;
+        var rules = DungeonRulesSO.Default;
+        try
+        {
+            var player = Player();
+            Begin(Kind.ServerReveal, player);
+            // 1) 마지막 구역 제압(ROOM CLEAR)을 잠깐 보인다. 카메라는 Player 그대로.
+            CurrentStep = Step.LeverWatch;
+            for (float t = 0f; t < rules.leverWatchTime; t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                yield return null;
+            }
+            // 2) 덮기(던전 지도에서 서버 홀 쪽으로 흐르는 관 속).
+            int direction = GridDirection(fromRoom, hallRoom);
+            CurrentStep = Step.CoverIn;
+            StartCover(rules, direction);
+            for (float t = 0f; t < rules.cutsceneCoverTime; t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                DriveCover(Ease(t / rules.cutsceneCoverTime), 0f);
+                yield return null;
+            }
+            DriveCover(1f, 0f);
+            // 3) 덮인 동안: 서버 홀 실시간 영상을 화면 가득 깐다(홀 소리도 연다). 영상을 못 켜면 끊고 홀에 돌아왔을 때 지연 재생이 대신한다.
+            var texture = dungeon.BeginHallShowcase();
+            if (texture == null) yield break;
+            ShowHallFeed(texture);
+            CurrentStep = Step.HallFeed;
+            StartReveal(rules);
+            for (float t = 0f; t < rules.cutsceneRevealTime; t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                TickHallFeed();
+                DriveCover(1f, Ease(t / rules.cutsceneRevealTime));
+                yield return null;
+            }
+            HideCover(false);
+            // 4) 걷힌 뒤 서버 문에 진행을 밀어 넣는다(변신 시작 — 코어 상승·결합 → 하우징 → 볼트·봉인·문짝). 끝날 때까지 → 머묾.
+            var gate = dungeon.RevealHallExit();
+            var server = gate != null ? gate.GetComponent<LabServerGate>() : null;
+            float limit = rules.exitRevealLimit + (server != null ? server.ReleaseTime : 0f);
+            for (float t = 0f; t < limit && Transforming(server, gate); t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                TickHallFeed();
+                yield return null;
+            }
+            for (float t = 0f; t < rules.exitRevealHold; t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                TickHallFeed();
+                yield return null;
+            }
+            // 5) 덮기(반대 방향) → 영상 걷기(홀 소리 닫기) → 걷기.
+            CurrentStep = Step.CoverOut;
+            StartCover(rules, -direction);
+            for (float t = 0f; t < rules.cutsceneCoverTime; t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                TickHallFeed();
+                DriveCover(Ease(t / rules.cutsceneCoverTime), 0f);
+                yield return null;
+            }
+            DriveCover(1f, 0f);
+            HideHallFeed();
+            CurrentStep = Step.Return;
+            StartReveal(rules);
+            for (float t = 0f; t < rules.cutsceneRevealTime; t += Time.deltaTime)
+            {
+                if (ServerRevealBroken()) yield break;
+                DriveCover(1f, Ease(t / rules.cutsceneRevealTime));
+                yield return null;
+            }
+            HideCover(false);
+            ServerReveals++;
+            finished = true;
+        }
+        finally
+        {
+            LastDuration = Time.time - began;
+            Cleanup(finished ? null : "서버 변신 컷씬 끊김");
+        }
+    }
+
+    // 서버 문이 아직 변신 중인지(문 모습이 아니거나 볼트·봉인·문짝 연출 중).
+    private static bool Transforming(LabServerGate server, PropExitGate gate)
+        => (server != null && server.CurrentForm != LabServerGate.Form.Door) || (gate != null && gate.Sequencing);
+
+    // 서버 변신 컷씬을 멈춰야 하는지: 레버 컷씬과 같고, 출구에 들어갔어도 멈춘다(컷씬 동안 Player는 붙잡혀 홀에 들어오지 못한다).
+    private bool ServerRevealBroken() => LeverBroken() || dungeon.Objectives.ExitEntered;
+
+    // 서버 홀 실시간 영상: UI Canvas 맨 아래(첫 자식)에 화면 가득 — 덮개·검은 띠·암전·HUD가 모두 그 위에 그려진다(원격 조종 화면과 같은 자리).
+    private void ShowHallFeed(Texture texture)
+    {
+        if (hallFeed == null)
+        {
+            var effect = FindFirstObjectByType<ScreenEffect>(FindObjectsInactive.Include);
+            var canvas = effect != null && effect.OverlayRoot != null ? effect.OverlayRoot.parent : null;
+            if (canvas == null) return;
+            var go = new GameObject("DungeonServerRevealFeed", typeof(RectTransform), typeof(UnityEngine.UI.RawImage));
+            go.layer = canvas.gameObject.layer;
+            var rect = (RectTransform)go.transform;
+            rect.SetParent(canvas, false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            hallFeed = go.GetComponent<UnityEngine.UI.RawImage>();
+            hallFeed.raycastTarget = false;
+        }
+        hallFeed.transform.SetAsFirstSibling();
+        hallFeed.texture = texture;
+        hallFeed.color = Color.white;
+        hallFeed.enabled = true;
+        if (!hallFeed.gameObject.activeSelf) hallFeed.gameObject.SetActive(true);
+    }
+
+    // 영상 매 프레임: 화면 크기가 바뀌면 텍스처가 새로 만들어지므로 다시 건다.
+    private void TickHallFeed()
+    {
+        if (dungeon == null) return;
+        dungeon.TickHallShowcase();
+        var texture = dungeon.HallShowcaseTexture;
+        if (hallFeed != null && texture != null && hallFeed.texture != texture) hallFeed.texture = texture;
+    }
+
+    // 영상을 걷고 홀 실시간 시야·소리를 닫는다(여러 번 불러도 된다).
+    private void HideHallFeed()
+    {
+        if (hallFeed != null)
+        {
+            hallFeed.texture = null;
+            hallFeed.enabled = false;
+            if (hallFeed.gameObject.activeSelf) hallFeed.gameObject.SetActive(false);
+        }
+        try { if (dungeon != null) dungeon.EndHallShowcase(); }
+        catch (System.Exception e) { Debug.LogException(e, this); }
     }
 
     // 레버 컷씬을 멈춰야 하는지: 던전이 끝났거나 패배로 멈춤(Wave 정지·Player 사망).
@@ -547,6 +721,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         }
         if (exitGate != null) exitGate.SetLeavesFront(false);
         if (ArrivalGate != null) ArrivalGate.SetLeavesFront(false);
+        HideHallFeed();
         HideCover(true);
         RestoreCamera();
         ShowPlayer();

@@ -12,16 +12,16 @@ public static class InputBindingDisplay
     private static readonly Regex PromptToken = new Regex(@"\{(\w+)\}");
 
     public static string StoreSkill => FindLabel("Player/StoreSkill", null) ?? Get("Move", "down") + " + " + Get("Attack");
-    public static string Confirm => Get("UI/Submit");
-    public static string Cancel
-    {
-        get
-        {
-            string cancel = Get("UI/Cancel");
-            string escape = Get("Escape");
-            return cancel == escape ? cancel : cancel + " / " + escape;
-        }
-    }
+    // Enter·Esc는 메뉴 확인·취소의 고정 키다(2026-12-04 사용자 요청, InputManager.MenuConfirmKeys 참고).
+    // 바꿀 수 없는 키라 바꿀 수 있는 메뉴 키 뒤에 붙여 'Z / Enter'·'X / Esc'로 보여 준다.
+    public const string FixedConfirmKey = "Enter";
+    public const string FixedCancelKey = "Esc";
+    public static string Confirm => WithFixedKey(Get("UI/Submit"), FixedConfirmKey);
+    public static string Cancel => WithFixedKey(Get("UI/Cancel"), FixedCancelKey);
+
+    private static string WithFixedKey(string key, string fixedKey) =>
+        string.IsNullOrEmpty(key) || key == "미할당" || string.Equals(key, fixedKey, StringComparison.OrdinalIgnoreCase)
+            ? fixedKey : key + " / " + fixedKey;
 
     public static string Get(string action, string part = null)
     {
@@ -29,6 +29,8 @@ public static class InputBindingDisplay
         string qualified = action.Contains("/") ? action : "Player/" + action;
         if (qualified == "Player/StoreSkill") return StoreSkill;
         if (qualified == "Player/Inventory") return DisplayKey(InventoryPath, "Tab");
+        // Esc는 Escape 조작의 고정 키라(InputManager가 실행 중에 따로 묶는다) 저장된 옛 키 설정과 상관없이 Esc로 보여 준다.
+        if (qualified == "Player/Escape") return FixedCancelKey;
         if (qualified == "Player/Move" && string.IsNullOrEmpty(part)) return Get(action, "left") + " / " + Get(action, "right");
 
         string label = FindLabel(qualified, part);

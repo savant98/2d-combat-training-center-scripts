@@ -12,7 +12,7 @@ public sealed class DrillerDrillShotAbility : AiAbility
 
     private DrillerDrillShotDataSO settings;
     private LaserPreviewLine preview;
-    private readonly HashSet<PlayerHealth> struck = new();
+    private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
     private float extension;
@@ -44,9 +44,10 @@ public sealed class DrillerDrillShotAbility : AiAbility
             StopAbility();
             return;
         }
-        var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        // 2026-12-04 연구소 서버 방어: 습격 Driller는 서버 코어 조준점을 향한다(재정의가 없으면 Player).
+        var target = EnemyTargeting.TargetOf(controller);
         if (target != null)
-            controller.FacingUpdate(target.transform.position.x >= transform.position.x ? 1 : -1);
+            controller.FacingUpdate(target.position.x >= transform.position.x ? 1 : -1);
         controller.IgnoreExternalForces = true;
         rig.ResetMechanism();
         rig.Pivot = DrillerRig.PosePivot.Body;
@@ -151,8 +152,11 @@ public sealed class DrillerDrillShotAbility : AiAbility
         int count = controller.Motor.OverlapAttackBox(center, new Vector2(length, settings.drillHitThickness), angle, hits, playerLayer);
         for (int i = 0; i < count; i++)
         {
-            var health = hits[i] != null ? hits[i].GetComponentInParent<PlayerHealth>() : null;
-            if (health != null && struck.Add(health)) controller.RequestTouchDamage(health, damage, false);
+            var health = hits[i] != null ? hits[i].GetComponentInParent<HealthBase>() : null;
+            if (health == null || !EnemyAttackTargets.Accepts(health) || !struck.Add(health)) continue;
+            // 서버 코어 돔(ServerHealth)도 같은 접촉 피해로 맞힌다(2026-12-04 연구소 서버 방어).
+            if (health is PlayerHealth playerHealth) controller.RequestTouchDamage(playerHealth, damage, false);
+            else if (health is ServerHealth server) controller.RequestTouchDamage(server, damage, false);
         }
         sweptFrom = extension;
     }

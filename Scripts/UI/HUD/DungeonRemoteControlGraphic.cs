@@ -12,6 +12,10 @@ using UnityEngine.UI;
 ///   (방어 장치 조준선은 장치가 월드에 따로 그린다).
 ///   7차(2026-12-02 사용자 — 전격 수류탄 방어 시설 삭제): 전격 바깥 점선 원과 날아가는 동안의 흐린 조준점(dim)을 지웠다. 남은 장치는 게틀링·레이저포이고,
 ///   그 밖의 값(삭제된 종류 2 포함)은 기본 조준점만 그린다.
+/// - 2026-12-04 사용자('원격 방어 시설을 이용할 때 CCTV 화면처럼(화면 효과 포함)') — 원격 영상 위에만 까는 CCTV 효과 부품 두 개를 더했다(Frame·Reticle 동작은 그대로).
+///   · CctvScreen: 영상 색감 막(옅은 청록)·가로 주사선(3px마다 1px)·가장자리 어둡게(안쪽으로 투명해지는 띠 4개). 사각형이 바뀔 때만 다시 그린다.
+///     모서리 꺾쇠는 원격·직접 조종 모두 보이는 Frame이 이미 그리므로 여기서 다시 그리지 않는다.
+///   · Interference: 간섭 띠(위아래로 옅어지는 흰빛 띠 + 가는 줄 2개). 자리(위 → 아래로 흐름)는 원격 조종 화면이 anchoredPosition만 옮긴다.
 /// 시각 언어: Sci-fi 얇은 발광선(굵은 부품·톱니·액체 효과 없음 — 사용자 결정). 크기 변형 없음. 할당 없음(정점은 그릴 때 바로 계산).
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
@@ -21,6 +25,10 @@ public sealed class DungeonRemoteControlGraphic : MaskableGraphic
     {
         Frame = 0,
         Reticle = 1,
+        /// <summary>2026-12-04: 원격 CCTV 화면 막(색감 막·주사선·가장자리 어둡게).</summary>
+        CctvScreen = 2,
+        /// <summary>2026-12-04: 원격 CCTV 간섭 띠(자리는 원격 조종 화면이 옮긴다).</summary>
+        Interference = 3,
     }
 
     /// <summary>상태 호를 자르는 단위 수(값이 1/48 넘게 바뀔 때만 다시 그린다).</summary>
@@ -32,6 +40,14 @@ public sealed class DungeonRemoteControlGraphic : MaskableGraphic
     public static readonly Color32 GlowBand = new Color32(244, 248, 255, 24);
     public static readonly Color32 ChargeBlue = new Color32(63, 169, 255, 255);     // #3FA9FF(쉴드·중립 기능 파랑)
     public static readonly Color32 Track = new Color32(244, 248, 255, 40);
+    // 2026-12-04 원격 CCTV 효과 색
+    public static readonly Color32 CctvFilm = new Color32(16, 52, 60, 40);          // 영상 색감 막(옅은 청록 — 감시 카메라 톤)
+    public static readonly Color32 CctvScan = new Color32(0, 0, 0, 48);             // 주사선
+    public static readonly Color32 CctvEdge = new Color32(0, 0, 0, 150);            // 가장자리 어둡게
+    public static readonly Color32 CctvClear = new Color32(0, 0, 0, 0);
+    public static readonly Color32 BandGlow = new Color32(214, 240, 255, 22);       // 간섭 띠 가운데
+    public static readonly Color32 BandClear = new Color32(214, 240, 255, 0);
+    public static readonly Color32 BandLine = new Color32(214, 240, 255, 34);
 
     [SerializeField] private Part part = Part.Frame;
     [Tooltip("Frame: 화면 가장자리에서 테두리까지(px)")]
@@ -85,8 +101,13 @@ public sealed class DungeonRemoteControlGraphic : MaskableGraphic
     {
         vh.Clear();
         var r = rectTransform.rect;
-        if (part == Part.Frame) WriteFrame(vh, r);
-        else WriteReticle(vh, r);
+        switch (part)
+        {
+            case Part.Frame: WriteFrame(vh, r); break;
+            case Part.CctvScreen: WriteCctvScreen(vh, r); break;
+            case Part.Interference: WriteInterference(vh, r); break;
+            default: WriteReticle(vh, r); break;
+        }
         lastVertexCount = vh.currentVertCount;
     }
 
@@ -196,6 +217,47 @@ public sealed class DungeonRemoteControlGraphic : MaskableGraphic
             vh.AddTriangle(a, a + 2, a + 3);
             vh.AddTriangle(a, a + 3, a + 1);
         }
+    }
+
+    // ===== 2026-12-04: 원격 CCTV 효과 =====
+
+    // 화면 막: 색감 막(옅은 청록) + 가로 주사선(3px마다 1px) + 가장자리 어둡게(폭 = 짧은 변의 20%, 최대 220px — 안쪽으로 투명해지는 띠 4개).
+    private static void WriteCctvScreen(VertexHelper vh, Rect r)
+    {
+        if (r.width < 24f || r.height < 24f) return;
+        AddRect(vh, r, CctvFilm);
+        for (float y = r.yMin + 1f; y + 1f <= r.yMax; y += 3f) AddRect(vh, new Rect(r.xMin, y, r.width, 1f), CctvScan);
+        float e = Mathf.Min(220f, Mathf.Min(r.width, r.height) * .2f);
+        Gradient(vh, new Vector2(r.xMin, r.yMin), new Vector2(r.xMin + e, r.yMin), new Vector2(r.xMin + e, r.yMax), new Vector2(r.xMin, r.yMax), CctvEdge, CctvClear, CctvClear, CctvEdge);
+        Gradient(vh, new Vector2(r.xMax - e, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMax), new Vector2(r.xMax - e, r.yMax), CctvClear, CctvEdge, CctvEdge, CctvClear);
+        Gradient(vh, new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMin + e), new Vector2(r.xMin, r.yMin + e), CctvEdge, CctvEdge, CctvClear, CctvClear);
+        Gradient(vh, new Vector2(r.xMin, r.yMax - e), new Vector2(r.xMax, r.yMax - e), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax), CctvClear, CctvClear, CctvEdge, CctvEdge);
+    }
+
+    // 간섭 띠: 가운데가 밝고 위아래로 옅어지는 흰빛 띠 + 가운데 줄(2px) + 그 위 가는 줄(1px, 흐림).
+    private static void WriteInterference(VertexHelper vh, Rect r)
+    {
+        if (r.width < 4f || r.height < 4f) return;
+        float mid = r.center.y;
+        Gradient(vh, new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, mid), new Vector2(r.xMin, mid), BandClear, BandClear, BandGlow, BandGlow);
+        Gradient(vh, new Vector2(r.xMin, mid), new Vector2(r.xMax, mid), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax), BandGlow, BandGlow, BandClear, BandClear);
+        AddRect(vh, Rect.MinMaxRect(r.xMin, mid - 1f, r.xMax, mid + 1f), BandLine);
+        Color32 faint = BandLine;
+        faint.a = 18;
+        float y = mid + r.height * .18f;
+        AddRect(vh, Rect.MinMaxRect(r.xMin, y, r.xMax, Mathf.Min(r.yMax, y + 1f)), faint);
+    }
+
+    // 네 꼭짓점 색이 다른 사각 꼴(a → b → c → d 순서, 삼각형 a·b·c / a·c·d).
+    private static void Gradient(VertexHelper vh, Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
+    {
+        int i = vh.currentVertCount;
+        vh.AddVert(a, ca, Vector2.zero);
+        vh.AddVert(b, cb, Vector2.zero);
+        vh.AddVert(c, cc, Vector2.zero);
+        vh.AddVert(d, cd, Vector2.zero);
+        vh.AddTriangle(i, i + 1, i + 2);
+        vh.AddTriangle(i, i + 2, i + 3);
     }
 
     private static void AddRect(VertexHelper vh, Rect r, Color32 color)

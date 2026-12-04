@@ -13,7 +13,9 @@ public sealed class SelfTrainingStatistics
 
     private readonly List<SelfTrainingDamageRow> sources = new List<SelfTrainingDamageRow>();
     private readonly Queue<HitSample> recentHits = new Queue<HitSample>();
-    private readonly float[] seconds = new float[10];
+    // 초별 피해 칸은 측정 시간을 올림한 수만큼 둔다(7초 → 7칸, 소수 측정 시간이어도 마지막 부분 초를 담는다).
+    private static readonly int SecondCount = Mathf.CeilToInt(SelfTrainingController.MeasurementSeconds);
+    private readonly float[] seconds = new float[SecondCount];
     private double startedAt;
     private float windowDamage;
     private bool completed;

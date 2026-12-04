@@ -93,6 +93,8 @@ public class UIManager : MonoBehaviour
     {
         var current = GetCurrentEntry();
         if (current == null && (PauseInputBlocked || pauseMenuController == null)) return false;
+        // Esc는 메뉴 취소(UI.Cancel)에도 고정 키로 묶여 있다(2026-12-04). InputManager가 Escape와 그 메뉴 취소를 한 입력으로 함께 소비하므로
+        // 여기서 받은 Esc는 잠금 중에 삼켜도, 잠금이 풀린 뒤에도 HandleUIInput에서 OnCancel로 다시 처리되지 않는다.
         if (!InputManager.Pressed(Button.Escape)) return false;
         if (IsInputLocked()) return true;
 

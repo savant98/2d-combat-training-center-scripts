@@ -40,7 +40,7 @@ public sealed class PropDefenseWeapon : MonoBehaviour, IDungeonPropPart, IFacili
     [SerializeField, Tooltip("게틀링 탄(LabDefenseTracer — Player 기관총 탄 MachineGunBullet의 Variant, StarShot)")] private StarShot boltPrefab;
     [SerializeField, Min(1f)] private float fireRate = 14f;
     [SerializeField, Min(1f), Tooltip("탄속(5차 — Player 기관총과 같은 값)")] private float boltSpeed = 120f;
-    [SerializeField, Min(0f), Tooltip("한 발 피해(9차 — 30, 4차 15의 2배)")] private float boltDamage = 30f;
+    [SerializeField, Min(0f), Tooltip("한 발 피해(2026-12-04 사용자 — 9차 30의 50%인 15, 스킬 피해)")] private float boltDamage = 15f;
     [SerializeField, Range(0f, 15f)] private float spread = 2f;
     [SerializeField, Min(0f), Tooltip("쏘기 시작 전 포신이 도는 시간(초)")] private float spinUpTime = .22f;
     [SerializeField, Min(1), Tooltip("탄창(발 — 9차: 발사 속도 × 7초, 한 발에 1씩 쓴다)")] private int magazineSize = 98;
@@ -49,7 +49,7 @@ public sealed class PropDefenseWeapon : MonoBehaviour, IDungeonPropPart, IFacili
     [Header("레이저포(5차 — Player 레일건 일반 공격과 같은 방식)")]
     [SerializeField, Min(.02f), Tooltip("충전(레일건 준비 시간과 같은 값)")] private float chargeTime = .1f;
     [SerializeField, Min(.05f), Tooltip("한 발 뒤 다음 충전까지(레일건 실행 + 회복)")] private float shotInterval = .3f;
-    [SerializeField, Min(0f), Tooltip("한 발 피해(관통 — 맞은 적마다 한 번, 9차 — 45, 5차 90의 절반)")] private float shotDamage = 45f;
+    [SerializeField, Min(0f), Tooltip("한 발 피해(관통 — 맞은 적마다 한 번, 스킬 피해). 2026-12-04 사용자: 초당 피해를 게틀링의 80%로 — 0.4초 주기 연사 167.5 = 게틀링 15 × 14발 210의 80%")] private float shotDamage = 67f;
     [SerializeField, Min(.05f), Tooltip("판정 상자 반폭(칸 — 레일건과 같은 값)")] private float hitHalfWidth = .3f;
     [SerializeField, Min(5f), Tooltip("막히지 않을 때 빛줄기 길이(칸)")] private float beamRange = 70f;
     [SerializeField, Tooltip("보이는 빛줄기·잔광(Player 레일건과 같은 풀 개체 RailgunTracer)")] private RailgunTracer tracerPrefab;
@@ -383,7 +383,8 @@ public sealed class PropDefenseWeapon : MonoBehaviour, IDungeonPropPart, IFacili
         if (shot == null) return;
         shot.SetFireDirection(dir);
         shot.SetMuzzlePosition(origin);
-        shot.Initialize(operatorPlayer, new WeaponBaseSO.DamageInfo { damage = boltDamage, damageType = DamageType.Normal }, boltSpeed, 0, platformMask);
+        // 2026-12-04 사용자: 방어 시설 피해는 스킬 피해(쉴드 0인 적을 브레이크시킨다).
+        shot.Initialize(operatorPlayer, new WeaponBaseSO.DamageInfo { damage = boltDamage, damageType = DamageType.Skill }, boltSpeed, 0, platformMask);
     }
 
     // 레이저포(레일건 방식): 누르고 있으면 chargeTime 충전 → 발사 → shotInterval 뒤 다시 충전. 덜 찬 채 떼면 충전이 풀린다.
@@ -496,7 +497,7 @@ public sealed class PropDefenseWeapon : MonoBehaviour, IDungeonPropPart, IFacili
         int count = motor.OverlapAttackBox(from + direction * (reach * .5f), new Vector2(reach, hitHalfWidth * 2f), angle, railHits, enemyMask);
         int hits = 0;
         railSeen.Clear();
-        var info = new WeaponBaseSO.DamageInfo { damage = shotDamage, damageType = DamageType.Normal };
+        var info = new WeaponBaseSO.DamageInfo { damage = shotDamage, damageType = DamageType.Skill };   // 2026-12-04 사용자: 스킬 피해
         for (int i = 0; i < count; i++)
         {
             Collider2D hit = railHits[i];

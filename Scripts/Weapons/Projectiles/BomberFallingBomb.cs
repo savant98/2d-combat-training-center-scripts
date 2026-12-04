@@ -72,8 +72,9 @@ public class BomberFallingBomb : ProjectileBase
         damaged.Clear(); motor.OverlapAttackCircle(ExplosionPosition, explosionRadius, playerFilter, blastHits);
         foreach (var hit in blastHits)
         {
-            var health = hit.GetComponentInParent<PlayerHealth>();
-            if (health == null || !damaged.Add(health)) continue;
+            // 2026-12-04 연구소 서버 방어: Player와 서버 코어 돔(ServerHealth, Player 레이어 트리거)을 함께 다치게 한다.
+            var health = hit.GetComponentInParent<HealthBase>();
+            if (!EnemyAttackTargets.Accepts(health) || !damaged.Add(health)) continue;
             if (shieldInside && EnemyAttackBarriers.Inside(hit.bounds.center)) continue;
             health.TakeDamage(damageInfo, ExplosionPosition);
         }

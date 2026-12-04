@@ -61,6 +61,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private DungeonRoomState[] states = Array.Empty<DungeonRoomState>();
     private readonly List<DungeonMapRoom> mapRooms = new();
     private int currentRoom = -1;
+    // 지금 방 템플릿이 카메라 세로 고정(lockCameraY)을 켰는지(PlayerCameraFraming.LockedBottomY를 이 관리자가 켰는지).
+    private bool roomCameraLocked;
     // 던전을 시작·정리할 때마다 올린다. 늦게 끝난 코루틴·처치 처리기가 다음 던전에 끼어들지 않게 한다.
     private int floorSerial;
     // 이 실행 데이터로 던전을 시작한 적이 있는지. 그 뒤의 초기화(WavesReset)는 재도전으로 보고 새 구조를 만든다.
@@ -396,6 +398,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         startMoved = false;
         // 시작 방 셀은 WaveManager의 지형 준비(PrepareWave)가 이미 깔았다. Prop·출입구·시설만 세운다(시작 방은 시차 배경 방 — 덮개가 없다).
         ActiveStage.Enter(start, state, false, start.entry, DoorStateFor, next.objective, ExitPrefabFor(start), ArrivalPrefabFor(start));
+        ApplyRoomCamera(start);
         // 출구 문에 지금 진행(시작이므로 0)을 바로 맞춘다.
         PushExit(false);
         // 연구소: 서버 코어·격리 해치를 찾아 습격 진행을 시작한다.
@@ -417,6 +420,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     /// <summary>던전을 정리한다. graceful이면 Prop·출입구·장치가 퇴장 연출을 재생하고, 아니면 바로 풀로 돌아간다.</summary>
     private void EndFloor(bool graceful)
     {
+        ReleaseRoomCamera();
         AbortPassage();
         StopAllCoroutines();
         clearGate?.Abandon();
@@ -651,6 +655,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         SetWaveStart(door != null ? StandFeetLocal(door) : pad != null ? PadFeetLocal(pad) : room.entry);
         startMoved = true;
         EnterRoomStage(room, state, roomPoint);
+        ApplyRoomCamera(room);
         // 출구 문은 '마지막으로 보인 진행'으로 바로 세운다. 새 풀림은 도착한 뒤(AfterArrival) 차례로 재생한다(지연 재생).
         PushExit(false);
         SyncMap();
@@ -1284,6 +1289,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var points = new List<DungeonRoomDetailPoint>();
         var paths = new List<Vector2[]>();
         var feet = new List<Vector2>();
+        // 2026-12-04 사용자: 광학병기훈련(서버 방어 던전)에서는 원격 방어 콘솔만 지도 아이콘으로 표시한다 —
+        // 서버실 방어 장치·방어막 장치·점프대는 표식을 만들지 않는다(견인 광선은 원래 표식이 없다).
+        bool remoteOnlyDevices = floor.settings != null && floor.settings.UsesServerDefense;
         for (int i = 0; i < floor.rooms.Length; i++)
         {
             var room = floor.rooms[i];
@@ -1302,6 +1310,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
                 var info = room.props[k];
                 int kind = info != null ? FacilityKind(info.prefab, kinds) : -1;
                 if (kind < 0) continue;
+                if (remoteOnlyDevices && IsHiddenLabDevice(kind)) continue;
                 var local = info.spawnPosition;
                 int index = k;
                 if (kind == (int)DungeonDetailMarkerKind.CranePath || kind == (int)DungeonDetailMarkerKind.CraneAnchor)
@@ -1386,6 +1395,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         cache[prefab] = kind;
         return kind;
     }
+
+    /// <summary>서버 방어 던전에서 지도에 그리지 않는 장치 표식(방어 장치·방어막 장치·점프대 — 2026-12-04 사용자).</summary>
+    public static bool IsHiddenLabDevice(int kind) =>
+        kind == (int)DungeonDetailMarkerKind.DefenseWeapon || kind == (int)DungeonDetailMarkerKind.ShieldField
+        || kind == (int)DungeonDetailMarkerKind.JumpPad;
 
     private static RectInt CellBounds(WaveMapCell[] cells)
     {
@@ -1959,6 +1973,27 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         phase = DungeonRoomPhase.None;
         Raise(HostilesChanged, 0, fight.RequiredTotal);
     }
+
+    // ── 방 카메라 ──
+    // 2026-12-04: 방 템플릿이 카메라 세로 고정(lockCameraY)을 켰으면 화면 아랫변을 실내 바닥 cameraLockFloorRows칸 아래에 고정한다
+    // (크레인에 매달려도 바닥의 보스가 화면에 남는다 — 전투훈련 Wave 2 Stomper 보스방). 아니면 이 관리자가 켠 고정을 푼다.
+    private void ApplyRoomCamera(DungeonRoomData room)
+    {
+        var template = room != null && room.node != null ? room.node.template : null;
+        if (template == null || !template.lockCameraY) { ReleaseRoomCamera(); return; }
+        PlayerCameraFraming.LockedBottomY = Origin().y + room.interior.yMin - template.cameraLockFloorRows;
+        roomCameraLocked = true;
+    }
+
+    private void ReleaseRoomCamera()
+    {
+        if (!roomCameraLocked) return;
+        roomCameraLocked = false;
+        PlayerCameraFraming.LockedBottomY = null;
+    }
+
+    /// <summary>지금 방이 카메라 세로 고정을 켰는지(검사용).</summary>
+    public bool RoomCameraLocked => roomCameraLocked;
 
     // ── 좌표 ──
     // Wave 생성 기준점(spawnRoot)의 월드 위치. 방 데이터 좌표(템플릿 좌표)를 여기에 더한다.

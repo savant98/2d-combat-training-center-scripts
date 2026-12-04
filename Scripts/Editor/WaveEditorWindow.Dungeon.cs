@@ -56,7 +56,7 @@ public partial class WaveEditorWindow
     // 적 생성 규칙 인라인 편집에서 알려진 필드의 한글 이름(없는 필드는 Unity 기본 이름).
     private static readonly Dictionary<string, string> dungeonEncounterRuleLabels = new()
     {
-        { "baseDensity", "기준 밀집도 D0 (빈 칸 100칸당)" }, { "multipliers", "단계 배율 (입문→특급)" }, { "minCounts", "단계 최소 수" }, { "maxCount", "방당 최대 수" },
+        { "baseDensity", "기준 밀집도 D0 (빈 칸 100칸당)" }, { "multipliers", "단계 배율 (입문→특급)" }, { "minCounts", "단계 최소 수" }, { "maxCount", "방당 최대 수" }, { "areaExponent", "면적 지수 α (1 = 빈 칸 정비례)" }, { "referenceArea", "기준 면적 (빈 칸)" },
         { "thresholds", "단계 문턱 (첫 클리어 방 수)" }, { "concurrentCaps", "동시 생존 상한" }, { "firstWaveRatio", "첫 파도 비율" }, { "waveInterval", "파도 간격 (초)" },
         { "species", "적 종류" }, { "orientationBias", "방 방향 보정 배율" }, { "bulwark", "Bulwark 조건" },
         { "patrolRatio", "재입장 순찰 배율" }, { "patrolMin", "순찰 최소 수" }, { "patrolDelay", "순찰 생성 지연 (초)" },
@@ -1046,6 +1046,16 @@ public partial class WaveEditorWindow
         }
         var limit = serialized.FindProperty("maxPerFloor");
         if (limit != null) EditorGUILayout.PropertyField(limit, new GUIContent("던전당 최대 수", "한 던전에 이 템플릿을 둘 수 있는 최대 수입니다. 0이면 던전 설정의 '같은 템플릿 최대 수'를 씁니다."));
+        // 2026-12-04: 카메라 세로 고정(크레인에 매달려도 바닥의 보스가 화면에 남게 — 전투훈련 Wave 2 Stomper 보스방).
+        var lockY = serialized.FindProperty("lockCameraY");
+        if (lockY != null)
+        {
+            EditorGUILayout.PropertyField(lockY, new GUIContent("카메라 세로 고정", "이 방에서는 카메라 세로 위치를 고정합니다(가로는 Player를 따라감). 크레인에 매달리거나 높이 올라가도 바닥의 보스가 화면에 남습니다."));
+            var rows = serialized.FindProperty("cameraLockFloorRows");
+            if (lockY.boolValue && rows != null)
+                using (new EditorGUI.IndentLevelScope())
+                    EditorGUILayout.PropertyField(rows, new GUIContent("바닥 아래 보이는 칸", "세로 고정 때 화면 아랫변이 실내 바닥보다 몇 칸 아래에 오는지입니다. 2면 바닥 아래 벽 2줄이 보입니다."));
+        }
     }
     // 연속 값 enum(0부터)을 한글 이름 Popup으로 그린다.
     private static void DungeonEnumPopup(SerializedProperty property, string label, string tooltip, string[] names)

@@ -21,7 +21,9 @@ using UnityEngine.InputSystem;
 /// - 7차(2026-12-02 사용자 — '서버실을 중앙으로 … 서버실 중앙과 조종 장비가 같이 보이도록'): 원격 실시간 시야는 서버를 가로 가운데에 두고
 ///   서버 둘레와 조종 중인 장치가 함께 들어오는 크기로 그린다(최소 Player 평소 시야 — 메인 카메라 직교 크기). 어느 장치를 조종해도 서버 근처 적이 보인다.
 /// - 조종 입력: 이동 키 방향으로 포신을 돌리고(키보드 프로필 = 방향키), 마우스를 움직이면 커서를 겨눈다(마우스 조준 프로필의 기본). 발사 = 지금 공격 키(Attack).
-///   종료 = 원격 조종 화면(UI)이 ESC로 EndRemote를 부른다.
+///   종료(2026-12-04 사용자 — '원격 방어 시설·방어 시설 모두 공격 키로 공격, 점프 키로 취소'): 직접·원격 모두 점프 키(Jump)를 누르면 끝난다(TickRemote).
+///   ESC도 그대로 원격 조종 화면(UI)이 EndRemote를 부른다. 메뉴 취소 키(공격 키와 같은 X)로는 끝내지 않는다.
+///   끝낼 때 버튼 상태와 점프 입력 버퍼를 비워 그 점프가 Player 점프로 새지 않게 하고, 시작한 프레임의 점프 눌림은 버린다(시작하자마자 끝나지 않게).
 /// - 저절로 끝남: 서버 파괴·구역 제압, 던전 끝·패배·방 이동·컷씬, Player 피격·사망, 일시정지 메뉴, 장치가 사라짐.
 /// </summary>
 public sealed partial class DungeonManager : IDungeonRemoteHost, IDungeonRemoteDefenseSource, IDungeonRemoteLinkSource
@@ -50,6 +52,8 @@ public sealed partial class DungeonManager : IDungeonRemoteHost, IDungeonRemoteD
     public PropDefenseWeapon RemoteWeapon => remoteWeapon;
     /// <summary>검증용 입력 대신(회귀 검사 전용 — null이면 실제 입력): 조준 월드 점·발사.</summary>
     public static (Vector2 aim, bool fire)? RemoteInputOverride { get; set; }
+    /// <summary>검증용 종료 입력 대신(회귀 검사 전용): 참이면 다음 TickRemote가 점프 키를 누른 것처럼 세션을 끝내고 거짓으로 되돌린다.</summary>
+    public static bool RemoteExitOverride { get; set; }
     // 원격 콘솔로 서버 홀을 보는 중(습격 연산 절감을 풀고 홀 소리를 듣는다).
     private bool RemoteViewingHall => remoteWeapon != null && !remoteLocal;
 
@@ -257,6 +261,8 @@ public sealed partial class DungeonManager : IDungeonRemoteHost, IDungeonRemoteD
         var ui = UIManager.Instance;
         if (ui != null) { ui.PushGameplayBlock(); remoteBlockPushed = true; }
         StopPlayerForRemote(player);
+        // 2026-12-04: 점프 키 = 나가기. 시작한 프레임에 눌린 점프는 버린다(시작하자마자 끝나지 않게).
+        InputManager.Pressed(Button.Jump);
         var input = InputManager.Instance;
         remoteMouseAim = input != null && input.MouseAim;
         remoteLastMouse = MousePosition();
@@ -283,6 +289,9 @@ public sealed partial class DungeonManager : IDungeonRemoteHost, IDungeonRemoteD
         LabFeedback.RemoteListener = null;
         // 조종하던 발사 입력이 끝난 뒤 Player 공격으로 새지 않게 눌린 버튼 상태를 비운다.
         if (InputManager.Instance != null) InputManager.Instance.ClearButtonStates();
+        // 2026-12-04: 점프 키로 끝냈을 때 그 점프가 Player 점프 입력 버퍼에 남지 않게 한다(버튼 상태 비우기와 함께).
+        var abilities = player != null ? player.AbilityManager : null;
+        if (abilities != null && abilities.JumpAbility != null) abilities.JumpAbility.ClearPendingInput();
         if (playOff && player != null) LabFeedback.Play(siege.Rules != null ? siege.Rules.remoteLinkOffFeedback : null, remoteLocal ? weapon.transform.position : player.transform.position);
         remotePlayer = null;
         remoteConsole = null;
@@ -291,13 +300,23 @@ public sealed partial class DungeonManager : IDungeonRemoteHost, IDungeonRemoteD
         RaiseRemoteChanged();
     }
 
-    // Update 맨 앞(TickLab 안): 저절로 끝낼 조건 → 입력.
+    // Update 맨 앞(TickLab 안): 저절로 끝낼 조건 → 점프 키 나가기 → 입력.
     private void TickRemote()
     {
         if (remoteWeapon == null) return;
         if (ShouldEndRemote()) { EndRemoteSession(true); return; }
+        // 2026-12-04 사용자: 점프 키 = 나가기(직접·원격 모두). 게임 입력이 막힌 동안 Player는 점프 눌림을 읽지 않으므로 세션이 읽는다.
+        if (ConsumeRemoteExit()) { EndRemoteSession(true); return; }
         ReadRemoteInput(Time.deltaTime);
         if (!remoteLocal && cctv != null) cctv.TickLive();
+    }
+
+    // 점프 키로 끝낼지(눌림을 소비한다). 검증용 입력 대신(RemoteInputOverride)이 있으면 실제 키보드는 보지 않는다.
+    private static bool ConsumeRemoteExit()
+    {
+        if (RemoteExitOverride) { RemoteExitOverride = false; return true; }
+        if (RemoteInputOverride.HasValue) return false;
+        return InputManager.Pressed(Button.Jump);
     }
 
     private bool ShouldEndRemote()

@@ -1452,7 +1452,9 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (legendGraphic == null) return;
         int mask = DungeonMapMesh.LegendAll;
         bool lab = !IsWaveMode && ServerAlive() && serverSource.HasServer;
-        if (!lab) mask &= ~((1 << DungeonMapMesh.LegendServer) | (1 << DungeonMapMesh.LegendConsole) | (1 << DungeonMapMesh.LegendDefense) | (1 << DungeonMapMesh.LegendShield));
+        // 2026-12-04 사용자: 방어 장치·방어막 장치는 지도에 표시하지 않으므로(원격 콘솔만) 범례 칸도 늘 뺀다.
+        mask &= ~((1 << DungeonMapMesh.LegendDefense) | (1 << DungeonMapMesh.LegendShield));
+        if (!lab) mask &= ~((1 << DungeonMapMesh.LegendServer) | (1 << DungeonMapMesh.LegendConsole));
         else
         {
             var levers = ObjectiveAlive() && objectiveSource.HasObjective ? objectiveSource.ObjectiveMarkers : null;
@@ -1599,7 +1601,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         Advance(deltaTime);
     }
 
-    // 마우스 없이 키보드만으로 상세 맵 배율 조절([Q/E]·[-/+])·확인([ENTER])을 처리한다.
+    // 마우스 없이 키보드만으로 상세 맵 배율 조절([Q/E]·[-/+])을 처리한다.
+    // 확인(Z·Enter)은 UIManager의 공통 메뉴 확인이 OnConfirm으로 한 번만 전한다(2026-12-04 Enter 고정 확인 키 — 여기서 Enter를 또 읽으면 두 번 처리된다).
     private void PollKeyboardShortcuts()
     {
         var kb = Keyboard.current;
@@ -1611,8 +1614,6 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             else if (kb.eKey.wasPressedThisFrame || kb.equalsKey.wasPressedThisFrame || kb.numpadPlusKey.wasPressedThisFrame)
                 HandleZoomKey(1);
         }
-        if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
-            OnConfirm();
     }
 
     /// <summary>실제 시간 dt만큼 열기·닫기 연출과 Player 점을 진행한다(Update가 부른다. 검증은 직접 부른다). 그림이 바뀌었을 때만 다시 만든다.</summary>

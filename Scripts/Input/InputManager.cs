@@ -40,6 +40,8 @@ public class InputManager : MonoBehaviour
     public Vector2 MenuMove => inputActions.UI.Navigate.ReadValue<Vector2>();
     private readonly ButtonData menuConfirm = new();
     private readonly ButtonData menuCancel = new();
+    // 지금 눌린 메뉴 취소가 Esc에서 왔는지. Esc는 Escape 버튼과 메뉴 취소에 함께 들어오므로 둘을 한 입력으로 소비한다.
+    private bool menuCancelFromEscape;
     private readonly ButtonData storeSkill = new();
     private InputAction storeSkillAction;
     public static event System.Action BindingsChanged;
@@ -51,7 +53,13 @@ public class InputManager : MonoBehaviour
     public static bool StoreSkillPressed() => Instance != null && Instance.HasStoreSkillBinding && ConsumeMenuButton(Instance.storeSkill);
 
     public static bool MenuConfirmPressed() => Instance != null && ConsumeMenuButton(Instance.menuConfirm);
-    public static bool MenuCancelPressed() => Instance != null && ConsumeMenuButton(Instance.menuCancel);
+    public static bool MenuCancelPressed()
+    {
+        if (Instance == null || !ConsumeMenuButton(Instance.menuCancel)) return false;
+        // Esc로 들어온 메뉴 취소를 처리했으면 같은 입력의 Escape 버튼도 소비한다(UIManager의 Esc 처리가 한 번 더 닫거나 일시정지를 열지 않게).
+        if (Instance.menuCancelFromEscape && Instance.buttonDatas.TryGetValue(Button.Escape, out var escape)) ConsumeMenuButton(escape);
+        return true;
+    }
     private static bool ConsumeMenuButton(ButtonData data)
     {
         if (data.state != ButtonState.Pressed) return false;
@@ -59,9 +67,37 @@ public class InputManager : MonoBehaviour
         return true;
     }
 
-    private static bool IsMenuControl(UnityEngine.InputSystem.InputAction.CallbackContext context, string keyboardPath) =>
-        !(context.control.device is UnityEngine.InputSystem.Keyboard) ||
-        string.Equals(context.control.path.Substring(context.control.path.LastIndexOf('/') + 1), keyboardPath, System.StringComparison.OrdinalIgnoreCase);
+    // 키보드 메뉴 키. 2026-12-04 사용자 요청('Enter와 Esc는 변경할 수 없는 고정된 기본 선택·취소키, 다른 키와 중복되어도 됨, 어떤 UI에서도 공통 적용'):
+    // 확인은 Z·Enter·숫자패드 Enter, 취소는 X·Esc다. Enter·Esc는 실행 중에 따로 더한 묶음이라 옵션의 키 변경 목록에 없고(바꾸거나 지울 수 없음),
+    // 저장된 키 설정(묶음 id 기준)도 덮지 못한다. 다른 게임 조작에 같은 키를 배정해도 메뉴 확인·취소는 그대로 동작한다.
+    private static readonly string[] MenuConfirmKeys = { "z", "enter", "numpadEnter" };
+    private static readonly string[] MenuCancelKeys = { "x", "escape" };
+    private static readonly string[] FixedConfirmKeys = { "enter", "numpadEnter" };
+    private const string FixedCancelKey = "escape";
+
+    private static bool IsMenuControl(UnityEngine.InputSystem.InputAction.CallbackContext context, string[] keyboardKeys) =>
+        !(context.control.device is UnityEngine.InputSystem.Keyboard) || IsKeyboardKey(context.control, keyboardKeys);
+
+    private static bool IsKeyboardKey(UnityEngine.InputSystem.InputControl control, params string[] keys)
+    {
+        if (control == null || !(control.device is UnityEngine.InputSystem.Keyboard)) return false;
+        foreach (var key in keys)
+            if (string.Equals(control.name, key, System.StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    // Enter는 EventSystem(InputSystemUIInputModule)의 Submit에도 들어가, 마우스로 눌러 선택된 버튼을 메뉴 확인과 함께 한 번 더 누를 수 있다.
+    // 메뉴 확인은 UIManager가 맨 위 UI에 한 번만 전하므로 Enter 확인이면 EventSystem 선택을 풀어 같은 입력이 두 번 처리되지 않게 한다(글 입력 칸은 제외).
+    // 입력 콜백은 EventSystem.Update보다 먼저 돌아 같은 프레임의 Submit 대상이 비게 된다.
+    private static void ReleaseSubmitSelection()
+    {
+        var eventSystem = UnityEngine.EventSystems.EventSystem.current;
+        if (eventSystem == null || eventSystem.alreadySelecting) return;
+        var selected = eventSystem.currentSelectedGameObject;
+        if (selected == null || selected.GetComponent<UnityEngine.EventSystems.ISubmitHandler>() == null) return;
+        if (selected.GetComponent<TMPro.TMP_InputField>() != null || selected.GetComponent<UnityEngine.UI.InputField>() != null) return;
+        eventSystem.SetSelectedGameObject(null);
+    }
 
     private void Awake()
     {
@@ -78,6 +114,11 @@ public class InputManager : MonoBehaviour
         // 기존 UI map을 메뉴 입력의 원본으로 사용한다. gameplay 키를 바꿔도 메뉴 Z/X는 유지한다.
         inputActions.UI.Submit.AddBinding("<Keyboard>/z");
         inputActions.UI.Cancel.AddBinding("<Keyboard>/x");
+        // 고정 메뉴 키 Enter·숫자패드 Enter·Esc(MenuConfirmKeys 참고). Z/X 뒤에 붙여 키 안내가 계속 Z/X를 먼저 읽게 한다.
+        // Escape 조작에도 Esc를 따로 묶어, 예전에 저장된 키 설정이 원래 Esc 묶음을 바꿨더라도 Esc가 일시정지·닫기로 동작하게 한다.
+        foreach (var key in FixedConfirmKeys) inputActions.UI.Submit.AddBinding("<Keyboard>/" + key);
+        inputActions.UI.Cancel.AddBinding("<Keyboard>/" + FixedCancelKey);
+        inputActions.Player.Escape.AddBinding("<Keyboard>/" + FixedCancelKey);
         LoadControlProfile(DataManager.Instance.Options);
     }
 
@@ -100,12 +141,18 @@ public class InputManager : MonoBehaviour
 
         inputActions.UI.Submit.performed += ctx =>
         {
-            if (IsMenuControl(ctx, "z")) { menuConfirm.state = ButtonState.Pressed; menuConfirm.pressedThisFrame = true; }
+            if (!IsMenuControl(ctx, MenuConfirmKeys)) return;
+            menuConfirm.state = ButtonState.Pressed;
+            menuConfirm.pressedThisFrame = true;
+            if (IsKeyboardKey(ctx.control, FixedConfirmKeys)) ReleaseSubmitSelection();
         };
         inputActions.UI.Submit.canceled += _ => menuConfirm.state = ButtonState.Released;
         inputActions.UI.Cancel.performed += ctx =>
         {
-            if (IsMenuControl(ctx, "x")) { menuCancel.state = ButtonState.Pressed; menuCancel.pressedThisFrame = true; }
+            if (!IsMenuControl(ctx, MenuCancelKeys)) return;
+            menuCancel.state = ButtonState.Pressed;
+            menuCancel.pressedThisFrame = true;
+            menuCancelFromEscape = IsKeyboardKey(ctx.control, FixedCancelKey);
         };
         inputActions.UI.Cancel.canceled += _ => menuCancel.state = ButtonState.Released;
 
@@ -247,6 +294,7 @@ public class InputManager : MonoBehaviour
         Move = Vector2.zero;
         menuConfirm.state = menuCancel.state = storeSkill.state = ButtonState.None;
         menuConfirm.pressedThisFrame = menuCancel.pressedThisFrame = storeSkill.pressedThisFrame = false;
+        menuCancelFromEscape = false;
         foreach (var data in buttonDatas.Values) { data.state = ButtonState.None; data.pressedThisFrame = false; }
     }
 
@@ -289,6 +337,9 @@ public class InputManager : MonoBehaviour
             if (buttonData.state == ButtonState.Pressed)
             {
                 buttonData.state = ButtonState.Held;
+                // Esc로 처리한 Escape는 같은 입력의 메뉴 취소도 소비한다. 입력 잠금 중에 삼킨 Esc나 일시정지를 연 Esc가
+                // 잠금이 풀린 뒤 맨 위 UI의 OnCancel로 한 번 더 전해지지 않게 한다.
+                if (b == Button.Escape && Instance.menuCancelFromEscape) ConsumeMenuButton(Instance.menuCancel);
                 return true;
             }
         }

@@ -341,6 +341,9 @@ public sealed class AegisDownAttackAbility : FlyingAbility
 
     private float PlayerFeetY(float fallbackCenterY)
     {
+        // 2026-12-04 연구소 서버 방어: 습격 Aegis의 대상은 서버 코어 조준점이다 — 그 높이에서 아래로 바닥을 찾는다.
+        if (EnemyTargeting.HasOverride(controller))
+            return fallbackCenterY;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         var health = player != null ? player.Health : null;
         if (health != cachedPlayerHealth || (health != null && cachedPlayerBody == null))

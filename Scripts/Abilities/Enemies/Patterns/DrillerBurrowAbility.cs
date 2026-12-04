@@ -54,8 +54,8 @@ public sealed class DrillerBurrowAbility : AiAbility
 
     protected override void OnWindupStart()
     {
-        var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        player = target != null ? target.transform : null;
+        // 2026-12-04 연구소 서버 방어: 습격 Driller는 서버 코어 조준점을 노린다(재정의가 없으면 Player).
+        player = EnemyTargeting.TargetOf(controller);
         if (rig == null || !controller.IsGrounded)
         {
             StopAbility();
