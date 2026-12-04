@@ -373,6 +373,24 @@ public static class DungeonRunBuilder
                 foreach (var room in floor.rooms)
                     if (room != null && room.Id != layout.startRoom) OffsetRoom(room, offset);
         }
+        if (!settings.UsesServerDefense && settings.secretEvent != null)
+        {
+            floor.secrets = DungeonSecretRoom.Build(floor, template => StyleMap(template, data));
+            foreach (var secret in floor.secrets)
+            {
+                var host = floor.Room(secret.HostId);
+                secret.WallPropIndex = host.props.Length;
+                Array.Resize(ref host.props, host.props.Length + 1);
+                host.props[secret.WallPropIndex] = new WaveSpawnInfo
+                {
+                    prefab = settings.secretEvent.breakableWall.gameObject,
+                    spawnPosition = secret.HostFace + new Vector2(-secret.Direction * .13f, 1.5f),
+                    rotationSteps = secret.Direction < 0 ? 2 : 0,
+                    isRequiredToClear = false,
+                };
+                host.secret = secret;
+            }
+        }
         return floor;
     }
 

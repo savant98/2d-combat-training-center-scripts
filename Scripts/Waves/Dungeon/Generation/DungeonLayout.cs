@@ -9,6 +9,7 @@ public enum DungeonRoomKind
     Start = 0,
     Combat = 1,
     Boss = 2,
+    Secret = 3,
 }
 
 /// <summary>연결된 출입구 한 쌍의 한쪽.</summary>

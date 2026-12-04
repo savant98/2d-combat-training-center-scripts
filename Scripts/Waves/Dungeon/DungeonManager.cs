@@ -138,9 +138,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     public int FloorNumber => floor != null ? floor.waveIndex + 1 : 0;
     public int FloorCount => run != null && run.Data != null && run.Data.waves != null ? run.Data.waves.Length : 0;
     public IReadOnlyList<DungeonMapRoom> Rooms => mapRooms;
-    public int CurrentRoom => currentRoom;
+    public int CurrentRoom => insideSecret?.Chamber.Id ?? currentRoom;
     /// <summary>관 통과·텔레포트 중인지.</summary>
-    public bool IsPassing => passing;
+    public bool IsPassing => passing || secretPassage;
     /// <summary>던전 조건을 채워 Wave 종료를 기다리는 중인지.</summary>
     public bool IsFloorCleared => floorCleared;
     public DungeonRoomState RoomState(int id) => id >= 0 && id < states.Length ? states[id] : null;
@@ -158,11 +158,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private bool CutsceneBlocking => cutscenes != null && cutscenes.BlocksDungeon;
 
     // ── 읽기 전용 상태(IDungeonCombatSource) ──
-    public DungeonRoomPhase Phase => phase;
-    public int HostilesRemaining => (phase == DungeonRoomPhase.Hostile || phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredRemaining : 0;
-    public int HostilesTotal => encounter != null ? encounter.RequiredTotal : 0;
+    public DungeonRoomPhase Phase => insideSecret == null ? phase : DungeonRoomPhase.None;
+    public int HostilesRemaining => (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredRemaining : 0;
+    public int HostilesTotal => insideSecret == null && encounter != null ? encounter.RequiredTotal : 0;
     public bool HostilesAllSpawned => encounter == null || encounter.SpawningDone;
-    public IReadOnlyList<EnemyController> HostileEnemies => (phase == DungeonRoomPhase.Hostile || phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredEnemies : NoEnemies;
+    public IReadOnlyList<EnemyController> HostileEnemies => (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredEnemies : NoEnemies;
     public bool IsBossRoom => floor != null && currentRoom >= 0 && currentRoom == floor.layout.bossRoom;
     public bool IsHalted => floor == null || WaveHalted();
 
@@ -273,6 +273,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     {
         // 방을 떠나 방 내용이 꺼지면 Wave도 멈춘다(WaveManager.OnDisable). 진행 중이던 관 통과를 풀고 방을 바로 거둔다.
         DungeonRunState.Exit(this);
+        ResetSecretGate();
         EndFloor(false);
     }
 
@@ -316,6 +317,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 6차: 재도전·강제 정리면 진행 중인 컷씬을 먼저 끊고 원복한다(미리보기 방·문 안의 Player·크레인 생략 사본).
         if (cutscenes != null) cutscenes.Abort("재도전");
         bool retry = begun;
+        ResetSecretGate();
         EndFloor(true);
         if (!retry || run == null) return;
         // 재도전: 같은 실행 사본을 새 시드로 다시 만든다(매번 다른 구조). 지형 초기화(ResetMap)는 이미 옛 시작 방으로 돌아갔으므로 새 시작 방으로 바로 바꾼다.
@@ -420,6 +422,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     /// <summary>던전을 정리한다. graceful이면 Prop·출입구·장치가 퇴장 연출을 재생하고, 아니면 바로 풀로 돌아간다.</summary>
     private void EndFloor(bool graceful)
     {
+        LeaveSecretStage();
+        UntrackSecretBoss();
         ReleaseRoomCamera();
         AbortPassage();
         StopAllCoroutines();
@@ -464,6 +468,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 연구소: 서버 습격 시계는 Player가 어느 방에 있든 흐른다(아래 방 이동 감지의 조건보다 먼저).
         TickLab();
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
+        if (CheckSecretPassage()) return;
         var state = RoomState(currentRoom);
         if (state == null || !state.cleared || state.locked) return;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
@@ -655,6 +660,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         SetWaveStart(door != null ? StandFeetLocal(door) : pad != null ? PadFeetLocal(pad) : room.entry);
         startMoved = true;
         EnterRoomStage(room, state, roomPoint);
+        WatchSecretWall(room);
         ApplyRoomCamera(room);
         // 출구 문은 '마지막으로 보인 진행'으로 바로 세운다. 새 풀림은 도착한 뒤(AfterArrival) 차례로 재생한다(지연 재생).
         PushExit(false);
@@ -927,6 +933,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         Vector2 point = template != null && template.overrideClearPortalPosition ? template.clearPortalPosition : room.entry;
         run.Data.overrideClearPortalPosition = true;
         run.Data.clearPortalPosition = point;
+        CreateSecretGate();
     }
 
     // ── 시설 접점(IDungeonFacilityHost) ──
@@ -935,7 +942,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     /// 수리 도중 방이 거둬져 회복을 잃지 않게 한다. 이미 탄 탑승은 SetFacilityBusy로 종료를 미룬다(Interrupted는 이 값을 보지 않는다).</summary>
     public bool CanUseFacilities => FacilitiesOpen && RoomState(currentRoom) is DungeonRoomState s && s.cleared && !s.locked;
     // 시설·목표 사용의 공통 조건(던전 진행·Wave 진행·관 통과 아님·컷씬 아님·패배 아님·던전 조건 미충족 — 7차에 CanCompleteObjectives와 나눠 씀).
-    private bool FacilitiesOpen => floor != null && !floorCleared && !passing && !CutsceneBlocking && waves != null && waves.IsWaveActive && !waves.IsPreparingWave && !WaveHalted();
+    private bool FacilitiesOpen => insideSecret == null && !secretPassage && floor != null && !floorCleared && !passing && !CutsceneBlocking && waves != null && waves.IsWaveActive && !waves.IsPreparingWave && !WaveHalted();
 
     /// <summary>층당 1회 표식을 이미 썼는지(IDungeonFacilityTokens). 같은 층에서 다시 세운 수리대가 처음부터 방전 상태로 선다.</summary>
     public bool IsFloorTokenUsed(string key) => floor != null && !string.IsNullOrEmpty(key) && floorTokens.Contains(key);
@@ -982,14 +989,15 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
 
     // ── 전투 중 시설 접점(IDungeonFacilityRoute) ──
     /// <summary>지금 방에 세운 연결 출입구(DungeonDoor — 시설은 FloorY를 읽으려고 캐스트해도 된다). 던전 밖이면 빈 목록.</summary>
-    public IReadOnlyList<IDungeonPassagePoint> RoomPassages => floor != null && ActiveStage != null ? ActiveStage.Doors : NoPassages;
+    public IReadOnlyList<IDungeonPassagePoint> RoomPassages => insideSecret == null && floor != null && ActiveStage != null ? ActiveStage.Doors : NoPassages;
 
     /// <summary>
     /// 전투 중 시설(크레인 붙기·탑승 — 4차에 차폐막 스위치·캐터펄트·승강기는 삭제)을 쓸 수 있는지: 던전 진행 중·Wave 진행 중(준비 아님)·관 통과 아님·패배 아님·
     /// 던전 조건 미충족. 지금 방의 클리어·잠금은 보지 않는다(CanUseFacilities와 다른 점).
     /// </summary>
     public bool CanUseFacilitiesInCombat
-        => floor != null && !floorCleared && !passing && !CutsceneBlocking && waves != null && waves.IsWaveActive && !waves.IsPreparingWave && !WaveHalted();
+        => insideSecret == null && !secretPassage && floor != null && !floorCleared && !passing && !CutsceneBlocking
+            && waves != null && waves.IsWaveActive && !waves.IsPreparingWave && !WaveHalted();
 
     // ── 목표 접점(IDungeonObjectiveHost) ──
     /// <summary>
@@ -1077,7 +1085,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
 
     // ── 방 상세 지도(IDungeonDetailSource) ──
     /// <summary>방 상세(방 로컬 좌표, 던전 시작 때 한 번 만든 것). 없으면 null.</summary>
-    public DungeonRoomDetail RoomDetail(int roomId) => roomId >= 0 && roomId < details.Length ? details[roomId] : null;
+    public DungeonRoomDetail RoomDetail(int roomId) => roomId >= 0 && roomId < details.Length ? details[roomId] : SecretDetail(roomId);
 
     /// <summary>방의 socket번 출입구 상태. 지금 방이면 세운 출입구의 실제 상태, 아니면 같은 규칙(잠금·보스 봉인)으로 계산한 값.</summary>
     public DungeonDoor.DoorState DoorState(int roomId, int socket)
@@ -1680,6 +1688,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private void OnEncounterEnemySpawned(DungeonRoomData room, EnemyController enemy, Vector3 position, bool patrol)
     {
         if (room == null) return;
+        if (!patrol) TrackSecretBoss(room, enemy);
         DungeonEnemyEngagement.Configure(enemy, position, floorSerial, room.Id, patrol, floor != null ? floor.EncounterRules : null);
     }
     // T9(traps6): 방을 클리어한 순간(ROOM CLEAR와 같은 프레임). DungeonRoomStage의 함정 정지(판정 즉시 끔 + from에 가까운 순서 정전 물결)를 부른다.

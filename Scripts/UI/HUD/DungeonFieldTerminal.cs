@@ -7,7 +7,7 @@ using UnityEngine.InputSystem;
 
 /// <summary>
 /// 던전 현장 단말기(3차, 2026-11-24, DESIGN_V3 '현장 단말기'). 일반 Wave와 던전 전투 중 Tab으로 여는 훈련 단말기다.
-/// - 입력: 코드에서 만든 InputAction(Tab, InputBindingDisplay.InventoryPath — 기존 Lobby 단말기와 같은 키)을 던전 진행 중에만 켠다. 입력 설정 에셋·ProjectSettings 무수정.
+/// - 입력: 코드에서 만든 InputAction(Tab, InputBindingDisplay.InventoryPath — 기존 Lobby 단말기와 같은 키)을 훈련 진행 중과 전투 훈련 완료 후 암구호 열람 구간에 켠다. 입력 설정 에셋·ProjectSettings 무수정.
 ///   Lobby 단말기(InventoryTerminalMenu)는 Lobby에서만 열리므로 같은 키가 겹치지 않는다. Alt+Tab은 무시한다. 닫기 = Tab 또는 Esc(UIManager가 OnCancel로 보낸다).
 /// - 열 수 있을 때: 던전 진행 중 · 다른 입력 UI·UI 입력 차단·게임 입력 차단 없음 · 일시정지 아님 · Player 살아 있음 · 구속(관 통과·크레인) 아님 ·
 ///   패배 화면·결과 보드 아님 · Wave 진행 정지(패배) 아님. 열려 있는 동안 던전이 끝나거나 Player가 죽거나 가리는 화면이 열리면 바로 닫는다.
@@ -167,6 +167,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     [Header("Text (정적 글꼴 esamanru — 공백은 여백 태그)")]
     [SerializeField] private TMP_Text titleText;
     [SerializeField] private TMP_Text contextText;
+    [SerializeField] private TMP_Text secretClueText;
+    [SerializeField] private TMP_Text secretReviewText;
     [SerializeField] private TMP_Text footerText;
     [SerializeField] private TMP_Text gradeText;
     [SerializeField] private TMP_Text trainingText;
@@ -280,7 +282,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     public bool IsClosing => isClosing;
     public bool IsTransitioning => transitioning;
     public float Progress => progress;
-    /// <summary>Tab 입력이 켜져 있는지(던전 진행 중에만).</summary>
+    /// <summary>Tab 입력이 켜져 있는지 확인한다.</summary>
     public bool IsInputEnabled => actionEnabled;
     public static DungeonFieldTerminal ActiveInput { get; private set; }
 
@@ -600,10 +602,13 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     public void UnbindWave()
     {
-        if (initialized && isOpen && !FloorActive()) CloseImmediately(isActiveAndEnabled);
         if (waveSource != null) waveSource.WaveStateChanged -= MarkDirty;
         waveSource = null;
-        if (initialized && !FloorActive()) SetActionEnabled(false);
+        if (initialized && !FloorActive() && !CanReviewClues())
+        {
+            if (isOpen) CloseImmediately(isActiveAndEnabled);
+            SetActionEnabled(false);
+        }
     }
 
     /// <summary>모든 원본 연결을 끊는다(View 인터페이스 공통 — 4차 난이도·출구·일반 Wave 포함). 열려 있으면 바로 닫는다.</summary>
@@ -671,7 +676,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     public void OnMove(Vector2 dir)
     {
-        if (!isOpen || isClosing || dir.sqrMagnitude < .01f) return;
+        if (!isOpen || isClosing || CanReviewClues() || dir.sqrMagnitude < .01f) return;
         var step = new Vector2(Mathf.Abs(dir.x) > .5f ? Mathf.Sign(dir.x) : 0f, Mathf.Abs(dir.y) > .5f ? Mathf.Sign(dir.y) : 0f);
         if (step == Vector2.zero) return;
 
@@ -725,7 +730,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     public void OnConfirm()
     {
-        if (!isOpen || isClosing) return;
+        if (!isOpen || isClosing || CanReviewClues()) return;
         if (state == TerminalState.ConfirmPopup)
         {
             if (confirmYes) ExecuteConfirmTarget();
@@ -845,7 +850,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     private bool EnterMapDetail(bool playFeedback)
     {
-        if (!isOpen || isClosing || IsWaveMode || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv) return false;
+        if (!isOpen || isClosing || IsWaveMode || CanReviewClues()
+            || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv) return false;
         if (state == TerminalState.MapDetail) return true;
         state = TerminalState.MapDetail;
         selectedAction = ActionChoice.Map;
@@ -1216,7 +1222,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     {
         bool menuFocused = isOpen && !isClosing && state == TerminalState.Menu;
 
-        bool mapReady = isOpen && !isClosing && !IsWaveMode;
+        bool mapReady = isOpen && !isClosing && !IsWaveMode && !CanReviewClues();
         bool cctvState = state == TerminalState.Cctv;
         bool mapHovered = mapReady && mapButtonHover && state != TerminalState.ConfirmPopup && !cctvState;
         bool mapSelected = mapReady && menuFocused && selectedAction == ActionChoice.Map;
@@ -1312,6 +1318,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (footerText == null) return;
         string raw = state switch
         {
+            _ when CanReviewClues() => "[TAB/ESC] 닫기",
             TerminalState.ConfirmPopup => confirmFooter,
             TerminalState.MapDetail when !IsWaveMode => footer,
             TerminalState.Cctv when !IsWaveMode => cctvFooter,
@@ -1357,7 +1364,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         bool floor = FloorActive();
         bool wave = !floor && WaveActive();
         if (isOpen || transitioning) reason = "이미 열림";
-        else if (!floor && !wave) reason = waveSource != null && source == null ? "Wave 진행 중이 아님" : "던전 진행 중이 아님";
+        else if (!floor && !wave && !CanReviewClues()) reason = waveSource != null && source == null ? "Wave 진행 중이 아님" : "던전 진행 중이 아님";
         else if (floor && source is IDungeonCombatSource combat && combat.IsHalted) reason = "Wave 진행 정지";
         else if (wave && waveSource.IsHalted) reason = "Wave 진행 정지";
         else if (DungeonHudGate.IsBlockingScreenOpen()) reason = "패배 화면·결과 보드";
@@ -1580,11 +1587,11 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     private void Update() => Tick(Time.unscaledDeltaTime);
 
-    /// <summary>한 프레임 진행: 던전·일반 Wave 진행 중에만 Tab 입력을 켜고, 열린 채 조건이 깨지면 바로 닫은 뒤 연출을 진행한다(Update가 부른다. 검증은 직접 부른다).</summary>
+    /// <summary>훈련 진행과 암구호 열람 조건에 맞춰 Tab 입력을 관리하고 열기·닫기 연출을 진행한다.</summary>
     public void Tick(float deltaTime)
     {
         EnsureInit();
-        bool active = FloorActive() || WaveActive();
+        bool active = FloorActive() || WaveActive() || CanReviewClues();
         SetActionEnabled(active);
         if (isOpen && live)
         {
@@ -1652,6 +1659,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     private bool FloorActive() => SourceAlive() && source.HasFloor && source.Rooms != null && source.Rooms.Count > 0;
     private bool WaveActive() => WaveSourceAlive() && waveSource.HasActiveWave;
+    private bool CanReviewClues() => SourceAlive() && source is ICombatSecretClueSource { CanReviewSecretClues: true };
 
     private int CurrentRoom => SourceAlive() ? source.CurrentRoom : -1;
 
@@ -1686,10 +1694,12 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             if (state == TerminalState.MapDetail) state = TerminalState.Menu;
             if (selectedAction == ActionChoice.Map || selectedAction == ActionChoice.Cctv) selectedAction = ActionChoice.Restart;
         }
-        if (mapPanelRoot != null && mapPanelRoot.gameObject.activeSelf == waveMode)
-            mapPanelRoot.gameObject.SetActive(!waveMode);
+        bool reviewing = CanReviewClues();
+        if (mapPanelRoot != null) mapPanelRoot.gameObject.SetActive(!waveMode && !reviewing);
+        if (infoPanelRoot != null) infoPanelRoot.gameObject.SetActive(!reviewing);
         if (waveBriefing != null) waveBriefing.gameObject.SetActive(waveMode);
-        FitContent(waveMode);
+        if (secretReviewText != null) secretReviewText.gameObject.SetActive(reviewing);
+        if (!reviewing) FitContent(waveMode);
         if (waveMode) RefreshBriefing();
         LayoutActionRow();
         UpdateFooterText();
@@ -1890,6 +1900,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     private void RefreshTexts()
     {
         if (contextText != null) contextText.text = BuildContext();
+        RefreshSecretClues();
         // 7차 V6: 계기판형 정보 판이 있으면 그쪽이 훈련·난이도·구역·목표를 모두 그린다(살아 있는 원본만 넘긴다).
         if (statusPanel != null)
         {
@@ -1910,6 +1921,10 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
                    .Append('F').Append(Mathf.Max(1, source.FloorNumber)).Append('/').Append(Mathf.Max(1, source.FloorCount));
             CountRooms(out int cleared, out int total);
             builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag).AppendStatic("구역 클리어 ").Append(cleared).Append('/').Append(total);
+        }
+        else if (CanReviewClues())
+        {
+            builder.AppendStatic("전투 훈련 완료");
         }
         else if (WaveSourceAlive() && waveSource.HasActiveWave)
         {
@@ -1934,7 +1949,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         for (int i = 0; i < rooms.Count; i++)
         {
             var room = rooms[i];
-            if (room == null || room.kind == DungeonRoomKind.Start) continue;
+            if (room == null || room.kind == DungeonRoomKind.Start || room.kind == DungeonRoomKind.Secret) continue;
             total++;
             if (room.cleared) cleared++;
         }
@@ -2002,6 +2017,41 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
                 builder.Append("</color>");
             }
         trainingText.text = builder.ToString();
+    }
+
+    private void RefreshSecretClues()
+    {
+        if (secretClueText == null && secretReviewText == null) return;
+        bool reviewing = CanReviewClues() && secretReviewText != null;
+        builder.Clear();
+        if (SourceAlive() && source is ICombatSecretClueSource clues)
+        {
+            for (int slot = 0; slot < CombatSecretEventSO.ColorCount; slot++)
+            {
+                int digit = clues.DiscoveredDigit(slot);
+                if (digit < 0) continue;
+                if (builder.Length == 0)
+                {
+                    if (reviewing) builder.Append("<size=30>").AppendStatic("발견한 암구호").Append("</size>\n\n");
+                    else builder.AppendStatic("암구호").Append(DungeonUiText.SpaceTag);
+                }
+                else builder.AppendSeparator();
+                var color = slot == 3 ? new Color32(196, 202, 212, 255) : CombatSecretEventSO.Color(slot);
+                builder.AppendColorTag(color).AppendStatic(CombatSecretEventSO.ColorName(slot))
+                    .Append(' ').Append(digit).Append("</color>");
+            }
+        }
+        if (secretClueText != null)
+        {
+            bool visible = !reviewing && builder.Length > 0;
+            secretClueText.gameObject.SetActive(visible);
+            secretClueText.text = visible ? builder.ToString() : "";
+        }
+        if (reviewing)
+        {
+            if (builder.Length == 0) builder.AppendStatic("발견한 암구호가 없습니다.");
+            secretReviewText.text = builder.ToString();
+        }
     }
 
     // 4차 난이도 줄: '난이도  중급 · 클리어 5 · 다음 단계까지 1방'(최고 단계 = '최고 단계'). 원본이 없거나 HasThreat 거짓이면 쓰지 않는다(false).

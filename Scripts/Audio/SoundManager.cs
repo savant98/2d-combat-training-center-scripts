@@ -89,6 +89,11 @@ public class SoundManager : MonoBehaviour
     private bool earlyBgmVolumeWasSet;
     private float earlyBgmVolumeValue;
     private Coroutine bgmDistanceRoutine;
+    private Coroutine bgmEnclosureRoutine;
+    private AudioClip enclosedBgm;
+    private AudioClip restoringEnclosedBgm;
+    private AudioEchoFilter enclosureEcho;
+    private float openBgmVolume;
     private const float OpenCutoffFrequency = 22000f;
 
     // 현재 곡이 멀리서 들리도록 낮춰진 상태다. 새 곡을 시작하거나 멈추면 원음으로 돌아간다.
@@ -361,6 +366,71 @@ public class SoundManager : MonoBehaviour
         bgmDistanceRoutine = null;
     }
 
+    /// <summary>비밀 공간에서 재생 위치를 이어 두고 음악의 음량·고음·잔향을 바꾼다.</summary>
+    public void SetBGMEnclosure(bool enclosed)
+    {
+        if (enclosed)
+        {
+            if (bgmEnclosureRoutine == null && isActiveAndEnabled)
+                bgmEnclosureRoutine = StartCoroutine(KeepEnclosedBgm());
+            return;
+        }
+
+        if (bgmEnclosureRoutine != null) StopCoroutine(bgmEnclosureRoutine);
+        bgmEnclosureRoutine = null;
+        if (enclosedBgm == null) return;
+        var restoreClip = enclosedBgm;
+        ResetEnclosureEcho();
+        var clip = CurrentBgmClip;
+        if (clip != restoreClip || bgmFadeRoutine != null) return;
+        if (bgmSource.isPlaying)
+        {
+            SetBGMDistance(clip, openBgmVolume, OpenCutoffFrequency, .36f);
+            restoringEnclosedBgm = clip;
+        }
+        else
+        {
+            bgmSource.volume = openBgmVolume;
+            ResetBgmDistance();
+        }
+        IsBgmDistant = false;
+    }
+
+    private IEnumerator KeepEnclosedBgm()
+    {
+        // 방 음악이 바뀌고 있으면 페이드가 끝난 뒤 정상 음량을 기준으로 잡는다.
+        while (true)
+        {
+            var clip = CurrentBgmClip;
+            if (clip != null && clip != enclosedBgm && bgmFadeRoutine == null && !sequencePending && bgmSource.isPlaying)
+                ApplyBgmEnclosure(clip);
+            yield return null;
+        }
+    }
+
+    private void ApplyBgmEnclosure(AudioClip clip)
+    {
+        enclosedBgm = clip;
+        if (restoringEnclosedBgm != clip || bgmDistanceRoutine == null) openBgmVolume = bgmSource.volume;
+        restoringEnclosedBgm = null;
+        SetBGMDistance(clip, openBgmVolume * .32f, 1800f, .33f);
+        if (!bgmSource.TryGetComponent(out enclosureEcho))
+            enclosureEcho = bgmSource.gameObject.AddComponent<AudioEchoFilter>();
+        enclosureEcho.delay = 185f;
+        enclosureEcho.decayRatio = .36f;
+        enclosureEcho.dryMix = 1f;
+        enclosureEcho.wetMix = .32f;
+        enclosureEcho.enabled = true;
+    }
+
+    private void ResetEnclosureEcho()
+    {
+        if (enclosureEcho != null) enclosureEcho.enabled = false;
+        enclosureEcho = null;
+        enclosedBgm = null;
+        restoringEnclosedBgm = null;
+    }
+
     private void StopBgmDistanceRamp()
     {
         if (bgmDistanceRoutine != null) StopCoroutine(bgmDistanceRoutine);
@@ -370,6 +440,7 @@ public class SoundManager : MonoBehaviour
     // 먼 소리 처리를 걷어 다음 곡이 원음으로 시작되게 한다.
     private void ResetBgmDistance()
     {
+        ResetEnclosureEcho();
         StopBgmDistanceRamp();
         IsBgmDistant = false;
         DisableDistanceFilter(bgmSource);

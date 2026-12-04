@@ -54,6 +54,7 @@ public class WaveManager : MonoBehaviour
     // 웨이브를 처음부터 시작하거나 강제로 정리할 때 알린다. 훈련 구간은 이때 바뀐 지형·카메라를 원래대로 되돌린다.
     public event Action WavesReset;
     public bool SuppressTrainingRecording { get; set; }
+    public bool SuppressCompletionPortal { get; set; }
     public bool IsHalted { get; private set; }
     public bool IsWaveActive => isWaveActive;
     public int TotalWaveCount => waveData != null && waveData.waves != null ? waveData.waves.Length : 0;
@@ -567,6 +568,17 @@ public class WaveManager : MonoBehaviour
         }
         activeEnemies.Clear();
     }
+
+#if UNITY_EDITOR
+    internal void CompleteFinalWaveForPreview()
+    {
+        currentWaveIndex = TotalWaveCount - 1;
+        bool suppressPortal = SuppressCompletionPortal;
+        SuppressCompletionPortal = true;
+        try { CompleteWave(); }
+        finally { SuppressCompletionPortal = suppressPortal; }
+    }
+#endif
 
     private void CompleteWave()
     {

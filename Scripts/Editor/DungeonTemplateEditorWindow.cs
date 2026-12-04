@@ -148,7 +148,8 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
             int layer = Mathf.Clamp(EditWaveIndex, 0, Mathf.Max(0, names.Length - 1));
             int picked = EditorGUILayout.Popup(layer, names, GUILayout.Width(230));
             if (picked != layer) SwitchLayer(picked);
-            if (GUILayout.Button(new GUIContent("+ 적 구성", "맵 층 지형을 그대로 쓰는 새 적 구성 Wave를 만듭니다."), EditorStyles.toolbarButton)) { ApplySerialized(); TemplateAddEncounter(); GUIUtility.ExitGUI(); }
+            using (new EditorGUI.DisabledScope(template.role == DungeonRoomRole.Secret))
+                if (GUILayout.Button(new GUIContent("+ 적 구성", "맵 층 지형을 그대로 쓰는 새 적 구성 Wave를 만듭니다."), EditorStyles.toolbarButton)) { ApplySerialized(); TemplateAddEncounter(); GUIUtility.ExitGUI(); }
             using (new EditorGUI.DisabledScope(MapLayer))
             {
                 if (GUILayout.Button(new GUIContent("복제", "지금 적 구성을 바로 뒤에 복제합니다(이름·난이도·가중치 포함)."), EditorStyles.toolbarButton)) { ApplySerialized(); TemplateDuplicateEncounter(); GUIUtility.ExitGUI(); }
@@ -382,6 +383,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
                 }
                 foreach (var entry in settings.templates ?? Array.Empty<DungeonTemplateEntry>()) Add(entry?.template);
                 if (settings.includeBossRoom) Add(settings.bossRoom);
+                foreach (var secret in settings.secretEvent?.rooms ?? Array.Empty<DungeonRoomTemplateSO>()) Add(secret);
                 foreach (var start in settings.startTemplates ?? new List<DungeonRoomTemplateSO>()) Add(start);
             }
         }

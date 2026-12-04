@@ -194,6 +194,7 @@ public partial class WaveEditorWindow
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("blackoutOnDoorArrival"), new GUIContent("도착 문 전환 암전"));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("theme"), new GUIContent("테마 (Prop 교체표)", "비우면 템플릿에 놓인 Prop을 그대로 씁니다."));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("seed"), new GUIContent("고정 시드", "0이면 입장할 때마다 새 구조를 만듭니다. 0이 아니면 이 값으로 고정합니다(검증·시연용)."));
+            EditorGUILayout.PropertyField(settings.FindPropertyRelative("secretEvent"), new GUIContent("비밀 이벤트"));
             DungeonGenerationRules(settings);
         }
         DungeonTemplateReports(settings);

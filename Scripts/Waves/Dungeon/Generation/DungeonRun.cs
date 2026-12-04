@@ -43,6 +43,7 @@ public sealed class DungeonObjectivePlacement
 public sealed class DungeonRoomData
 {
     public DungeonRoomNode node;
+    public DungeonSecretRoom secret;
     /// <summary>이 방에서 켤 지형 칸(템플릿 맵 층 − 연결된 출입구의 파는 칸).</summary>
     public WaveMapCell[] cells = System.Array.Empty<WaveMapCell>();
     /// <summary>실내 외접 범위(방 로컬). 셀 공간을 찾지 못할 때의 대체 범위.</summary>
@@ -112,6 +113,7 @@ public sealed class DungeonFloor
     public DungeonWaveSettings settings;
     public DungeonLayout layout;
     public DungeonRoomData[] rooms = System.Array.Empty<DungeonRoomData>();
+    public DungeonSecretRoom[] secrets = System.Array.Empty<DungeonSecretRoom>();
     public DungeonPassageEffectSO passage;
     /// <summary>이 던전의 목표 모듈(설정의 objective, 클리어 조건이 Objective일 때만). 없으면 null.</summary>
     public DungeonObjectiveSO objective;
@@ -187,6 +189,8 @@ public sealed class DungeonRun
             if (floor == null) continue;
             foreach (var room in floor.rooms)
                 foreach (var cell in room.cells) yield return cell;
+            foreach (var secret in floor.secrets)
+                foreach (var cell in secret.Chamber.cells) yield return cell;
         }
     }
 

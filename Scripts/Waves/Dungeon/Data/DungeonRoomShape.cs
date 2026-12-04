@@ -27,6 +27,8 @@ public enum DungeonRoomRole
 {
     Normal = 0,
     Boss = 1,
+    /// <summary>일반 생성 후보와 조우에서 제외하는 비밀 공간.</summary>
+    Secret = 2,
 }
 
 /// <summary>방 크기 등급. 작은 방은 큰 방의 1/4 크기까지(실내 23×11 이상 — 카메라 확대 없음).</summary>

@@ -48,7 +48,7 @@ public class Room : MonoBehaviour
     private void HandleWavesCleared()
     {
         CancelWaveComplete();
-        waveCompleteRoutine = StartCoroutine(WaveCompleteRoutine());
+        if (!waveManager.SuppressCompletionPortal) waveCompleteRoutine = StartCoroutine(WaveCompleteRoutine());
     }
     // Wave가 다시 시작되거나 강제로 끝나면(재도전·로비 복귀) 진행 중이던 완료 연출을 멈춘다.
     private void CancelWaveComplete()
@@ -304,7 +304,11 @@ public class Room : MonoBehaviour
 
         yield return new WaitForSeconds(1f);
         if (IsPlayerDefeated()) yield break;
+        ShowCompletionPortal();
+    }
 
+    internal void ShowCompletionPortal()
+    {
         var terrain = waveManager != null ? waveManager.GetComponentInParent<WaveCellTerrain>(true) : null;
         WaveCompletionPortal.Apply(waveManager != null ? waveManager.Data : null, clearPortalPrefab,
             terrain != null ? terrain.transform : transform);

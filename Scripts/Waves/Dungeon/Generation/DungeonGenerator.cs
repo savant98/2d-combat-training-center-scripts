@@ -84,6 +84,7 @@ public static class DungeonGenerator
             if (entry == null || entry.template == null) continue;
             if (!(entry.weight > 0f)) continue;
             var template = entry.template;
+            if (template.role == DungeonRoomRole.Secret) continue;
             if (template.role == DungeonRoomRole.Boss)
             {
                 Note(notes, $"보스 역할 템플릿 '{template.name}'은 일반 방 후보에서 뺐습니다(보스 방 칸에 지정하세요).");
@@ -128,6 +129,7 @@ public static class DungeonGenerator
         if (settings.includeBossRoom)
         {
             if (settings.bossRoom == null) { error = Join(notes, "보스 방을 넣도록 했지만 보스 방 템플릿이 비어 있습니다."); return false; }
+            if (settings.bossRoom.role == DungeonRoomRole.Secret) { error = Join(notes, "비밀 공간 템플릿은 보스 방으로 쓸 수 없습니다."); return false; }
             if (!TryRead(settings.bossRoom, read, notes, out var bossSockets)) { error = Join(notes, "보스 방 템플릿을 쓸 수 없습니다."); return false; }
             if (settings.bossRoom.role != DungeonRoomRole.Boss) Note(notes, $"보스 방 템플릿 '{settings.bossRoom.name}'의 역할이 Boss가 아닙니다(그대로 보스 방으로 씁니다).");
             ctx.boss = new Candidate { template = settings.bossRoom, weight = 1f, sockets = bossSockets, pads = 0 };
@@ -319,7 +321,7 @@ public static class DungeonGenerator
         var list = new List<Candidate>();
         foreach (var template in settings.startTemplates)
         {
-            if (template == null || list.Exists(c => c.template == template)) continue;
+            if (template == null || template.role == DungeonRoomRole.Secret || list.Exists(c => c.template == template)) continue;
             if (template.role == DungeonRoomRole.Boss)
             {
                 Note(notes, $"보스 역할 템플릿 '{template.name}'은 시작 방 지정 목록에서 뺐습니다.");

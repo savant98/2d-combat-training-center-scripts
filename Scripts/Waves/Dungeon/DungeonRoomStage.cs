@@ -145,7 +145,8 @@ public sealed class DungeonRoomStage
     // 방 셀 + 늘 켜 둘 셀(방마다 한 번 합쳐 둔다).
     private WaveMapCell[] CellsFor(DungeonRoomData room)
     {
-        if (pinnedCells == null || pinnedCells.Length == 0) return room.cells;
+        if (pinnedCells == null || pinnedCells.Length == 0)
+            return room.secret is { WallBroken: true } secret ? secret.OpenCells : room.cells;
         if (pinnedUnions.TryGetValue(room.Id, out var cached) && cached != null) return cached;
         var union = new WaveMapCell[room.cells.Length + pinnedCells.Length];
         Array.Copy(room.cells, union, room.cells.Length);
@@ -617,6 +618,8 @@ public sealed class DungeonRoomStage
 
     // ── 배경 ──
     // Wall 방이고 키트 Prefab이 있으면 정적 벽면을, 아니면 시차 배경(ClearRoom)을 요청한다. 배경 구현(IDungeonRoomBackdrop)이 없으면 건너뛴다.
+    internal void ApplySecretBackdrop(DungeonRoomData room) => ApplyBackdrop(room);
+
     private void ApplyBackdrop(DungeonRoomData room)
     {
         var target = BackdropTarget();

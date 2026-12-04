@@ -115,6 +115,19 @@ public static partial class DungeonTemplateValidation
             for (int y = door.floorY; y < door.floorY + DungeonDoor.Height; y++)
                 if (!solids.Contains(new Vector2Int(outerX, y))) { Error($"{label}: 바깥 벽 1칸 ({outerX}, {y})이 없어 출입구를 파면 방 공간이 밖으로 샙니다."); break; }
         }
+        if (template.role == DungeonRoomRole.Secret)
+        {
+            if (doors.Count != 1 || doors[0].side != DungeonDoorSide.Left) Error("비밀 공간에는 왼쪽으로 향하는 출입구 하나가 필요합니다.");
+            if (template.EncounterCount != 0 || template.allowAsStart) Error("비밀 공간은 적 구성과 일반 던전 시작 후보로 쓸 수 없습니다.");
+            if (template.shape != DungeonRoomShape.Single || template.sizeClass != DungeonRoomSize.Small)
+                Error("비밀 공간은 단일 단위 칸의 작은 방이어야 합니다.");
+            if (mapSpawns.Count(item => item?.prefab != null && item.prefab.TryGetComponent<DungeonSecretProjection>(out _)) != 1)
+                Error("비밀 공간에는 암구호 투사기 하나가 필요합니다.");
+            if (template.ResolvedBackdrop != DungeonBackdropMode.Wall || template.wallKit == DungeonWallKit.None)
+                Error("비밀 공간에는 정적 벽면 키트가 필요합니다.");
+            if (box.width < 29 || box.height < 17) Error("비밀 공간 실내는 23×11칸 이상이어야 합니다.");
+            return issues;
+        }
         foreach (var group in doors.GroupBy(d => (d.unit, d.side)).Where(g => g.Count() > 1))
             Warn($"단위 {group.Key.unit}의 {(group.Key.side == DungeonDoorSide.Right ? "오른쪽" : "왼쪽")} 벽에 출입구가 {group.Count()}개 있습니다. 같은 이웃으로 이어지는 출입구는 하나만 둡니다.");
 

@@ -472,7 +472,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             for (int i = 0; i < rooms.Count; i++)
             {
                 var room = rooms[i];
-                if (room == null || room.kind == DungeonRoomKind.Start) continue;
+                if (room == null || room.kind == DungeonRoomKind.Start || room.kind == DungeonRoomKind.Secret) continue;
                 v.roomsTotal++;
                 if (room.cleared)
                 {
@@ -491,7 +491,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
                     for (int i = 0; i < rooms.Count; i++)
                     {
                         var room = rooms[i];
-                        if (room == null || room.kind == DungeonRoomKind.Start || RoomPass(room, current) != pass) continue;
+                        if (room == null || room.kind == DungeonRoomKind.Start || room.kind == DungeonRoomKind.Secret || RoomPass(room, current) != pass) continue;
                         if (v.roomCount >= roomCodes.Length) break;
                         roomCodes[v.roomCount] = RoomCode(room, current, awaiting);
                         roomIds[v.roomCount] = room.id;

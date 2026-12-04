@@ -73,6 +73,9 @@ public sealed class DungeonWaveSettings
     [Tooltip("0이면 입장할 때마다 새 구조를 만듭니다. 0이 아니면 이 값으로 고정합니다(검증·시연용).")]
     public int seed;
 
+    [Tooltip("전투 훈련 비밀 이벤트 설정입니다. 비워 두면 일반 던전 규칙으로 진행합니다.")]
+    public CombatSecretEventSO secretEvent;
+
     [Header("생성 규칙 v2")]
     [Tooltip("전투 방 중 작은 방의 목표 비율(0~1). 큰 방과 작은 방을 섞는다.")]
     [Range(0f, 1f)] public float smallRoomRatio = .5f;
