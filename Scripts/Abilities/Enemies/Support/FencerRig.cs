@@ -30,6 +30,12 @@ using UnityEngine;
 //   작은 검도 큰 검과 함께 바닥에 꽂는다). 바닥 보호의 박힘 깊이(FloorGuardEmbed)로 칼끝이 바닥에 조금 박힌 모습을 허용한다.
 //   쉴드 브레이크(EnemyShieldSystem.IsBreaking) 동안에는 몸이 내려앉고 큰 검이 늘어지며 작은 검·추진기가 잦아든다
 //   (breakSink가 0이면 끔 — 펜서·스카이 펜서는 동작이 같다).
+// - 두 관절 IK 팔(헤비 펜서 2차, 2026-12-04): 위팔·아래팔 막대(upperArm·foreArm)를 넣으면 한 장짜리 팔 그림 대신
+//   어깨(3D, shoulderDepth)에서 손(3D)까지 두 관절 IK로 팔꿈치를 구한다(극 벡터 elbowPole 쪽으로 굽음). 손은 패턴이 3D로 직접 정하거나
+//   (HandDirect·HandTarget3D — 어깨를 중심으로 한 원호), 아니면 팔 각도의 기본 손 자리로 부드럽게 돌아온다. 막대는 화면에 투영한
+//   각도·길이로 그리고(길이 방향만 원근으로 줄고 굵기·관절 고리 크기는 그대로), 깊이가 armFrontDepth보다 크면 코어 앞에 그린다.
+//   작은 검 바닥 보호(sideFloorGuard)는 땅에 있을 때 작은 검 칼끝이 바닥 아래로 들어가지 않게 올려 그린다(표시만).
+//   위팔·아래팔이 없으면(펜서·스카이 펜서) 이전과 같다.
 // 실행 순서 -50: LateUpdate도 EnemySwingTrail(100)·FixedMotionPresentation(99)·외곽 대비 선(300)보다 먼저 같은 프레임 자세를 쓴다.
 [DefaultExecutionOrder(-50)]
 public sealed class FencerRig : MonoBehaviour
@@ -112,6 +118,32 @@ public sealed class FencerRig : MonoBehaviour
     [Tooltip("브레이크 자세로 들어가고 돌아오는 시간(초)입니다.")]
     [SerializeField, Min(.05f)] private float breakBlendTime = .4f;
 
+    [Header("Arm IK (HeavyFencer)")]
+    [Tooltip("위팔 막대(어깨 → 팔꿈치)입니다. 위팔·아래팔을 넣으면 팔 그림(arm) 대신 두 관절 IK 팔을 씁니다. 그림 원점이 관절이고 +X로 뻗습니다.")]
+    [SerializeField] private Transform upperArm;
+    [Tooltip("아래팔 막대(팔꿈치 → 손)입니다.")]
+    [SerializeField] private Transform foreArm;
+    [Tooltip("팔꿈치·손 관절 고리입니다(크기는 그대로, 자리만 옮깁니다).")]
+    [SerializeField] private Transform elbowJoint;
+    [SerializeField] private Transform handJoint;
+    [Tooltip("기본 자세의 팔꿈치 자리(코어 기준, 오른쪽을 볼 때)입니다. 위팔(어깨 → 팔꿈치)·아래팔(팔꿈치 → 손) 길이를 이 그림에서 잽니다.")]
+    [SerializeField] private Vector2 elbowPosition = new(.62f, -.32f);
+    [Tooltip("어깨 관절의 깊이(z, + = 화면 쪽)입니다. 기본 손 자리도 이 깊이에 둡니다.")]
+    [SerializeField] private float shoulderDepth;
+    [Tooltip("팔꿈치가 굽는 쪽(극 벡터, Model 좌표 — x = 앞, y = 위, z = 화면 쪽)입니다.")]
+    [SerializeField] private Vector3 elbowPole = new(-.2f, -1f, .25f);
+    [Tooltip("막대·관절의 깊이(z)가 이 값보다 크면 코어 앞에 그립니다(정렬 순서에 armFrontOrderOffset을 더함).")]
+    [SerializeField] private float armFrontDepth = 1f;
+    [SerializeField] private int armFrontOrderOffset = 12;
+    [Tooltip("막대가 화면 쪽·안쪽을 가리켜 짧아질 때 남기는 최소 길이 비율입니다.")]
+    [SerializeField, Range(.05f, 1f)] private float minBoneLength = .2f;
+    [Tooltip("이동 속도(칸/초)당 기본 손 자리가 진행 반대쪽으로 끌리는 거리(칸)입니다. 0이면 끕니다.")]
+    [SerializeField, Min(0f)] private float handDrag;
+    [Tooltip("쉴드 브레이크 동안 팔이 늘어지는 각도(도, - = 손이 아래로)입니다.")]
+    [SerializeField] private float breakArmAngle;
+    [Tooltip("켜면 땅에 있을 때 작은 검 칼끝이 바닥 위 floorGuardMargin 아래로 들어가지 않게 올려 그립니다(표시만). 덮어쓴 작은 검(비율 0.5 이상)은 제외합니다.")]
+    [SerializeField] private bool sideFloorGuard;
+
     [Header("Small Swords (carousel)")]
     [Tooltip("순찰·대기 공전 속도(도/초)입니다. 패턴이 OrbitSpeed를 주면 그 값을 쓴다.")]
     [SerializeField] private float idleOrbitSpeed = 70f;
@@ -167,6 +199,10 @@ public sealed class FencerRig : MonoBehaviour
     public Vector2 BladeWorldDirection { get; set; } = Vector2.right;
     /// <summary>바닥 보호가 칼끝을 바닥면보다 이만큼(칸) 더 들어가게 허용한다(헤비 펜서 내려찍기·내려꽂기 — 칼끝이 바닥에 박힌 모습).</summary>
     public float FloorGuardEmbed { get; set; }
+    /// <summary>true면 손을 HandTarget3D에 둔다(두 관절 IK 팔일 때). false면 팔 각도의 기본 손 자리로 부드럽게 돌아간다.</summary>
+    public bool HandDirect { get; set; }
+    /// <summary>손 목표(Model 좌표 3D — 코어 원점, 오른쪽을 볼 때 x = 앞, y = 위, z = 화면 쪽). 팔 길이를 넘으면 어깨 쪽으로 당긴다.</summary>
+    public Vector3 HandTarget3D { get; set; }
 
     // ---- 상태(읽기 전용)
     public float BladeAngle { get; private set; }
@@ -190,9 +226,24 @@ public sealed class FencerRig : MonoBehaviour
     public bool SwingEmitting => swingEmitting;
     public float BladeReach => bladeReach;
     public float BladeInner => bladeInner;
-    /// <summary>지금 손 자리(Model 좌표, 팔 각도 반영).</summary>
-    public Vector2 HandLocal => HandLocalAt(ArmAngle);
+    /// <summary>지금 손 자리(Model 좌표, 팔 각도 반영 — IK 팔이면 마지막 자세 적용의 손을 화면에 투영한 자리).</summary>
+    public Vector2 HandLocal => HasArmIK ? new Vector2(hand3D.x, hand3D.y) : HandLocalAt(ArmAngle);
     public Vector2 ShoulderLocal => shoulderPosition;
+    /// <summary>두 관절 IK 팔(위팔·아래팔 막대)이 있는지.</summary>
+    public bool HasArmIK => upperArm != null && foreArm != null;
+    /// <summary>마지막 자세 적용의 손·팔꿈치 자리(Model 좌표 3D, IK 팔일 때).</summary>
+    public Vector3 HandLocal3D => hand3D;
+    public Vector3 ElbowLocal3D => elbow3D;
+    public Vector3 ShoulderLocal3D => new(shoulderPosition.x, shoulderPosition.y, shoulderDepth);
+    /// <summary>위팔 + 아래팔 길이(칸). 손이 닿는 가장 먼 거리입니다.</summary>
+    public float ArmLength => upperLength + foreLength;
+    public float UpperArmLength => upperLength;
+    public float ForeArmLength => foreLength;
+    // 막대 길이는 기본 자세 그림(어깨 → 팔꿈치 → 손)에서 잰다(Editor 검증에서도 Awake 없이 쓴다).
+    private float upperLength => Mathf.Max(.01f, Vector2.Distance(shoulderPosition, elbowPosition));
+    private float foreLength => Mathf.Max(.01f, Vector2.Distance(elbowPosition, handPosition));
+    /// <summary>검증용: 마지막 자세 적용에서 작은 검 바닥 보호가 올려 그린 가장 큰 높이(칸).</summary>
+    public float SideFloorLift { get; private set; }
     public float OrbitRadius => orbitRadius;
     public float OrbitDepth => orbitDepth;
     public Vector2 OrbitCenter => orbitCenter;
@@ -257,6 +308,13 @@ public sealed class FencerRig : MonoBehaviour
     private float travelFromX, travelDistance;
     private int travelDirection = 1;
     private Vector2 travelFrom2D, travelAxis2D = Vector2.right;
+    // 두 관절 IK 팔: 막대 길이, 지금 손·팔꿈치(3D), 기본 자세로 돌아갈 때 따라가는 손, 이동 끌림,
+    // 막대·관절(위팔·아래팔·팔꿈치·손 순서) Renderer와 Prefab에 저장된 정렬 순서, 적용한 앞뒤(-1 = 아직)
+    private float handDragOffset;
+    private Vector3 hand3D, elbow3D, handFollow;
+    private SpriteRenderer[][] armRenderers = new SpriteRenderer[0][];
+    private int[][] armBaseOrders = new int[0][];
+    private int[] armFrontApplied = new int[0];
 
     public bool TravelLimited => travelLimited;
     /// <summary>검증용: 피격 출렁임을 받은 횟수.</summary>
@@ -281,6 +339,27 @@ public sealed class FencerRig : MonoBehaviour
             bladeRenderers = list.ToArray();
             bladeBaseOrders = new int[bladeRenderers.Length];
             for (int i = 0; i < bladeRenderers.Length; i++) bladeBaseOrders[i] = bladeRenderers[i].sortingOrder;
+        }
+        CacheArmRenderers();
+    }
+
+    // IK 팔 막대·관절의 앞뒤 정렬 기준(피격 실루엣·외곽 대비 선 자식은 뺀다).
+    private void CacheArmRenderers()
+    {
+        var parts = new[] { upperArm, foreArm, elbowJoint, handJoint };
+        armRenderers = new SpriteRenderer[parts.Length][];
+        armBaseOrders = new int[parts.Length][];
+        armFrontApplied = new int[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var list = new System.Collections.Generic.List<SpriteRenderer>();
+            if (parts[i] != null)
+                foreach (var renderer in parts[i].GetComponentsInChildren<SpriteRenderer>(true))
+                    if (renderer.name != "HitFlash" && !renderer.name.StartsWith("__")) list.Add(renderer);
+            armRenderers[i] = list.ToArray();
+            armBaseOrders[i] = new int[list.Count];
+            for (int r = 0; r < list.Count; r++) armBaseOrders[i][r] = list[r].sortingOrder;
+            armFrontApplied[i] = -1;
         }
     }
 
@@ -322,6 +401,9 @@ public sealed class FencerRig : MonoBehaviour
         currentOrbitSpeed = idleOrbitSpeed;
         InCombat = false;
         breakWeight = 0f;
+        handDragOffset = 0f;
+        handFollow = DefaultHandTarget();
+        for (int i = 0; i < armFrontApplied.Length; i++) armFrontApplied[i] = -1;
         ApplyPose();
         EnemyHealth.DamageApplied += HandleDamage;
     }
@@ -361,6 +443,7 @@ public sealed class FencerRig : MonoBehaviour
         Blade3D = false;
         ArmTarget = 0f;
         FloorGuardEmbed = 0f;
+        HandDirect = false;
         ClearSideOverrides();
         travelLimited = false;
         if (swingEmitting) EndSwing(arcDuration);
@@ -510,6 +593,19 @@ public sealed class FencerRig : MonoBehaviour
             BladeLength = Mathf.MoveTowards(BladeLength, 1f, bladeLengthReturn * dt);
             ArmAngle = Mathf.Lerp(ArmAngle, ArmTarget, 1f - Mathf.Exp(-armReturn * dt));
         }
+        // IK 팔: 패턴이 손을 정하지 않으면 기본 손 자리(이동 반대쪽으로 조금 끌림)로 부드럽게 돌아간다.
+        if (HasArmIK && !HandDirect)
+        {
+            handDragOffset = Mathf.Lerp(handDragOffset, -speed * handDrag, 1f - Mathf.Exp(-8f * dt));
+            handFollow = Vector3.Lerp(handFollow, DefaultHandTarget(), 1f - Mathf.Exp(-armReturn * dt));
+        }
+    }
+
+    // 패턴이 손을 정하지 않을 때의 손 목표: 팔 각도(브레이크 늘어짐 포함)의 기본 손 자리를 어깨 깊이에 두고 이동 끌림을 더한다.
+    private Vector3 DefaultHandTarget()
+    {
+        Vector2 hand = HandLocalAt(ArmAngle + breakArmAngle * breakWeight);
+        return new Vector3(hand.x + handDragOffset, hand.y, shoulderDepth);
     }
 
     // 쉴드 브레이크 자세 비율을 갱신한다(breakSink가 0이면 쓰지 않는다).
@@ -548,7 +644,8 @@ public sealed class FencerRig : MonoBehaviour
             BladeAngle = BladeTarget = Mathf.Atan2(-aim.x * Facing, aim.y) * Mathf.Rad2Deg - Tilt;
             bladeVelocity = 0f;
         }
-        if (arm != null)
+        if (HasArmIK) PlaceArm();
+        else if (arm != null)
         {
             // 어깨 점이 제자리에 남도록 돌린다: p' = R(p - S) + S
             Quaternion turn = Quaternion.Euler(0f, 0f, ArmAngle);
@@ -573,7 +670,105 @@ public sealed class FencerRig : MonoBehaviour
         }
         int count = SideCount;
         for (int i = 0; i < count; i++) PlaceSide(i, count);
+        SideFloorLift = 0f;
+        if (sideFloorGuard) GuardSides(count);
         if (gear != null) gear.localRotation = Quaternion.Euler(0f, 0f, OrbitAngle * .5f);
+    }
+
+    // 두 관절 IK 팔: 손 목표(직접 지정 또는 기본 자리)에서 팔꿈치를 구해 막대·관절을 놓고 깊이로 앞뒤를 정한다.
+    private void PlaceArm()
+    {
+        SolveArm(HandDirect ? HandTarget3D : handFollow, out hand3D, out elbow3D);
+        // 직접 지정을 풀면 마지막 손 자리에서 기본 자리로 돌아간다.
+        if (HandDirect) handFollow = hand3D;
+        Vector3 shoulder = ShoulderLocal3D;
+        PlaceBone(upperArm, shoulder, elbow3D, upperLength);
+        PlaceBone(foreArm, elbow3D, hand3D, foreLength);
+        if (elbowJoint != null) elbowJoint.localPosition = new Vector3(elbow3D.x, elbow3D.y, 0f);
+        if (handJoint != null) handJoint.localPosition = new Vector3(hand3D.x, hand3D.y, 0f);
+        SortArm(0, (shoulder.z + elbow3D.z) * .5f);
+        SortArm(1, (elbow3D.z + hand3D.z) * .5f);
+        SortArm(2, elbow3D.z);
+        SortArm(3, hand3D.z);
+    }
+
+    /// <summary>
+    /// 손 목표 target(Model 좌표 3D)에 대한 두 관절 IK: 팔 길이 안으로 당긴 손과, 극 벡터(elbowPole) 쪽으로 굽은 팔꿈치를 돌려준다.
+    /// 패턴이 판정 자리를 계산할 때도 같은 식을 써서 보이는 손과 맞춘다.
+    /// </summary>
+    public void SolveArm(Vector3 target, out Vector3 hand, out Vector3 elbow)
+    {
+        Vector3 shoulder = ShoulderLocal3D;
+        Vector3 delta = target - shoulder;
+        float distance = delta.magnitude;
+        Vector3 n = distance > 1e-5f ? delta / distance : Vector3.right;
+        float reach = Mathf.Clamp(distance, Mathf.Abs(upperLength - foreLength) + .01f, (upperLength + foreLength) * .999f);
+        hand = shoulder + n * reach;
+        float a = (upperLength * upperLength - foreLength * foreLength + reach * reach) / (2f * reach);
+        float h = Mathf.Sqrt(Mathf.Max(0f, upperLength * upperLength - a * a));
+        Vector3 pole = elbowPole - Vector3.Dot(elbowPole, n) * n;
+        if (pole.sqrMagnitude < 1e-6f)
+        {
+            // 극 벡터와 팔이 나란하면 뒤쪽(없으면 아래쪽)으로 굽힌다.
+            pole = Vector3.left - Vector3.Dot(Vector3.left, n) * n;
+            if (pole.sqrMagnitude < 1e-6f) pole = Vector3.down - Vector3.Dot(Vector3.down, n) * n;
+        }
+        elbow = shoulder + n * a + pole.normalized * h;
+    }
+
+    /// <summary>어깨를 중심으로 한 손 자리(Model 좌표 3D): 수평 각 yaw(도, 0 = 앞, 90 = 화면 쪽, 180 = 뒤), 높이 각 pitch(도, + = 위), 팔 길이 비율 reach.</summary>
+    public Vector3 HandAround(float yaw, float pitch, float reach)
+    {
+        float y = yaw * Mathf.Deg2Rad, p = pitch * Mathf.Deg2Rad, cos = Mathf.Cos(p);
+        return ShoulderLocal3D + new Vector3(cos * Mathf.Cos(y), Mathf.Sin(p), cos * Mathf.Sin(y)) * (ArmLength * reach);
+    }
+
+    /// <summary>기본 손 자리(handPosition, 어깨 깊이)의 어깨 기준 수평 각·높이 각(도)과 팔 길이 비율.</summary>
+    public Vector3 RestHandAngles()
+    {
+        Vector3 delta = new Vector3(handPosition.x, handPosition.y, shoulderDepth) - ShoulderLocal3D;
+        float length = delta.magnitude;
+        if (length < 1e-5f || ArmLength <= 0f) return new Vector3(0f, 0f, 0f);
+        float yaw = Mathf.Atan2(delta.z, delta.x) * Mathf.Rad2Deg;
+        float pitch = Mathf.Asin(Mathf.Clamp(delta.y / length, -1f, 1f)) * Mathf.Rad2Deg;
+        return new Vector3(yaw, pitch, length / ArmLength);
+    }
+
+    // 막대: 관절 from에 두고 to를 향해 화면에 투영한 각도로 돌린 뒤, 투영한 길이 비율만큼 길이 방향(X)으로만 줄인다(원근).
+    private void PlaceBone(Transform bone, Vector3 from, Vector3 to, float length)
+    {
+        if (bone == null) return;
+        Vector2 flat = new(to.x - from.x, to.y - from.y);
+        float visible = flat.magnitude;
+        bone.localPosition = new Vector3(from.x, from.y, 0f);
+        if (visible > 1e-4f) bone.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(flat.y, flat.x) * Mathf.Rad2Deg);
+        bone.localScale = new Vector3(Mathf.Max(minBoneLength, visible / Mathf.Max(.01f, length)), 1f, 1f);
+    }
+
+    private void SortArm(int part, float depth)
+    {
+        if (part >= armRenderers.Length) return;
+        int front = depth > armFrontDepth ? 1 : 0;
+        if (armFrontApplied[part] == front) return;
+        armFrontApplied[part] = front;
+        for (int r = 0; r < armRenderers[part].Length; r++)
+            if (armRenderers[part][r] != null) armRenderers[part][r].sortingOrder = armBaseOrders[part][r] + front * armFrontOrderOffset;
+    }
+
+    // 작은 검 바닥 보호: 땅에 있을 때 칼끝(그림 원점에서 칼 방향 sideReach)이 바닥 + 여유보다 낮으면 그만큼 올려 그린다(표시만).
+    private void GuardSides(int count)
+    {
+        if (controller == null || !controller.IsGrounded) return;
+        float floor = transform.position.y + feetY + floorGuardMargin;
+        for (int i = 0; i < count; i++)
+        {
+            var side = sides[i];
+            if (side == null || SideOverrideWeight(i) >= .5f) continue;
+            float lift = floor - side.TransformPoint(Vector3.up * sideReach).y;
+            if (lift <= 0f) continue;
+            side.position += Vector3.up * lift;
+            SideFloorLift = Mathf.Max(SideFloorLift, lift);
+        }
     }
 
     // 바닥 보호(비행형): 큰 검이 아래를 가리키는데 칼끝이 바닥 아래로 들어가면, 칼끝이 바닥 위 floorGuardMargin에 오도록 칼을 수평 쪽으로 든다.

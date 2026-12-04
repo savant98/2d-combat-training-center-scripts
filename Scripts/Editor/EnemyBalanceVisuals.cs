@@ -52,7 +52,8 @@ public static class EnemyBalanceVisuals
 
         // Pioneer: 드릴 분출은 충격파, 슬래그 포격은 폭탄, 땅속 습격은 땅파기, 드릴 찌르기는 드릴 발사 그림을 쓴다(돌진은 기본 돌진 그림).
         // Fencer: 2연타는 'slash'보다, 빠르게 근접·돌진 찌르기·백스텝·간 보기는 일반 돌진·순간이동 판정보다 먼저 본다.
-        if (kind.Contains("slashcombo")) DrawSlashCombo(canvas, color);
+        // HeavyFencer 2연타(cleave)도 같은 2연타 그림을 쓴다.
+        if (kind.Contains("slashcombo") || kind.Contains("cleave")) DrawSlashCombo(canvas, color);
         else if (kind.Contains("dashin")) DrawDashIn(canvas, color);
         // HeavyFencer 도약 내려꽂기(plunge)는 이름에 'lunge'가 들어 있어 돌진 찌르기보다 먼저 본다.
         else if (kind.Contains("plunge")) DrawLeapSlam(canvas, color);
