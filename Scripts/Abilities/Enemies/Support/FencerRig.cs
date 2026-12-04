@@ -26,6 +26,10 @@ using UnityEngine;
 //   바닥 보호(floorGuard, 2026-12-03): 빠르게 근접이 플레이어 높이까지 내려오므로, 큰 검이 아래를 가리킬 때 칼끝이 바닥 아래로 들어가면
 //   그만큼 칼을 수평 쪽으로 든다(칼 방향 모터 광선 1회, 표시만 바꾼다). 지상 펜서는 끈다.
 // - 전투 상태(InCombat): 순찰이 아닌 패턴, 또는 플레이어와 거리를 유지하는 순찰(IFencerPatrol.HoldingPlayer)을 실행 중이면 전투다.
+// - 헤비 펜서(HeavyFencer, 2026-12-04): 패턴이 작은 검 자세를 덮어쓸 수 있다(SetSideOverride·SetSideOverrideWorld — 도약 내려꽂기에서
+//   작은 검도 큰 검과 함께 바닥에 꽂는다). 바닥 보호의 박힘 깊이(FloorGuardEmbed)로 칼끝이 바닥에 조금 박힌 모습을 허용한다.
+//   쉴드 브레이크(EnemyShieldSystem.IsBreaking) 동안에는 몸이 내려앉고 큰 검이 늘어지며 작은 검·추진기가 잦아든다
+//   (breakSink가 0이면 끔 — 펜서·스카이 펜서는 동작이 같다).
 // 실행 순서 -50: LateUpdate도 EnemySwingTrail(100)·FixedMotionPresentation(99)·외곽 대비 선(300)보다 먼저 같은 프레임 자세를 쓴다.
 [DefaultExecutionOrder(-50)]
 public sealed class FencerRig : MonoBehaviour
@@ -96,6 +100,18 @@ public sealed class FencerRig : MonoBehaviour
     [SerializeField] private bool floorGuard;
     [SerializeField, Min(0f)] private float floorGuardMargin = .08f;
 
+    [Header("Heavy (HeavyFencer)")]
+    [Tooltip("작은 검 그림 원점(회전축)에서 칼끝까지의 거리(칸)입니다. 패턴이 작은 검을 바닥에 꽂을 때 칼끝 높이를 맞추는 데 씁니다.")]
+    [SerializeField, Min(0f)] private float sideReach = .5f;
+    [Tooltip("쉴드 브레이크 동안 몸(Rig)이 내려앉는 거리(칸)입니다. 0이면 브레이크 자세를 쓰지 않습니다(쉴드 없는 펜서·스카이 펜서).")]
+    [SerializeField, Min(0f)] private float breakSink;
+    [Tooltip("브레이크 동안 몸이 숙는 기울기(도, - = 칼끝이 앞으로)입니다.")]
+    [SerializeField] private float breakLean = -12f;
+    [Tooltip("브레이크 동안 큰 검이 늘어지는 각도(도, -90 = 정면, -180 = 아래)입니다. 바닥 보호가 켜져 있으면 칼끝이 바닥에 걸칩니다.")]
+    [SerializeField] private float breakBladeAngle = -150f;
+    [Tooltip("브레이크 자세로 들어가고 돌아오는 시간(초)입니다.")]
+    [SerializeField, Min(.05f)] private float breakBlendTime = .4f;
+
     [Header("Small Swords (carousel)")]
     [Tooltip("순찰·대기 공전 속도(도/초)입니다. 패턴이 OrbitSpeed를 주면 그 값을 쓴다.")]
     [SerializeField] private float idleOrbitSpeed = 70f;
@@ -149,6 +165,8 @@ public sealed class FencerRig : MonoBehaviour
     public bool BladeWorldAim { get; set; }
     /// <summary>BladeWorldAim일 때 큰 검이 가리킬 월드 방향.</summary>
     public Vector2 BladeWorldDirection { get; set; } = Vector2.right;
+    /// <summary>바닥 보호가 칼끝을 바닥면보다 이만큼(칸) 더 들어가게 허용한다(헤비 펜서 내려찍기·내려꽂기 — 칼끝이 바닥에 박힌 모습).</summary>
+    public float FloorGuardEmbed { get; set; }
 
     // ---- 상태(읽기 전용)
     public float BladeAngle { get; private set; }
@@ -179,6 +197,12 @@ public sealed class FencerRig : MonoBehaviour
     public float OrbitDepth => orbitDepth;
     public Vector2 OrbitCenter => orbitCenter;
     public float FeetY => feetY;
+    /// <summary>작은 검 그림 원점(회전축)에서 칼끝까지의 거리(칸).</summary>
+    public float SideReach => sideReach;
+    /// <summary>쉴드 브레이크 자세 비율(0~1). breakSink가 0이면 늘 0이다.</summary>
+    public float BreakWeight => breakWeight;
+    /// <summary>작은 검 index의 자세 덮어쓰기 비율(0 = 공전).</summary>
+    public float SideOverrideWeight(int index) => sideOverrideWeight != null && index >= 0 && index < sideOverrideWeight.Length ? sideOverrideWeight[index] : 0f;
     public int SideCount => sides != null ? sides.Length : 0;
     public Transform Model => model;
     public Transform Blade => blade;
@@ -214,6 +238,16 @@ public sealed class FencerRig : MonoBehaviour
     private SpriteRenderer[][] sideRenderers;
     private int[][] sideBaseOrders;
     private bool[] sideFront;
+    // 작은 검 자세 덮어쓰기(자리·각도·비율·앞뒤, 자리가 월드 점인지)
+    private Vector2[] sideOverridePosition = new Vector2[0];
+    private float[] sideOverrideAngle = new float[0];
+    private float[] sideOverrideWeight = new float[0];
+    private bool[] sideOverrideFront = new bool[0];
+    private bool[] sideOverrideWorld = new bool[0];
+    // 쉴드 브레이크 자세(0~1)와 쉴드(런타임에 붙을 수 있어 비어 있으면 다시 찾는다)
+    private float breakWeight;
+    private EnemyShieldSystem shield;
+    private const float BreakOrbitSpeed = 12f;
     // 큰 검 앞뒤 정렬: 부품 Renderer와 Prefab에 저장된 순서
     private SpriteRenderer[] bladeRenderers = new SpriteRenderer[0];
     private int[] bladeBaseOrders = new int[0];
@@ -267,6 +301,11 @@ public sealed class FencerRig : MonoBehaviour
             sideBaseOrders[i] = new int[list.Count];
             for (int r = 0; r < list.Count; r++) sideBaseOrders[i][r] = list[r].sortingOrder;
         }
+        sideOverridePosition = new Vector2[count];
+        sideOverrideAngle = new float[count];
+        sideOverrideWeight = new float[count];
+        sideOverrideFront = new bool[count];
+        sideOverrideWorld = new bool[count];
     }
 
     private void OnEnable()
@@ -282,6 +321,7 @@ public sealed class FencerRig : MonoBehaviour
         Lean = 0f;
         currentOrbitSpeed = idleOrbitSpeed;
         InCombat = false;
+        breakWeight = 0f;
         ApplyPose();
         EnemyHealth.DamageApplied += HandleDamage;
     }
@@ -320,6 +360,8 @@ public sealed class FencerRig : MonoBehaviour
         HoverScale = 1f;
         Blade3D = false;
         ArmTarget = 0f;
+        FloorGuardEmbed = 0f;
+        ClearSideOverrides();
         travelLimited = false;
         if (swingEmitting) EndSwing(arcDuration);
     }
@@ -345,6 +387,37 @@ public sealed class FencerRig : MonoBehaviour
     }
 
     public void ClearTravelLimit() => travelLimited = false;
+
+    /// <summary>
+    /// 작은 검 index를 공전 대신 정한 자리(Model 좌표 — 코어 원점, 오른쪽을 볼 때)·각도(도)에 둔다. weight(0~1)로 공전 자세와 섞고,
+    /// 0.5 이상이면 앞뒤(front, true = 코어 앞)도 따른다. ResetPose가 모두 풀어 준다(헤비 펜서 도약 내려꽂기).
+    /// </summary>
+    public void SetSideOverride(int index, Vector2 localPosition, float angle, float weight, bool front)
+    {
+        if (sideOverrideWeight == null || index < 0 || index >= sideOverrideWeight.Length) return;
+        sideOverridePosition[index] = localPosition;
+        sideOverrideAngle[index] = angle;
+        sideOverrideWeight[index] = Mathf.Clamp01(weight);
+        sideOverrideFront[index] = front;
+        sideOverrideWorld[index] = false;
+    }
+
+    /// <summary>
+    /// 작은 검 index의 그림 원점(회전축)을 월드 점 world에 두고 칼끝을 화면에서 똑바로 아래로 향하게 한다(몸 기울기를 뺀다).
+    /// 바닥에 꽂힌 칼처럼 몸이 움직여도 제자리에 남는다. 자세를 적용할 때마다 부모 기준으로 바꾼다.
+    /// </summary>
+    public void SetSideOverrideWorld(int index, Vector2 world, float weight, bool front)
+    {
+        SetSideOverride(index, world, 180f, weight, front);
+        if (sideOverrideWorld != null && index >= 0 && index < sideOverrideWorld.Length) sideOverrideWorld[index] = true;
+    }
+
+    /// <summary>작은 검 자세 덮어쓰기를 모두 푼다(공전으로 돌아간다).</summary>
+    public void ClearSideOverrides()
+    {
+        if (sideOverrideWeight == null) return;
+        for (int i = 0; i < sideOverrideWeight.Length; i++) sideOverrideWeight[i] = 0f;
+    }
 
     // 모터 이동(CharacterController2D.FixedUpdate) 직전에 이번 고정 틱 이동이 남은 거리를 넘지 않게 한다.
     private void FixedUpdate()
@@ -408,7 +481,9 @@ public sealed class FencerRig : MonoBehaviour
         if (dt <= 0f) return;
         float speed = controller != null ? controller.Velocity.x * Facing : 0f;
         float leanGoal = Mathf.Clamp(-speed * leanPerSpeed, -maxLean, maxLean) * Mathf.Clamp01(LeanScale);
-        float orbitGoal = OrbitSpeed >= 0f ? OrbitSpeed : idleOrbitSpeed;
+        UpdateBreak(dt);
+        // 브레이크 동안 작은 검이 거의 멈춘다.
+        float orbitGoal = Mathf.Lerp(OrbitSpeed >= 0f ? OrbitSpeed : idleOrbitSpeed, BreakOrbitSpeed, breakWeight);
         currentOrbitSpeed = Mathf.Lerp(currentOrbitSpeed, orbitGoal, 1f - Mathf.Exp(-orbitSpeedResponse * dt));
         OrbitAngle = Mathf.Repeat(OrbitAngle + currentOrbitSpeed * dt, 360f);
         hoverScale = Mathf.MoveTowards(hoverScale, Mathf.Clamp01(HoverScale), dt / HoverFadeTime);
@@ -421,7 +496,9 @@ public sealed class FencerRig : MonoBehaviour
             Lean += leanVelocity * h;
             if (!BladeDirect)
             {
-                float error = Mathf.DeltaAngle(BladeAngle, BladeTarget);
+                // 브레이크 동안에는 큰 검이 늘어진 각도로 간다(패턴이 모두 멈춰 BladeDirect가 꺼져 있다).
+                float goal = breakWeight > 0f ? Mathf.LerpAngle(BladeTarget, breakBladeAngle, breakWeight) : BladeTarget;
+                float error = Mathf.DeltaAngle(BladeAngle, goal);
                 bladeVelocity += (error * bladeStiffness - bladeVelocity * bladeDamping) * h;
                 BladeAngle += bladeVelocity * h;
             }
@@ -433,6 +510,15 @@ public sealed class FencerRig : MonoBehaviour
             BladeLength = Mathf.MoveTowards(BladeLength, 1f, bladeLengthReturn * dt);
             ArmAngle = Mathf.Lerp(ArmAngle, ArmTarget, 1f - Mathf.Exp(-armReturn * dt));
         }
+    }
+
+    // 쉴드 브레이크 자세 비율을 갱신한다(breakSink가 0이면 쓰지 않는다).
+    private void UpdateBreak(float dt)
+    {
+        if (breakSink <= 0f) { breakWeight = 0f; return; }
+        if (shield == null && health != null) shield = health.enemyShieldSystem;
+        bool breaking = shield != null && shield.IsBreaking;
+        breakWeight = Mathf.MoveTowards(breakWeight, breaking ? 1f : 0f, dt / breakBlendTime);
     }
 
     /// <summary>지금 목표 값으로 Transform을 바로 맞춘다. 패턴이 같은 프레임에 칼끝 위치를 읽거나 판정하기 전에 부른다.</summary>
@@ -447,12 +533,12 @@ public sealed class FencerRig : MonoBehaviour
         if (rig != null)
         {
             float time = Time.time;
-            float bob = bobAmplitude * hoverScale * Mathf.Sin(time * Mathf.PI * 2f / bobPeriod + bobPhase);
+            float bob = bobAmplitude * hoverScale * (1f - .7f * breakWeight) * Mathf.Sin(time * Mathf.PI * 2f / bobPeriod + bobPhase);
             // 이동·공격 중에는 진자 흔들림을 줄인다(기울기 스프링이 움직임을 맡는다).
             float calm = Mathf.Clamp01(1f - Mathf.Abs(Lean) / 6f) * (InCombat ? .5f : 1f) * hoverScale;
             float sway = swayDegrees * calm * Mathf.Sin(time * Mathf.PI * 2f / swayPeriod + swayPhase);
-            rig.localPosition = new Vector3(corePosition.x + BodyOffset.x, corePosition.y + bob + BodyOffset.y, 0f);
-            Tilt = Lean + sway + ExtraLean;
+            rig.localPosition = new Vector3(corePosition.x + BodyOffset.x, corePosition.y + bob + BodyOffset.y - breakSink * breakWeight, 0f);
+            Tilt = Lean + sway + ExtraLean + breakLean * breakWeight;
             rig.localRotation = Quaternion.Euler(0f, 0f, Tilt);
         }
         // 월드 방향 겨눔: 화면에 그 방향이 되도록 좌우 반전·몸 기울기를 뺀 각도로 둔다(BladeLocalDirection(A + Tilt)가 반전 전 방향).
@@ -501,10 +587,12 @@ public sealed class FencerRig : MonoBehaviour
         Vector2 dir = ModelDirection(BladeLocalDirection(BladeAngle));
         if (dir.y > -.05f || reach <= 0f) return;
         Vector2 hand = ModelPoint(HandLocal);
-        var hit = controller.Motor.RaycastEnvironment(hand, dir, reach + floorGuardMargin);
+        // 패턴이 박힘 깊이(FloorGuardEmbed)를 주면 그만큼 바닥면 아래까지 허용한다(칼끝이 바닥에 박힌 모습).
+        float margin = floorGuardMargin - FloorGuardEmbed;
+        var hit = controller.Motor.RaycastEnvironment(hand, dir, Mathf.Max(.01f, reach + margin));
         if (hit.collider == null || hit.normal.y < .5f) return;
         // 칼끝 높이 = 손 높이 + 길이 × 방향 y ≥ 바닥 + 여유 → 방향 y의 하한
-        float room = hand.y - (hit.point.y + floorGuardMargin);
+        float room = hand.y - (hit.point.y + margin);
         float minY = room <= 0f ? 0f : -Mathf.Min(1f, room / reach);
         if (dir.y >= minY) return;
         float side = Mathf.Abs(dir.x) > .01f ? Mathf.Sign(dir.x) : Facing;
@@ -579,6 +667,21 @@ public sealed class FencerRig : MonoBehaviour
         if (side == null) return;
         CarouselPose(OrbitAngle + index * 360f / count, orbitCenter, orbitRadius, orbitDepth, swordTilt, currentOrbitSpeed,
             out Vector2 position, out float angle, out bool front);
+        float weight = sideOverrideWeight != null && index < sideOverrideWeight.Length ? sideOverrideWeight[index] : 0f;
+        if (weight > 0f)
+        {
+            // 패턴이 정한 자세와 섞는다. 월드 자리는 지금(이번 자세 적용 뒤) 부모 기준으로 바꾸고, 칼끝은 화면에서 똑바로 아래를 가리킨다.
+            Vector2 target = sideOverridePosition[index];
+            float targetAngle = sideOverrideAngle[index];
+            if (sideOverrideWorld[index])
+            {
+                if (side.parent != null) target = side.parent.InverseTransformPoint(target);
+                targetAngle = 180f - Tilt;
+            }
+            position = Vector2.LerpUnclamped(position, target, weight);
+            angle = Mathf.LerpAngle(angle, targetAngle, weight);
+            if (weight >= .5f) front = sideOverrideFront[index];
+        }
         side.localPosition = new Vector3(position.x, position.y, 0f);
         side.localRotation = Quaternion.Euler(0f, 0f, angle);
         if (sideFront == null || index >= sideFront.Length) return;
@@ -602,7 +705,7 @@ public sealed class FencerRig : MonoBehaviour
     {
         if (jet == null) return;
         var emission = jet.emission;
-        emission.rateOverTime = jetRate * (1f + Mathf.Max(0f, JetBoost));
+        emission.rateOverTime = jetRate * (1f + Mathf.Max(0f, JetBoost)) * (1f - .85f * breakWeight);
     }
 
     /// <summary>Model 좌표의 검 방향(0 = 위, + = 반시계).</summary>

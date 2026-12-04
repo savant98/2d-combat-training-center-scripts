@@ -50,6 +50,9 @@ public class FencerCombo
 // - 비행형(SkyFencer, 2026-12-02)은 같은 규칙을 패턴 키·거리·조합만 바꿔 쓰고, 두 선택 기능을 켠다(지상 펜서는 기본값 꺼짐이라 동작이 같다).
 //   무리 감지(useFlockDetection): Drone처럼 EnemyFlockMember의 감지(생성 자리 기준 거리, 던전 즉시 교전·무리 공유)로 전투에 들어가고 순찰로 돌아가지 않는다.
 //   대각선 돌진(diagonalLunge): 돌진 찌르기로 시작할 조건을 플레이어 쪽 직선(거리·각도·지형)으로 본다.
+// - 헤비 펜서(HeavyFencer, 2026-12-04)는 같은 규칙에 추가 공격 키(extraAttackKeys — 기 모아 내려찍기·도약 내려꽂기)를 조합 단계로 더하고,
+//   공격 뒤 물러나기(retreatAfterAttack)를 켠다: 공격이 끝났을 때 플레이어가 가까우면 조합이 끝났어도 곧바로 백스텝한다(쿨타임 무시).
+//   펜서·스카이 펜서는 기본값(추가 공격 없음·0 = 끔)이라 동작이 같다.
 [CreateAssetMenu(menuName = "Enemy/Ai Pattern Rules/Fencer Engagement Rule")]
 public class FencerEngagementRuleSO : AiPatternRuleSO
 {
@@ -103,6 +106,14 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
              "빠르게 근접으로 시작하는 조합은 빠르게 근접이 한 번에 플레이어 앞까지 닿는 거리에서만 고릅니다(멀면 순찰의 거리 유지로 따라가다 닿으면 붙습니다). 0이면 끕니다.")]
     [SerializeField, Min(0)] private int meleeTurnAfterLunges = 2;
 
+    [Header("Heavy Fencer")]
+    [Tooltip("조합 단계로만 실행하는 추가 공격 패턴 키입니다(헤비 펜서: 기 모아 내려찍기·도약 내려꽂기). 전투 중 패턴으로 보고, 공격 뒤 물러나기 조건에 씁니다.")]
+    [SerializeField] private string[] extraAttackKeys = new string[0];
+    [Tooltip("공격(근접 공격·돌진 찌르기·추가 공격)이 끝났을 때 플레이어가 이 거리(수평·수직, 칸) 안에 있으면 곧바로 백스텝합니다(쿨타임 무시). " +
+             "조합의 다음 단계가 이어지는 중이면 조합을 따릅니다. 0이면 끕니다(펜서·스카이 펜서).")]
+    [SerializeField, Min(0f)] private float retreatAfterAttackDistanceX;
+    [SerializeField, Min(0f)] private float retreatAfterAttackDistanceY = 2f;
+
     public float DetectDistanceX => detectDistanceX;
     public float DisengageDistanceX => disengageDistanceX;
     public float TooCloseDistanceX => tooCloseDistanceX;
@@ -113,6 +124,14 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
     public float LungeMaxAngle => lungeMaxAngle;
     public int MeleeTurnAfterLunges => meleeTurnAfterLunges;
     public IReadOnlyList<FencerCombo> Combos => combos;
+    public IReadOnlyList<string> ExtraAttackKeys => extraAttackKeys;
+    public float RetreatAfterAttackDistanceX => retreatAfterAttackDistanceX;
+    public float RetreatAfterAttackDistanceY => retreatAfterAttackDistanceY;
+
+    /// <summary>공격 직후 물러나기 조건: 마지막 패턴이 공격이고 플레이어가 retreatAfterAttack 거리 안에 있다(상태를 바꾸지 않는다).</summary>
+    public bool ShouldRetreatAfterAttack(string lastKey, Vector2 delta)
+        => retreatAfterAttackDistanceX > 0f && IsAttackKey(lastKey)
+            && Mathf.Abs(delta.x) <= retreatAfterAttackDistanceX && Mathf.Abs(delta.y) <= retreatAfterAttackDistanceY;
 
     /// <summary>근접 차례인지: 마지막 2연타 뒤 돌진 찌르기를 meleeTurnAfterLunges번 이상 했다(조합 진행기의 단계 기록, 상태를 바꾸지 않는다).</summary>
     public bool IsMeleeTurn(FencerComboRunner runner)
@@ -208,6 +227,18 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
                 if (first != null) return first;
             }
             return Pick(brain, stalkAbilityKey, candidate);
+        }
+
+        // 공격 직후 플레이어가 가까우면 곧바로 뒤로 물러난다(헤비 펜서). 조합이 다음 단계를 잇는 중이면(백스텝 단계 포함) 조합을 따른다.
+        if ((runner == null || !runner.Active) && ShouldRetreatAfterAttack(brain.LastAbilityKey, delta))
+        {
+            var back = brain.GetAbilityByKey(backstepAbilityKey);
+            if (back != null && back.isActiveAndEnabled)
+            {
+                // 쿨타임 중이면 쿨타임 무시 예약으로 다음 선택에서 바로 시작한다(이번 선택은 아무것도 시작하지 않는다).
+                if (!back.IsReady()) brain.ForceNextAbility(back, true);
+                return back;
+            }
         }
 
         // 다음 패턴을 고를 때: 간 보기를 마쳤거나 너무 가까우면 거리에 맞는 조합.
@@ -317,7 +348,13 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
 
     private bool IsCombatKey(string key)
         => !string.IsNullOrEmpty(key) && (key == stalkAbilityKey || key == dashInAbilityKey || key == slashAbilityKey
-            || key == lungeAbilityKey || key == backstepAbilityKey);
+            || key == lungeAbilityKey || key == backstepAbilityKey || IsExtraAttackKey(key));
+
+    private bool IsAttackKey(string key)
+        => !string.IsNullOrEmpty(key) && (key == slashAbilityKey || key == lungeAbilityKey || IsExtraAttackKey(key));
+
+    private bool IsExtraAttackKey(string key)
+        => extraAttackKeys != null && !string.IsNullOrEmpty(key) && Array.IndexOf(extraAttackKeys, key) >= 0;
 
     // 원하는 패턴이 없거나 준비되지 않았으면 원래 후보를 그대로 둔다(지금 실행 중인 패턴이면 그대로 이어진다).
     private static AiAbility Pick(AiBrain brain, string key, AiAbility fallback)
