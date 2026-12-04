@@ -20,8 +20,8 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class LobbyStationUnlock : MonoBehaviour
 {
-    // 이름은 LobbyEventSetup·GameEventManager 연결이 찾으므로 그대로 둔다. PowerSurge = 업그레이드 조립, PartsAssembly = 자율훈련장 조립.
-    public enum Style { PowerSurge, PartsAssembly }
+    // 이름은 LobbyEventSetup·GameEventManager 연결이 찾으므로 그대로 둔다. PowerSurge = 업그레이드 조립, PartsAssembly = 자율훈련장 조립, ChecklistDeploy = 점검표 하강 전개.
+    public enum Style { PowerSurge, PartsAssembly, ChecklistDeploy }
     public enum CueKind { Move, Lock, Bolt, Light }
 
     [Serializable]

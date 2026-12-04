@@ -51,6 +51,7 @@ public sealed class TrainingCatalogSO : ScriptableObject
     [Header("Lobby 시설 선행 훈련")]
     public TrainingDefinitionSO upgradeRequiredTraining;
     public TrainingDefinitionSO selfTrainingRequiredTraining;
+    public TrainingDefinitionSO checklistRequiredTraining;
 
     [Header("재화(훈련 필증) 표시")]
     public string certificateName = DefaultCertificateName;

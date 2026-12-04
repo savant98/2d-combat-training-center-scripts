@@ -12,6 +12,7 @@ public enum GameEventId
     UnlockUpgrade,       // 업그레이드 시설 해금(전기가 차올라 다시 가동)
     UnlockSelfTraining,  // 자율훈련장 해금(부품이 채워져 가동)
     UnlockFieldElevator, // 전투 훈련 엘리베이터 호출. Scene에는 정수로 남으므로 새 값은 끝에만 더한다
+    UnlockChecklist,     // 훈련전 점검표 해금(천장 매달림 장치 하강·전개 및 전원 점등)
 }
 
 /// <summary>
@@ -181,6 +182,7 @@ public sealed class GameEventManager : MonoBehaviour
         {
             GameEventId.UnlockUpgrade => catalog != null ? catalog.upgradeRequiredTraining : null,
             GameEventId.UnlockSelfTraining => catalog != null ? catalog.selfTrainingRequiredTraining : null,
+            GameEventId.UnlockChecklist => catalog != null ? catalog.checklistRequiredTraining : null,
             _ => null,
         };
     }
@@ -286,12 +288,37 @@ public sealed class GameEventManager : MonoBehaviour
         return true;
     }
 
+    /// <summary>외부 이벤트 트리거용: 지정 해금 이벤트를 즉시 실행하거나 Lobby 복귀·입력 해제 시 실행되도록 대기열에 넣는다.</summary>
+    public bool RequestUnlockEvent(GameEventId id, bool record = true)
+    {
+        if (Find(id) == null) return false;
+        if (record && IsCompleted(id)) return false;
+        if (CanStartEvent)
+        {
+            StartCoroutine(PlayUnlockRoutine(id, record));
+            return true;
+        }
+        if (!pending.Contains(id)) pending.Enqueue(id);
+        if (lobbyRoutine == null && GameManager.Instance != null && RoomManager.Instance != null
+            && RoomManager.Instance.CurrentRoom == GameManager.Instance.LobbyRoom)
+            lobbyRoutine = StartCoroutine(LobbyArrivalRoutine(0f));
+        return true;
+    }
+
     [ContextMenu("시험: 업그레이드 해금 연출")]
     private void TestUnlockUpgrade() => TriggerUnlock(GameEventId.UnlockUpgrade);
     [ContextMenu("시험: 자율훈련장 해금 연출")]
     private void TestUnlockSelfTraining() => TriggerUnlock(GameEventId.UnlockSelfTraining);
     [ContextMenu("시험: 전투 훈련 엘리베이터 등장 연출")]
     private void TestRevealFieldElevator() => TriggerUnlock(GameEventId.UnlockFieldElevator);
+    [ContextMenu("시험: 훈련전 점검표 해금 연출")]
+    private void TestUnlockChecklist() => TriggerUnlock(GameEventId.UnlockChecklist);
+    [ContextMenu("시험: 훈련전 점검표 비활성화(초기화)")]
+    private void TestResetChecklistStation()
+    {
+        var ev = Find(GameEventId.UnlockChecklist);
+        if (ev?.unlock?.Station != null) ev.unlock.Station.SetPowered(false);
+    }
 
     private StationUnlockEvent Find(GameEventId id)
     {

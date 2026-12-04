@@ -60,6 +60,13 @@ public class SaveData
     // 비용 0 시절의 옛 해금 기록(weaponRecords의 isUnlocked)과는 별개다. 옛 세이브에는 없어 빈 목록으로 읽힌다.
     public List<string> certificateUnlockedWeapons = new List<string>();
     public List<string> certificateUnlockedArmaments = new List<string>();
+
+    // 재화 훈련 메달과 훈련전 점검표 상태(2026-12-05).
+    // 점검표 항목은 훈련 메달로 영구 잠금 해제한 뒤, 별도의 훈련 메달을 투입해 체크박스 활성화(해제 시 전액 환불)한다.
+    public int trainingMedals;
+    public bool trainingMedalsInitialized;
+    public List<string> unlockedChecklistItems = new List<string>();
+    public List<string> checkedChecklistItems = new List<string>();
 }
 
 /// <summary>
@@ -649,6 +656,8 @@ public class DataManager : MonoBehaviour
             data.equippedArmaments ??= new List<string>();
             data.certificateUnlockedWeapons ??= new List<string>();
             data.certificateUnlockedArmaments ??= new List<string>();
+            data.unlockedChecklistItems ??= new List<string>();
+            data.checkedChecklistItems ??= new List<string>();
             MigrateArmamentUnlocks(data);
             data.lastPlayedUtc ??= "";
             return data;
@@ -705,6 +714,8 @@ public class DataManager : MonoBehaviour
         CurrentSaveData.equippedArmaments ??= new List<string>();
         CurrentSaveData.certificateUnlockedWeapons ??= new List<string>();
         CurrentSaveData.certificateUnlockedArmaments ??= new List<string>();
+        CurrentSaveData.unlockedChecklistItems ??= new List<string>();
+        CurrentSaveData.checkedChecklistItems ??= new List<string>();
         weaponCache.Clear();
         foreach (var data in CurrentSaveData.weaponRecords)
         {
@@ -997,6 +1008,211 @@ public class DataManager : MonoBehaviour
     {
         if (kind == ArmamentUnlockKind.Weapon) return CurrentSaveData.certificateUnlockedWeapons ??= new List<string>();
         return CurrentSaveData.certificateUnlockedArmaments ??= new List<string>();
+    }
+
+    // ==========================
+    // [5] 훈련 메달 및 훈련전 점검표 API
+    // ==========================
+
+    /// <summary>훈련 메달 보유량이 바뀔 때 알린다(인자: 변경 후 보유량).</summary>
+    public event Action<int> TrainingMedalsChanged;
+
+    /// <summary>점검표 항목의 잠금 해제·체크·해제·초기화가 일어날 때 알린다(전체 초기화 시 빈 문자열).</summary>
+    public event Action<string> ChecklistStateChanged;
+
+    /// <summary>보유한 훈련 메달 수. 초기화되지 않은 세이브에는 테스트 초기 지급량을 1회 반영한다.</summary>
+    public int TrainingMedals
+    {
+        get
+        {
+            EnsureTrainingMedalsInitialized();
+            return CurrentSaveData != null ? CurrentSaveData.trainingMedals : 0;
+        }
+    }
+
+    /// <summary>훈련 메달을 추가하고 저장한다.</summary>
+    public void AddTrainingMedals(int amount)
+    {
+        if (CurrentSaveData == null || amount <= 0) return;
+        EnsureTrainingMedalsInitialized();
+        CurrentSaveData.trainingMedals += amount;
+        SaveGame();
+        TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+        Debug.Log($"[DataManager] 훈련 메달 지급: +{amount} (보유 {CurrentSaveData.trainingMedals})");
+    }
+
+    /// <summary>훈련 메달 보유량을 직접 설정하고 저장한다(검증·테스트용).</summary>
+    public void SetTrainingMedals(int amount)
+    {
+        if (CurrentSaveData == null) return;
+        CurrentSaveData.trainingMedalsInitialized = true;
+        CurrentSaveData.trainingMedals = Mathf.Max(0, amount);
+        SaveGame();
+        TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+    }
+
+    /// <summary>해당 점검표 항목이 영구 잠금 해제되었는가.</summary>
+    public bool IsChecklistUnlocked(string itemId)
+    {
+        if (string.IsNullOrEmpty(itemId) || CurrentSaveData?.unlockedChecklistItems == null) return false;
+        return CurrentSaveData.unlockedChecklistItems.Contains(itemId);
+    }
+
+    /// <summary>해당 점검표 항목이 잠금 해제되었고 현재 체크(활성화) 상태인가.</summary>
+    public bool IsChecklistChecked(string itemId)
+    {
+        if (string.IsNullOrEmpty(itemId) || CurrentSaveData?.checkedChecklistItems == null) return false;
+        return IsChecklistUnlocked(itemId) && CurrentSaveData.checkedChecklistItems.Contains(itemId);
+    }
+
+    /// <summary>현재 활성화된(잠금 해제 + 체크됨) 점검표 항목 ID 목록을 돌려준다.</summary>
+    public IReadOnlyList<string> GetActiveChecklistIds()
+    {
+        var active = new List<string>();
+        if (CurrentSaveData?.checkedChecklistItems == null || CurrentSaveData.unlockedChecklistItems == null)
+            return active;
+        for (int i = 0; i < CurrentSaveData.checkedChecklistItems.Count; i++)
+        {
+            string id = CurrentSaveData.checkedChecklistItems[i];
+            if (!string.IsNullOrEmpty(id) && CurrentSaveData.unlockedChecklistItems.Contains(id) && !active.Contains(id))
+                active.Add(id);
+        }
+        return active;
+    }
+
+    /// <summary>현재 체크박스에 투입 중인 훈련 메달 합계를 계산한다.</summary>
+    public int GetInvestedChecklistMedals(PreTrainingChecklistCatalogSO catalog)
+    {
+        if (catalog == null || catalog.entries == null) return 0;
+        int total = 0;
+        for (int i = 0; i < catalog.entries.Length; i++)
+        {
+            var entry = catalog.entries[i];
+            if (entry != null && IsChecklistChecked(entry.id))
+                total += Mathf.Max(0, entry.equipCost);
+        }
+        return total;
+    }
+
+    /// <summary>훈련 메달 unlockCost개를 소모해 점검표 항목의 잠금을 영구 해제한다.</summary>
+    public bool TryUnlockChecklistItem(string itemId, int unlockCost)
+    {
+        if (CurrentSaveData == null || string.IsNullOrEmpty(itemId) || unlockCost < 0) return false;
+        EnsureTrainingMedalsInitialized();
+        CurrentSaveData.unlockedChecklistItems ??= new List<string>();
+        if (CurrentSaveData.unlockedChecklistItems.Contains(itemId)) return false;
+        var checklistCatalog = PreTrainingChecklistCatalogSO.Load();
+        if (checklistCatalog != null && !checklistCatalog.IsItemRevealed(itemId, this)) return false;
+        if (CurrentSaveData.trainingMedals < unlockCost) return false;
+
+        CurrentSaveData.trainingMedals -= unlockCost;
+        CurrentSaveData.unlockedChecklistItems.Add(itemId);
+        SaveGame();
+        TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+        ChecklistStateChanged?.Invoke(itemId);
+        Debug.Log($"[DataManager] 훈련전 점검표 잠금 해제: {itemId} (메달 -{unlockCost}, 보유 {CurrentSaveData.trainingMedals})");
+        return true;
+    }
+
+    /// <summary>
+    /// 잠금 해제된 점검표 항목의 체크박스를 켜거나 끈다.
+    /// 켤 때는 equipCost만큼 훈련 메달을 소모하고, 끌 때는 equipCost를 전액 돌려준다.
+    /// </summary>
+    public bool TryToggleChecklistItem(string itemId, int equipCost, out bool isNowChecked)
+    {
+        isNowChecked = false;
+        if (CurrentSaveData == null || string.IsNullOrEmpty(itemId) || equipCost < 0) return false;
+        EnsureTrainingMedalsInitialized();
+        if (!IsChecklistUnlocked(itemId)) return false;
+
+        CurrentSaveData.checkedChecklistItems ??= new List<string>();
+        if (CurrentSaveData.checkedChecklistItems.Contains(itemId))
+        {
+            CurrentSaveData.checkedChecklistItems.Remove(itemId);
+            CurrentSaveData.trainingMedals += equipCost;
+            isNowChecked = false;
+            SaveGame();
+            TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+            ChecklistStateChanged?.Invoke(itemId);
+            Debug.Log($"[DataManager] 훈련전 점검표 체크 해제(환불): {itemId} (메달 +{equipCost}, 보유 {CurrentSaveData.trainingMedals})");
+            return true;
+        }
+
+        if (CurrentSaveData.trainingMedals < equipCost)
+        {
+            isNowChecked = false;
+            return false;
+        }
+
+        CurrentSaveData.trainingMedals -= equipCost;
+        CurrentSaveData.checkedChecklistItems.Add(itemId);
+        isNowChecked = true;
+        SaveGame();
+        TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+        ChecklistStateChanged?.Invoke(itemId);
+        Debug.Log($"[DataManager] 훈련전 점검표 체크 활성화: {itemId} (메달 -{equipCost}, 보유 {CurrentSaveData.trainingMedals})");
+        return true;
+    }
+
+    /// <summary>체크된 모든 점검표 항목을 해제하고 투입했던 훈련 메달을 전액 환불한다. 돌려받은 메달 수를 반환한다.</summary>
+    public int UncheckAllChecklistItems(PreTrainingChecklistCatalogSO catalog)
+    {
+        if (CurrentSaveData == null || catalog == null || catalog.entries == null) return 0;
+        EnsureTrainingMedalsInitialized();
+        CurrentSaveData.checkedChecklistItems ??= new List<string>();
+        if (CurrentSaveData.checkedChecklistItems.Count == 0) return 0;
+
+        int refund = 0;
+        int removed = 0;
+        for (int i = 0; i < catalog.entries.Length; i++)
+        {
+            var entry = catalog.entries[i];
+            if (entry == null || string.IsNullOrEmpty(entry.id)) continue;
+            if (CurrentSaveData.checkedChecklistItems.Remove(entry.id))
+            {
+                refund += Mathf.Max(0, entry.equipCost);
+                removed++;
+            }
+        }
+        if (removed == 0) return 0;
+
+        CurrentSaveData.trainingMedals += refund;
+        SaveGame();
+        TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+        ChecklistStateChanged?.Invoke(string.Empty);
+        Debug.Log($"[DataManager] 훈련전 점검표 전체 해제: {removed}개 해제, 메달 +{refund} 환불 (보유 {CurrentSaveData.trainingMedals})");
+        return refund;
+    }
+
+    /// <summary>검증·테스트용: 점검표 잠금·체크 기록과 훈련 메달을 지정 상태로 초기화한다.</summary>
+    public void ResetChecklistProgress(int medals)
+    {
+        if (CurrentSaveData == null) return;
+        CurrentSaveData.trainingMedals = Mathf.Max(0, medals);
+        CurrentSaveData.trainingMedalsInitialized = true;
+        CurrentSaveData.unlockedChecklistItems ??= new List<string>();
+        CurrentSaveData.checkedChecklistItems ??= new List<string>();
+        CurrentSaveData.unlockedChecklistItems.Clear();
+        CurrentSaveData.checkedChecklistItems.Clear();
+        SaveGame();
+        TrainingMedalsChanged?.Invoke(CurrentSaveData.trainingMedals);
+        ChecklistStateChanged?.Invoke(string.Empty);
+    }
+
+    private void EnsureTrainingMedalsInitialized()
+    {
+        if (CurrentSaveData == null || CurrentSaveData.trainingMedalsInitialized) return;
+        CurrentSaveData.trainingMedalsInitialized = true;
+        if (PreTrainingChecklistCatalogSO.ShouldGrantInitialTestMedals)
+        {
+            int initial = PreTrainingChecklistCatalogSO.InitialTestMedals;
+            if (initial > 0 && CurrentSaveData.trainingMedals == 0)
+            {
+                CurrentSaveData.trainingMedals = initial;
+                if (HasSelectedSlot) SaveGame();
+                Debug.Log($"[DataManager] 테스트용 훈련 메달 초기 지급: {initial}개");
+            }
+        }
     }
 
     #endregion
