@@ -107,18 +107,31 @@ public struct HeavyFencerPose
 
     /// <summary>
     /// 이 자세에서 보이는 큰 검 칼날(손 기준 inner~reach칸, 투영한 길이 비율을 곱함)을 덮는 판정 상자(월드 중심·크기·각도)와
-    /// 칼의 화면 방향(Model 좌표 — x가 +면 앞을 가리킴)을 구한다. 몸 오프셋·기울기는 지금 적용된 Model 자세를 쓴다.
+    /// 칼의 화면 방향(Model 좌표 — x가 +면 앞을 가리킴)을 구한다. 샘플 시각의 몸 오프셋·기울기도 판정에 적용한다.
     /// </summary>
     public void BladeBox(FencerRig rig, float inner, float reach, float thickness,
         out Vector2 center, out Vector2 size, out float angle, out Vector2 localDirection)
+        => BladeBoxFor(rig, HandTarget(rig), BladeDirection, bodyOffset, lean, inner, reach, thickness, out center, out size, out angle, out localDirection);
+
+    /// <summary>
+    /// 손 목표(Model 3D)·큰 검 3D 방향·몸 오프셋·기울기로 보이는 칼날 판정 상자를 구한다(BladeBox와 같은 규칙 — 키 자세가 아닌
+    /// 궤도면 휘두르기 같은 직접 자세에도 쓴다).
+    /// </summary>
+    public static void BladeBoxFor(FencerRig rig, Vector3 handTarget, Vector3 bladeDirection, Vector2 bodyOffset, float lean,
+        float inner, float reach, float thickness, out Vector2 center, out Vector2 size, out float angle, out Vector2 localDirection)
     {
-        rig.SolveArm(HandTarget(rig), out Vector3 hand, out _);
-        float bladeAngle = rig.ProjectBlade(BladeDirection, rig.BladeAngle, out float length, out _);
+        rig.SolveArm(handTarget, out Vector3 hand, out _);
+        float bladeAngle = rig.ProjectBlade(bladeDirection, rig.BladeAngle, out float length, out _);
         localDirection = FencerRig.BladeLocalDirection(bladeAngle);
         float near = inner * length, far = reach * length;
-        center = rig.ModelPoint(new Vector2(hand.x, hand.y) + localDirection * ((near + far) * .5f));
+        // 프레임 사이에 삽입한 자세가 팔과 칼뿐 아니라 몸의 높이까지 다시 따라가야 빠른 베기를 놓치지 않는다.
+        Quaternion bodyTurn = Quaternion.Euler(0f, 0f, lean - rig.ExtraLean);
+        Vector2 bodyDelta = bodyOffset - rig.BodyOffset;
+        bodyDelta.x *= Mathf.Sign(rig.ModelDirection(Vector2.right).x);
+        Vector2 centerLocal = new Vector2(hand.x, hand.y) + localDirection * ((near + far) * .5f);
+        center = rig.ModelPoint((Vector2)(bodyTurn * centerLocal)) + bodyDelta;
         size = new Vector2(Mathf.Max(.05f, far - near), thickness);
-        Vector2 world = rig.ModelDirection(localDirection);
+        Vector2 world = rig.ModelDirection((Vector2)(bodyTurn * localDirection));
         angle = Mathf.Atan2(world.y, world.x) * Mathf.Rad2Deg;
     }
 

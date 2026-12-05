@@ -6,6 +6,8 @@ using UnityEngine;
 // 실행: 뒤로 추진을 뿜으며 처음 빠르고 끝에서 느려지게(ease-out) 다가간다. 정한 거리는 FencerRig.LimitTravel이 고정 틱마다 지킨다.
 //       발판 끝·벽(모터 OnWallHit)에 닿으면 멈춘다. 공격 판정은 없다(다음 단계 — 보통 2연타 — 가 공격한다).
 // 회수: 짧게 감속한다. 준비부터 회수까지 넉백을 무시한다.
+// 생략(헤비 펜서 5차, 2026-12-05 사용자 요청 — 이미 가까우면 돌진할 필요 없음, 기준은 검 궤적 사거리): 플레이어가 skipWithinDistance 안이면
+// 준비 첫 프레임에 바로 끝내 조합의 다음 단계(2연타)가 곧바로 시작된다. 0이면 끈다(펜서·스카이 펜서).
 public sealed class FencerDashInAbility : AiAbility, IFencerApproach
 {
     [SerializeField] private FencerRig rig;
@@ -19,6 +21,8 @@ public sealed class FencerDashInAbility : AiAbility, IFencerApproach
     public float PlannedDistance { get; private set; }
     public float Traveled { get; private set; }
     public bool Stopped => stopped;
+    /// <summary>이번 실행을 생략했는지(플레이어가 이미 skipWithinDistance 안).</summary>
+    public bool Skipped { get; private set; }
     public override bool IsBodyAttackActive => false;
 
     private void Awake()
@@ -46,13 +50,21 @@ public sealed class FencerDashInAbility : AiAbility, IFencerApproach
             return;
         }
         face = FencerMotion.FacePlayer(controller);
+        stopped = false;
+        Traveled = 0f;
+        float along = FencerMotion.PlayerOffsetX(controller) * face;
+        // 이미 가까우면 다가가지 않는다: 바로 끝내 조합의 다음 단계가 곧바로 시작된다(OnStop → 조합 진행기).
+        Skipped = settings.skipWithinDistance > 0f && !float.IsNaN(along) && along <= settings.skipWithinDistance;
+        if (Skipped)
+        {
+            PlannedDistance = 0f;
+            StopAbility();
+            return;
+        }
         controller.IgnoreExternalForces = true;
         rig.ResetPose();
         rig.BladeTarget = settings.bladeAngle;
         rig.OrbitSpeed = settings.orbitSpeed;
-        stopped = false;
-        Traveled = 0f;
-        float along = FencerMotion.PlayerOffsetX(controller) * face;
         float wanted = float.IsNaN(along) ? 0f : Mathf.Clamp(along - settings.stopDistance, 0f, settings.maxDistance);
         var box = GetComponent<BoxCollider2D>();
         float halfWidth = box != null ? box.size.x * .5f : .5f;

@@ -2,18 +2,23 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // HeavyFencer(헤비 펜서) 기 모아 내려찍기(2026-12-04 사용자 요청, 2차 — 기 모으는 시간을 늘리고 충격파 범위·효과·진동·소리를 키움).
-// 준비: 플레이어를 보고 손을 머리 위로 들며 큰 검을 등 뒤로 젖히고(두 관절 IK 팔) 추진기를 뿜으며 떠오른다(들어 올리기).
+// 준비: 플레이어를 보고(이 방향은 끝까지 바꾸지 않는다) 손을 머리 위로 들며 큰 검을 등 뒤로 젖히고(두 관절 IK 팔) 추진기를 뿜으며 뛰어오른다.
+//   뛰는 높이는 raisePose 몸 오프셋 y이고 몸 위 천장 아래(jumpCeilingMargin)까지로 줄인다(표시 몸·피격 상자가 함께 오르고 모터는 바닥에 있다).
 //   그 자세로 기를 모은다: 작은 검이 빨라지고 큰 검에 기가 모이는 입자(chargeParticles)가 돌며, 칼끝이 점점 세게 떨리고
 //   계속 이어지는 화면 떨림(EnemyHeldRumble)이 0에서 커진다.
+//   5차(2026-12-05 사용자 요청 — 점프를 더 높게, 플레이어 x를 약간 추적, 방향은 바꾸지 않음, 최대 돌진 찌르기의 절반, 최고 속도는 Player 기본 이동
+//   속도보다 20% 느리게): 뛰어오른 순간부터 칼끝이 바닥에 닿을 때까지 플레이어가 앞 stopDistance에 오도록 x를 따라간다. 시작 자리에서
+//   trackMaxDistance까지, 최고 속도 = Player 기본 이동 속도 × trackPlayerSpeedRatio, 벽·발판 끝 앞에서는 멈춘다(FencerMotion.WalkTowards).
 // 실행: 손이 먼저 앞으로 나가고 칼이 늦게 따라오며 머리 위를 넘겨 앞 아래로 점점 빨라지게 내려친다(궤적은 FencerSlashRibbon).
-//   몸은 떠오른 자리에서 앞으로 내밀며 내려앉고 플레이어 쪽으로 조금 나아간다(발판 끝에서는 멈춘다). 칼끝이 바닥에 닿으면
+//   몸은 뛰어오른 자리에서 앞으로 내밀며 내려앉는다. 칼끝이 바닥에 닿으면
 //   (FencerRig 바닥 보호가 칼을 바닥에서 멈춘 순간) 폭발한다: 폭발 효과·큰 진동(impactFeedback), 폭발 반지름 안 Player를 모터
-//   OverlapAttackCircle로 맞히고, 바닥을 따라 앞뒤로 충격파(HeavyFencerShockwave — 느리게 출발해 가속, 벽·발판 끝에서 사라짐)가 퍼진다.
-//   칼날·폭발·충격파를 합쳐 Player는 한 번만 맞는다. 충돌 순간 hitStopTime 동안 자세가 멈추고, 큰 화면 떨림이 잦아들며 이어진다.
+//   OverlapAttackCircle로 맞히고, 바닥을 따라 양옆으로 충격파(HeavyFencerShockwave — 느리게 출발해 가속, 벽·발판 끝에서 사라짐)가 퍼진다
+//   (4차에 지웠다가 5차 사용자 요청으로 되살림, 앞뒤 거리가 같다). 칼날·폭발·충격파를 합쳐 Player는 한 번만 맞는다.
+//   충돌 순간 hitStopTime 동안 자세가 멈추고, 큰 화면 떨림이 잦아들며 이어진다.
 //   칼끝은 바닥에 조금 박힌 채(FencerRig.FloorGuardEmbed) holdTime 동안 머물고, 반동으로 몸이 튀었다 가라앉는다.
 //   칼끝이 바닥에 닿지 않으면(낭떠러지 앞) 다 내려친 칼끝에서 터진다(충격파 없음).
 // 회수: 칼을 뽑아 앞 위로 들어 기본 자세로 세운다.
-// 이동은 controller.Velocity만 바꾸고(나아가는 구간은 FencerRig.LimitTravel), 지형·판정 질의는 모터만 쓴다. 준비부터 회수까지 넉백을 무시한다.
+// 이동은 controller.Velocity만 바꾸고, 지형·판정 질의는 모터만 쓴다. 준비부터 회수까지 넉백을 무시한다.
 public sealed class HeavyFencerChargedSlamAbility : AiAbility
 {
     [SerializeField] private FencerRig rig;
@@ -28,10 +33,11 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
     private readonly HeavyFencerShockwave wave = new();
     private readonly EnemyHeldRumble rumble = new();
     private HeavyFencerShockwaveVisual waveVisual;
+    private MoveAbility playerMove;
     private ContactFilter2D playerFilter;
     private LayerMask playerLayer;
     private int face;
-    private float startX, impactTime = -1f, impactClock = -1f, lastK, hitStopUntil, timeShift;
+    private float startX, impactTime = -1f, impactClock = -1f, lastK, hitStopUntil, timeShift, jumpLift;
     private bool trail;
     private HeavyFencerPose startPose, lastPose, recoverPose, restPose, slamFrom;
     // 0 준비, 1 내려치기, 2 박힘, 3 회수
@@ -45,7 +51,11 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
     public Vector2 LastImpactPoint { get; private set; }
     /// <summary>마지막 폭발이 바닥에서 일어났는지(false면 칼끝에서 공중 폭발 — 충격파 없음).</summary>
     public bool ImpactOnFloor { get; private set; }
-    public float Advance { get; private set; }
+    /// <summary>검증용: 이번에 뛰어오른 높이(칸, 천장으로 줄었으면 그만큼), 따라간 거리(시작 자리 기준 부호 있음 — 바라보는 쪽 +)와 가장 빠른 속도(칸/초).</summary>
+    public float JumpLift => jumpLift;
+    public float Tracked => (transform.position.x - startX) * face;
+    public float PeakTrackSpeed { get; private set; }
+    public int Facing => face;
     public int BladeHits { get; private set; }
     public int ExplosionHits { get; private set; }
     public int Explosions { get; private set; }
@@ -80,6 +90,7 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         if (waveVisual != null) Destroy(waveVisual.gameObject);
     }
 
+    // 충격파 표시는 개체마다 한 번 만들어 두고 다시 쓴다.
     private void EnsureVisual()
     {
         if (waveVisual != null || settings == null || settings.shockwaveVisualPrefab == null) return;
@@ -97,6 +108,11 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         EnsureVisual();
         face = FencerMotion.FacePlayer(controller);
         controller.IgnoreExternalForces = true;
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        playerMove = player != null ? player.GetComponent<MoveAbility>() : null;
+        startX = transform.position.x;
+        PeakTrackSpeed = 0f;
+        jumpLift = JumpRoom(settings.raisePose.bodyOffset.y);
         startPose = HeavyFencerPose.Current(rig);
         startPose.handYaw = HeavyFencerPose.NearestYaw(startPose.handYaw, settings.raisePose.handYaw);
         rig.ResetPose();
@@ -110,7 +126,6 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         hitStopUntil = -1f;
         timeShift = lastK = 0f;
         trail = false;
-        Advance = 0f;
         BladeHits = ExplosionHits = Explosions = 0;
         PeakChargeRumble = PeakImpactRumble = 0f;
         ImpactOnFloor = false;
@@ -128,11 +143,10 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
     {
         float raise = Mathf.Clamp(settings.raiseTime, .05f, Mathf.Max(.05f, data.windupTime));
         float k = Mathf.Clamp01(t / raise);
-        // 들어 올리는 동안(앞 60%) 플레이어가 뒤로 넘어가면 다시 돌아선다.
-        if (k < .6f) face = FencerMotion.FacePlayer(controller);
+        // 바라보는 방향은 시작 때 정한 그대로다(5차 — 플레이어가 뒤로 넘어가도 돌아서지 않는다).
         var pose = HeavyFencerPose.Blend(startPose, settings.raisePose, Ease(k), Ease(Late(k, .2f)), Ease(k));
-        // 떠오름은 처음에 빠르고 끝에서 멈추듯 느려진다(추진기로 부드럽게 뜬다).
-        pose.bodyOffset.y = Mathf.Lerp(startPose.bodyOffset.y, settings.raisePose.bodyOffset.y, OutQuad(k));
+        // 뛰어오름은 처음에 빠르고 끝에서 멈추듯 느려진다(추진기로 뛰어오른다). 높이는 천장으로 줄었을 수 있다.
+        pose.bodyOffset.y = Mathf.Lerp(startPose.bodyOffset.y, jumpLift, OutQuad(k));
         float hold = t > raise ? Mathf.Clamp01((t - raise) / Mathf.Max(.01f, data.windupTime - raise)) : 0f;
         if (hold > 0f)
         {
@@ -148,18 +162,44 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         pose.Apply(rig);
         lastPose = pose;
         rig.JetBoost = settings.chargeJetBoost * Ease(k) * (1f + .6f * hold);
-        controller.Velocity.x = Mathf.MoveTowards(controller.Velocity.x, 0f, 30f * Time.deltaTime);
+        // 뛰어오르는 동안 따라가는 속도를 0에서 최고로 올린다.
+        Track(Ease(k));
     }
+
+    // 뛰는 높이(칸): 몸(모터 상자) 위 천장까지 jumpCeilingMargin을 남긴다(천장이 없으면 그대로).
+    private float JumpRoom(float wanted)
+    {
+        if (wanted <= 0f || controller.Motor == null) return Mathf.Max(0f, wanted);
+        var box = GetComponent<BoxCollider2D>();
+        float top = box != null ? box.bounds.max.y : transform.position.y;
+        var ceiling = controller.Motor.RaycastEnvironment(new Vector2(transform.position.x, top), Vector2.up, wanted + settings.jumpCeilingMargin);
+        return ceiling.collider != null ? Mathf.Clamp(ceiling.distance - settings.jumpCeilingMargin, 0f, wanted) : wanted;
+    }
+
+    // 플레이어가 앞 stopDistance에 오도록 x를 따라간다(바라보는 방향 고정). 시작 자리에서 trackMaxDistance 안, 최고 속도 = Player 기본 이동 속도 × 비율,
+    // 남은 거리 안에서 멈출 수 있게 줄인다. 벽·발판 끝 쪽으로는 움직이지 않는다(공중에서는 감속만). ramp(0~1)는 최고 속도 배율이다.
+    private void Track(float ramp)
+    {
+        float desired = 0f;
+        float offset = FencerMotion.PlayerOffsetX(controller);
+        float maxSpeed = TrackSpeed * Mathf.Clamp01(ramp);
+        if (!float.IsNaN(offset) && settings.trackMaxDistance > 0f && maxSpeed > 0f)
+        {
+            float moved = transform.position.x - startX;
+            float goal = offset - face * settings.stopDistance;
+            goal = Mathf.Clamp(moved + goal, -settings.trackMaxDistance, settings.trackMaxDistance) - moved;
+            if (Mathf.Abs(goal) > .02f)
+                desired = Mathf.Sign(goal) * Mathf.Min(maxSpeed, Mathf.Sqrt(2f * settings.trackAcceleration * Mathf.Abs(goal)));
+        }
+        FencerMotion.WalkTowards(controller, desired, settings.trackAcceleration, settings.ledgeLookAhead, settings.ledgeCheckDepth, settings.trackWallDistance);
+        PeakTrackSpeed = Mathf.Max(PeakTrackSpeed, Mathf.Abs(controller.Velocity.x));
+    }
+
+    /// <summary>따라가는 최고 속도(칸/초) = Player 기본 이동 속도 × trackPlayerSpeedRatio.</summary>
+    public float TrackSpeed => (playerMove != null ? playerMove.MoveSpeed : settings.trackFallbackPlayerSpeed) * settings.trackPlayerSpeedRatio;
 
     protected override void OnExecuteStart()
     {
-        // 바라보는 쪽 기준 거리(부호 있음). 플레이어가 멀면 그 차이만큼(최소·최대) 내려치며 나아간다.
-        float along = FencerMotion.PlayerOffsetX(controller) * face;
-        Advance = float.IsNaN(along) || along <= settings.stopDistance
-            ? settings.minAdvance
-            : Mathf.Clamp(along - settings.stopDistance, settings.minAdvance, Mathf.Max(settings.minAdvance, settings.maxAdvance));
-        startX = transform.position.x;
-        rig.LimitTravel(startX, face, Advance);
         stage = 1;
         lastK = 0f;
         rumble.Stop();
@@ -171,8 +211,8 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         rig.FloorGuardEmbed = settings.embedDepth;
         rig.ApplyPose();
         if (chargeParticles != null) chargeParticles.Stop(true, ParticleSystemStopBehavior.StopEmitting);
-        // 속도는 다음 고정 틱부터 적용되므로 실행 첫 프레임부터 나아가기 시작한다.
-        controller.Velocity.x = face * AdvanceSpeed(0f);
+        // 내려치는 동안에도 칼끝이 바닥에 닿을 때까지 따라간다.
+        Track(1f);
     }
 
     // 내려치는 시각 비율 k의 자세: 손이 먼저 앞으로 나가고, 칼은 늦게 출발해 점점 빨라지며 따라잡는다(무거운 칼이 떨어지듯).
@@ -186,9 +226,7 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
             float k = Mathf.Clamp01(t / settings.slamTime);
             var pose = SlamPose(k);
             pose.Apply(rig);
-            float speed = AdvanceSpeed(t);
-            if (speed > 0f && !FencerMotion.CanContinue(controller, face, settings.ledgeLookAhead, settings.ledgeCheckDepth)) speed = 0f;
-            controller.Velocity.x = face * speed;
+            Track(1f);
             rig.ApplyPose();
             lastPose = pose;
             UpdateTrail();
@@ -238,7 +276,7 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         FencerMotion.Play(feedbackPlayer, settings.swingFeedback, BladeMiddle(), face, controller);
     }
 
-    // 칼끝이 바닥에 닿았다(또는 다 내려쳤다). 폭발 효과·진동·판정과 바닥 충격파를 한 번 낸다.
+    // 칼끝이 바닥에 닿았다(또는 다 내려쳤다). 폭발 효과·진동·판정과 바닥 충격파(양옆)를 한 번 낸다.
     private void Impact(float t)
     {
         stage = 2;
@@ -272,6 +310,7 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
             if (waveVisual != null) waveVisual.Play(wave);
         }
         FencerMotion.Play(feedbackPlayer, settings.impactFeedback, point, face, controller);
+        FencerMotion.Play(feedbackPlayer, settings.impactAccentFeedback, point, face, controller);
         rumble.Set(settings.impactRumble, point);
         PeakImpactRumble = Mathf.Max(PeakImpactRumble, rumble.Level);
     }
@@ -326,15 +365,6 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
                 BladeHits++;
             }
         }
-    }
-
-    // 정한 거리를 내려치는 시간에 고르게 나아간다(2연타와 같은 방식 — 긴 프레임에서도 덜 가거나 넘어가지 않는다).
-    private float AdvanceSpeed(float elapsed)
-    {
-        float frame = Mathf.Max(Time.deltaTime, Time.fixedDeltaTime);
-        float goal = Advance * Mathf.Clamp01((elapsed + frame) / Mathf.Max(.01f, settings.slamTime));
-        float need = goal - Mathf.Abs(transform.position.x - startX);
-        return need > .005f ? Mathf.Min(need / frame, 2f * Advance / Mathf.Max(.01f, settings.slamTime)) : 0f;
     }
 
     private Vector2 BladeMiddle() => rig.BladePoint(rig.BladeAngle, rig.BladeReach * rig.BladeLength * .6f);

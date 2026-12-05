@@ -20,6 +20,8 @@ public class FencerDashInDataSO : EnemyAbilityDataSO
     [Min(0f)] public float maxDistance = 5.1f;
     [Tooltip("이보다 가까우면 움직이지 않고 자세만 잡습니다(칸).")]
     [Min(0f)] public float minDistance = .3f;
+    [Tooltip("플레이어가 이 수평 거리(칸) 안에 있으면 다가가지 않고 곧바로 조합의 다음 단계로 넘깁니다(헤비 펜서 5차 — 2연타 궤적 사거리). 0이면 끕니다(펜서·스카이 펜서).")]
+    [Min(0f)] public float skipWithinDistance;
     [Tooltip("평균 속도(칸/초)입니다. 처음 빠르고 끝에서 느려집니다(ease-out). 실행 시간은 거리 ÷ 평균 속도이고 최소 minTime입니다.")]
     [Min(1f)] public float averageSpeed = 17f;
     [Min(.05f)] public float minTime = .16f;

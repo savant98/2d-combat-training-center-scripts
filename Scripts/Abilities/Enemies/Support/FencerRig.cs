@@ -491,7 +491,13 @@ public sealed class FencerRig : MonoBehaviour
     /// </summary>
     public void SetSideOverrideWorld(int index, Vector2 world, float weight, bool front)
     {
-        SetSideOverride(index, world, 180f, weight, front);
+        SetSideOverrideWorld(index, world, 180f, weight, front);
+    }
+
+    /// <summary>월드 위치에 몸 기울기를 제외한 검 각도(0 = 위, 180 = 아래)를 적용한다.</summary>
+    public void SetSideOverrideWorld(int index, Vector2 world, float angle, float weight, bool front)
+    {
+        SetSideOverride(index, world, angle, weight, front);
         if (sideOverrideWorld != null && index >= 0 && index < sideOverrideWorld.Length) sideOverrideWorld[index] = true;
     }
 
@@ -865,13 +871,13 @@ public sealed class FencerRig : MonoBehaviour
         float weight = sideOverrideWeight != null && index < sideOverrideWeight.Length ? sideOverrideWeight[index] : 0f;
         if (weight > 0f)
         {
-            // 패턴이 정한 자세와 섞는다. 월드 자리는 지금(이번 자세 적용 뒤) 부모 기준으로 바꾸고, 칼끝은 화면에서 똑바로 아래를 가리킨다.
+            // 패턴이 정한 자세와 섞는다. 월드 자리는 지금(이번 자세 적용 뒤) 부모 기준으로 바꾸고, 각도에서 몸 기울기를 뺀다.
             Vector2 target = sideOverridePosition[index];
             float targetAngle = sideOverrideAngle[index];
             if (sideOverrideWorld[index])
             {
                 if (side.parent != null) target = side.parent.InverseTransformPoint(target);
-                targetAngle = 180f - Tilt;
+                targetAngle -= Tilt;
             }
             position = Vector2.LerpUnclamped(position, target, weight);
             angle = Mathf.LerpAngle(angle, targetAngle, weight);

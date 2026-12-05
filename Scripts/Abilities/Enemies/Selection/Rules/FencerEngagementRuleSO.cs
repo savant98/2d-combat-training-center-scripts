@@ -182,10 +182,13 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
         AiAbility running = brain.current != null && brain.current.IsRunning ? brain.current : null;
         bool patrolling = running != null && running.AbilityKey == patrolAbilityKey;
         bool holding = patrol != null && patrol.HoldingPlayer;
+        bool choosesDirection = patrol is FencerPatrolAbility groundPatrol && groundPatrol.ChoosesHoldDirection;
+        string lastKey = brain.LastAbilityKey;
+        bool choosePatrolAfterPattern = choosesDirection && !string.IsNullOrEmpty(lastKey) && lastKey != patrolAbilityKey;
         // 거리 유지 중인 순찰은 전투다(조합을 마치고 플레이어와 거리를 두는 중). 생성 자리 둘레 순찰만 전투 밖이다.
         bool inCombat = running != null
             ? !patrolling || holding
-            : IsCombatKey(brain.LastAbilityKey) || (holding && brain.LastAbilityKey == patrolAbilityKey);
+            : choosePatrolAfterPattern || IsCombatKey(lastKey) || (holding && lastKey == patrolAbilityKey);
 
         bool hasPlayer = player != null && player.gameObject.activeInHierarchy;
         Vector2 delta = hasPlayer ? (Vector2)(player.position - controller.transform.position) : Vector2.zero;
@@ -213,7 +216,7 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
             if (patrolling)
             {
                 // 거리 유지 중: 너무 가까우면 가까운 조합을 바로, 유지 시간이 지나면 거리에 맞는 조합을 고른다(쓸 조합이 없으면 계속 유지).
-                if (tooClose || patrol.HoldElapsed)
+                if ((tooClose && !choosesDirection) || patrol.HoldElapsed)
                 {
                     var first = StartCombo(controller, brain, runner, delta);
                     if (first != null) return first;
@@ -229,8 +232,16 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
             return Pick(brain, stalkAbilityKey, candidate);
         }
 
-        // 공격 직후 플레이어가 가까우면 곧바로 뒤로 물러난다(헤비 펜서). 조합이 다음 단계를 잇는 중이면(백스텝 단계 포함) 조합을 따른다.
-        if ((runner == null || !runner.Active) && ShouldRetreatAfterAttack(brain.LastAbilityKey, delta))
+        // 조합의 마지막 동작이나 이동 패턴이 끝났으면 순찰에서 접근·후퇴를 한 번 고른다.
+        bool betweenPatterns = runner == null || !runner.Active;
+        if (choosePatrolAfterPattern && betweenPatterns)
+        {
+            patrol.SetHoldPlayer(true);
+            return Pick(brain, patrolAbilityKey, candidate);
+        }
+
+        // 강제 후퇴를 설정한 적은 조합이 끝나고 가까운 경우에 백스텝한다.
+        if (betweenPatterns && ShouldRetreatAfterAttack(lastKey, delta))
         {
             var back = brain.GetAbilityByKey(backstepAbilityKey);
             if (back != null && back.isActiveAndEnabled)
@@ -242,7 +253,7 @@ public class FencerEngagementRuleSO : AiPatternRuleSO
         }
 
         // 다음 패턴을 고를 때: 간 보기를 마쳤거나 너무 가까우면 거리에 맞는 조합.
-        if (brain.LastAbilityKey == stalkAbilityKey || tooClose)
+        if (lastKey == stalkAbilityKey || tooClose)
         {
             var first = StartCombo(controller, brain, runner, delta);
             if (first != null) return first;
