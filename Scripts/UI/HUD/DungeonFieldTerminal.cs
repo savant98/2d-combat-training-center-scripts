@@ -1984,7 +1984,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         builder.Clear();
         if (AppendThreatRow()) builder.Append('\n');
         Row("경과 시간").Append("<mspace=0.6em>").AppendClock(seconds).Append("</mspace>");
-        if (timeLimit >= 0f) builder.Append(DungeonUiText.SpaceTag).AppendColorTag(Dim).AppendStatic("/ 제한 ").AppendClock(timeLimit).Append("</color>");
+        if (timeLimit >= 0f) builder.Append(DungeonUiText.SpaceTag).AppendColorTag(Dim).AppendStatic("/ 제한 ").AppendClock(tracker.ExtendTimeLimit(timeLimit)).Append("</color>");
         builder.Append('\n');
         Row("피격").Append(hits).AppendStatic("회");
         if (hitLimit >= 0) builder.Append(DungeonUiText.SpaceTag).AppendColorTag(Dim).AppendStatic("/ 한도 ").Append(hitLimit).AppendStatic("회").Append("</color>");
@@ -1999,7 +1999,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             if (rule.Value.maxTimeSeconds >= 0f)
             {
                 if (any) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
-                builder.AppendStatic("시간 ").AppendClock(rule.Value.maxTimeSeconds - seconds);
+                builder.AppendStatic("시간 ").AppendClock(tracker.ExtendTimeLimit(rule.Value.maxTimeSeconds) - seconds);
                 any = true;
             }
             if (any) builder.Append(DungeonUiText.SpaceTag).AppendStatic("남음");
@@ -2013,7 +2013,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
                        .AppendStatic(TrainingBoardStyle.GradeLabel(r.grade)).Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
                 if (r.maxHits >= 0) builder.AppendStatic("피격 ").Append(r.maxHits).AppendStatic("회 이하");
                 else builder.AppendStatic("피격 제한 없음");
-                if (r.maxTimeSeconds >= 0f) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag).AppendClock(r.maxTimeSeconds).AppendStatic(" 이내");
+                if (r.maxTimeSeconds >= 0f) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag).AppendClock(tracker.ExtendTimeLimit(r.maxTimeSeconds)).AppendStatic(" 이내");
                 builder.Append("</color>");
             }
         trainingText.text = builder.ToString();

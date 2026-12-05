@@ -8,6 +8,25 @@ public class TrainingRunTracker : MonoBehaviour
     public static TrainingRunTracker Instance { get; private set; }
 
     private TrainingDefinitionSO training;
+    private TrainingChecklistEffects checklist;
+    internal TrainingChecklistEffects ActiveChecklist => IsRunActive ? checklist : null;
+    /// <summary>이번 훈련의 부활권 표시 상태.</summary>
+    public TrainingReviveState ReviveState => ActiveChecklist?.ReviveState ?? TrainingReviveState.Unavailable;
+    public event Action<TrainingReviveState> ReviveStateChanged;
+
+    /// <summary>특급 전사 포상으로 이번 훈련에 추가된 제한 시간.</summary>
+    public float TimeLimitBonus => ActiveChecklist?.TimeLimitBonus ?? 0f;
+    /// <summary>시간 제한에 포상을 더한다. 제한이 없는 규칙은 기존 값을 유지한다.</summary>
+    public float ExtendTimeLimit(float limit) => limit >= 0f ? limit + TimeLimitBonus : limit;
+
+    private Grade Evaluate(float elapsed) => training.Evaluate(hitCount, Mathf.Max(0f, elapsed - TimeLimitBonus));
+
+    internal bool TrySpendChecklistRevive(PlayerController player)
+    {
+        if (TrainingChecklistEffects.For(player)?.TrySpendRevive() != true) return false;
+        ReviveStateChanged?.Invoke(ReviveState);
+        return true;
+    }
 
     public int CurrentHItCount => hitCount;
     public TrainingDefinitionSO TrainingDefinition => training;
@@ -24,7 +43,7 @@ public class TrainingRunTracker : MonoBehaviour
 
     // 진행 중에는 지금 끝냈을 때의 예상 등급, 끝난 뒤에는 확정 등급이다.
     public Grade CurrentPredictedGrade => training == null ? Grade.Poor
-        : ended ? LastRunResult.grade : training.Evaluate(hitCount, CurrentTimeSeconds);
+        : ended ? LastRunResult.grade : Evaluate(CurrentTimeSeconds);
 
     // [추가] Room 등에서 연출 시 가져갈 최근 실행 결과
     public RunResult LastRunResult { get; private set; }
@@ -90,8 +109,16 @@ public class TrainingRunTracker : MonoBehaviour
         WaveCount = boundWaves != null && boundWaves.Data != null ? boundWaves.Data.waves?.Length ?? 0 : 0;
         Stats.Reset();
 
-        if (playerHealth == null)
-            playerHealth = GameManager.Instance.Player.Health;
+        var player = GameManager.Instance.Player;
+        playerHealth = player.Health;
+
+        var selected = DataManager.Instance?.GetActiveChecklistIds();
+        if (selected != null && selected.Count > 0)
+        {
+            checklist = new TrainingChecklistEffects(player, selected);
+            checklist.Begin(boundWaves);
+            ReviveStateChanged?.Invoke(ReviveState);
+        }
 
         playerHealth.OnPlayerDeath += HandlePlayerDeath;
         playerHealth.OnDamaged += HandlePlayerDamaged;
@@ -106,7 +133,7 @@ public class TrainingRunTracker : MonoBehaviour
             boundWaves.WaveIntroStarted += BeginWaveTiming;
             boundWaves.WaveStarted += HandleWaveStarted;
             boundWaves.WaveEnded += HandleWaveEnded;
-            boundWaves.WavesReset += PauseTiming;
+            boundWaves.WavesReset += HandleWavesReset;
         }
 
         // Training 진행 중 체크 UI 켜기
@@ -131,8 +158,24 @@ public class TrainingRunTracker : MonoBehaviour
         CleanupSubscriptions();
     }
 
+    private void HandleWavesReset()
+    {
+        PauseTiming();
+        EndChecklist();
+    }
+
+    private void EndChecklist()
+    {
+        if (checklist == null) return;
+        var effects = checklist;
+        checklist = null;
+        effects.End();
+        ReviveStateChanged?.Invoke(TrainingReviveState.Unavailable);
+    }
+
     private void CleanupSubscriptions()
     {
+        EndChecklist();
         if (playerHealth != null)
         {
             playerHealth.OnPlayerDeath -= HandlePlayerDeath;
@@ -151,7 +194,7 @@ public class TrainingRunTracker : MonoBehaviour
             boundWaves.WaveIntroStarted -= BeginWaveTiming;
             boundWaves.WaveStarted -= HandleWaveStarted;
             boundWaves.WaveEnded -= HandleWaveEnded;
-            boundWaves.WavesReset -= PauseTiming;
+            boundWaves.WavesReset -= HandleWavesReset;
         }
     }
 
@@ -201,7 +244,7 @@ public class TrainingRunTracker : MonoBehaviour
             return;
         }
         if (!IsRunActive || !IsBoundWaveRunning()) return;
-        if (training.Evaluate(hitCount, CurrentTimeSeconds) == Grade.Poor)
+        if (Evaluate(CurrentTimeSeconds) == Grade.Poor)
             Fail();
     }
 
@@ -243,7 +286,7 @@ public class TrainingRunTracker : MonoBehaviour
         if (ended) return;
         hitCount++;
         // 이 피격으로 성적이 미흡이 되면 그 자리에서 패배를 확정한다(같은 프레임에 마지막 적이 쓰러져도 훈련 완료가 되지 않는다).
-        if (IsBoundWaveRunning() && training.Evaluate(hitCount, CurrentTimeSeconds) == Grade.Poor)
+        if (IsBoundWaveRunning() && Evaluate(CurrentTimeSeconds) == Grade.Poor)
         {
             Fail();
             // 피격 처리 도중이므로 PlayerHealth가 이 피격을 끝내는 자리에서 바로 사망 처리한다(피격 경직·히트스톱·위치 되돌림 없이).
@@ -254,7 +297,9 @@ public class TrainingRunTracker : MonoBehaviour
 
     private void HandlePlayerDamageApplied(WeaponBaseSO.DamageInfo damageInfo, float applied)
     {
-        if (!ended) Stats.RecordTaken(applied);
+        if (ended) return;
+        Stats.RecordTaken(applied);
+        checklist?.RecordPlayerDamage(applied);
     }
 
     private void HandlePlayerHealed(WeaponBaseSO.DamageInfo damageInfo, float applied)
@@ -264,7 +309,10 @@ public class TrainingRunTracker : MonoBehaviour
 
     private void HandleEnemyDamaged(EnemyHealth target, WeaponBaseSO.DamageInfo damageInfo, float applied)
     {
-        if (!ended) Stats.RecordDealt(damageInfo.sourceWeapon, applied);
+        if (ended) return;
+        Stats.RecordDealt(damageInfo.sourceWeapon, applied);
+        int rewards = checklist?.RecordEnemyDamage(damageInfo, applied) ?? 0;
+        hitCount = Mathf.Max(0, hitCount - rewards);
     }
 
     private void HandlePlayerDeath()
@@ -277,7 +325,7 @@ public class TrainingRunTracker : MonoBehaviour
     {
         if (ended) return;
         // 클리어한 순간의 성적이 미흡이면(제한 시간, 피격 한도를 넘는 것과 거의 동시) 훈련 완료가 아니라 패배다.
-        if (training.Evaluate(hitCount, CurrentTimeSeconds) == Grade.Poor)
+        if (Evaluate(CurrentTimeSeconds) == Grade.Poor)
         {
             Fail();
             return;
@@ -288,10 +336,11 @@ public class TrainingRunTracker : MonoBehaviour
     private void EndRun(bool cleared, TrainingFailReason failReason)
     {
         float timeSeconds = CurrentTimeSeconds;
+        Grade grade = cleared ? Evaluate(timeSeconds) : Grade.Poor;
         FinishWaveTiming(cleared);
         ended = true;
         lastTimeSeconds = timeSeconds;
-        Grade grade = cleared ? training.Evaluate(hitCount, timeSeconds) : Grade.Poor;
+        EndChecklist();
 
         // 새 수료 기록을 쓰기 전에 지급한다. 결과 화면에는 실제로 받은 수량을 표시한다.
         int awardedCertificates = cleared ? DataManager.Instance.AwardTrainingCertificates(training.trainingId) : 0;

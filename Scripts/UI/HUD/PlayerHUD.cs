@@ -193,6 +193,10 @@ public class PlayerHUD : MonoBehaviour
 
     private void Start()
     {
+        var revivePrefab = Resources.Load<GameObject>(PlayerReviveIcon.ResourcePath);
+        if (revivePrefab != null && Instantiate(revivePrefab, transform).TryGetComponent<PlayerReviveIcon>(out var reviveIcon))
+            reviveIcon.Bind(hpBar.rectTransform, TrainingRunTracker.Instance);
+
         var prefab = Resources.Load<GameObject>("UI/WeaponTraitHud");
         if (prefab != null)
             Instantiate(prefab, transform).GetComponent<WeaponTraitHud>().Configure(gearStage1Slot?.cooldownText?.font, hpBar.rectTransform);

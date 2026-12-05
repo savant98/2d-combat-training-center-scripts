@@ -11,6 +11,7 @@ using UnityEngine.UI;
 public struct TrainingStatusSnapshot
 {
     public Grade grade;
+    public float timeLimitBonus;
     public float timeSeconds;   // 시간 제한이 있으면 남은 시간, 없으면 경과 시간
     public int hitsLeft;        // 통과 등급을 잃기까지 남은 피격(제한 없으면 -1)
     public int waveNumber;      // 진행 중(또는 곧 시작할) Wave 번호, 1부터(모르면 0)
@@ -70,6 +71,7 @@ public class TrainingStatusView : MonoBehaviour
     private float[] cellFlash = new float[0];
     private int hitLimit = -1;
     private float timeLimit = -1f;
+    private TrainingDefinitionSO trainingDefinition;
     private bool hasState;
     private TrainingStatusSnapshot shown;
     private int shownTimeValue = int.MinValue;
@@ -158,10 +160,11 @@ public class TrainingStatusView : MonoBehaviour
     // 훈련이 바뀔 때(상황판을 켤 때) 통과 기준으로 칸 수·바 눈금을 다시 만든다.
     public void Configure(TrainingDefinitionSO training)
     {
+        trainingDefinition = training;
         TrainingBoardStyle.GetPassLimits(training, out hitLimit, out timeLimit);
         if (timeLabel != null) timeLabel.text = timeLimit >= 0f ? "남은 시간" : "경과 시간";
         if (timeBar != null) timeBar.SetActive(timeLimit > 0f);
-        BuildTimeMarks(training);
+        BuildTimeMarks(0f);
         BuildCells();
         hasState = false;
         shownTimeValue = int.MinValue;
@@ -193,9 +196,11 @@ public class TrainingStatusView : MonoBehaviour
             if (timeText != null) timeText.text = time;
             if (compactTimeText != null) compactTimeText.text = time;
         }
+        if (s.timeLimitBonus != (first ? 0f : shown.timeLimitBonus)) BuildTimeMarks(s.timeLimitBonus);
+        float extendedLimit = timeLimit + s.timeLimitBonus;
         if (timeLimit > 0f && timeFill != null)
         {
-            float ratio = Mathf.Clamp01(s.timeSeconds / timeLimit);
+            float ratio = Mathf.Clamp01(s.timeSeconds / extendedLimit);
             timeFill.anchorMax = new Vector2(ratio, 1f);
             if (timeHead != null)
             {
@@ -327,18 +332,18 @@ public class TrainingStatusView : MonoBehaviour
     }
 
     // 시간 바 눈금: 더 높은 등급의 시간 조건이 끝나는 지점(남은 비율)에 그 등급 색으로 선다.
-    private void BuildTimeMarks(TrainingDefinitionSO training)
+    private void BuildTimeMarks(float timeLimitBonus)
     {
         if (timeMarkRoot == null || timeMarkTemplate == null) return;
         Clear(timeMarkRoot, timeMarkTemplate.transform);
-        if (timeLimit <= 0f || training == null || training.rules == null) return;
-        foreach (var rule in training.rules)
+        if (timeLimit <= 0f || trainingDefinition == null || trainingDefinition.rules == null) return;
+        foreach (var rule in trainingDefinition.rules)
         {
             if (rule.grade <= Grade.Pass || rule.maxTimeSeconds < 0f || rule.maxTimeSeconds >= timeLimit) continue;
             var mark = Instantiate(timeMarkTemplate, timeMarkRoot);
             mark.gameObject.name = $"Mark_{rule.grade}";
             mark.gameObject.SetActive(true);
-            float x = 1f - rule.maxTimeSeconds / timeLimit;
+            float x = (timeLimit - rule.maxTimeSeconds) / (timeLimit + timeLimitBonus);
             var rt = mark.rectTransform;
             rt.anchorMin = new Vector2(x, rt.anchorMin.y);
             rt.anchorMax = new Vector2(x, rt.anchorMax.y);

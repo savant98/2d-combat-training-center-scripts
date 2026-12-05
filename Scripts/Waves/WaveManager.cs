@@ -66,6 +66,7 @@ public class WaveManager : MonoBehaviour
     private bool isWaveActive = false;
     private bool isSpawnActive = false;
     private bool bossDefeatedThisWave;
+    private bool waitingForReviveToCompleteWave;
     private PlayerWeaponAbility tutorialStorageAbility;
     private Action restoreTutorialArmament;
     private readonly List<EnemyHealth> tutorialStorageTargets = new();
@@ -281,6 +282,7 @@ public class WaveManager : MonoBehaviour
     {
         currentWave = wave;
         bossDefeatedThisWave = false;
+        waitingForReviveToCompleteWave = false;
         aliveTargets = 0;
         isWaveActive = true;
         isSpawnActive = true;
@@ -580,10 +582,28 @@ public class WaveManager : MonoBehaviour
     }
 #endif
 
+    private IEnumerator CompleteWaveAfterRevive(PlayerHealth health)
+    {
+        yield return new WaitUntil(() => health == null || !health.IsReviving);
+        waitingForReviveToCompleteWave = false;
+        if (isWaveActive && health != null) CompleteWave();
+    }
+
     private void CompleteWave()
     {
-        // 사망한 플레이어는 Wave를 끝낼 수 없다(사망 뒤 남은 공격·드론이 마지막 적을 처치해도 훈련 완료로 넘어가지 않는다).
-        if (GameManager.Instance != null && GameManager.Instance.Player != null && GameManager.Instance.Player.Health.IsDead) return;
+        var health = GameManager.Instance?.Player?.Health;
+        // 부활 연출 중 마지막 목표를 달성하면 체력 복구 뒤 Wave를 끝낸다.
+        if (health != null && health.IsReviving)
+        {
+            if (!waitingForReviveToCompleteWave)
+            {
+                waitingForReviveToCompleteWave = true;
+                StartCoroutine(CompleteWaveAfterRevive(health));
+            }
+            return;
+        }
+        // 사망 뒤 남은 공격·드론이 마지막 적을 처치해도 훈련 완료로 넘어가지 않는다.
+        if (health != null && health.IsDead) return;
         // 이전 코스가 닫히는 순간부터 다음 지형·Spawn 완료까지 같은 잠금을 유지한다.
         // 0초 배치를 기다리던 상자가 남아 있었으면 이 잠금(또는 해제)이 이어받으므로 남긴 상자 번호는 비운다.
         heldUntilSpawn = 0;

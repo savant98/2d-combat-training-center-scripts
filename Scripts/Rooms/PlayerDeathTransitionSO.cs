@@ -12,6 +12,12 @@ public class PlayerDeathTransitionSO : RoomTransitionEffectSO
     [Header("Feedbacks")]
     [SerializeField] private FeedbackDataSO crossHairFeedback;
     [SerializeField] private FeedbackDataSO deathFeedback;
+    [SerializeField, Tooltip("조준 Clip의 DestroyStart와 같은 피드백. 부활 시 준비음을 중단하고 되감는 데 사용한다.")]
+    private FeedbackDataSO windupStartFeedback;
+
+    internal PlayerRevivePresentation CreateRevival(PlayerController player)
+        => PlayerRevivePresentation.Create(player, crossHairFeedback, windupStartFeedback, windupDeathTime);
+
     public override IEnumerator Play(RoomTransitionContext context)
     {
         FeedbackPlayer.Instance.Play(crossHairFeedback, GameManager.Instance.Player.transform);

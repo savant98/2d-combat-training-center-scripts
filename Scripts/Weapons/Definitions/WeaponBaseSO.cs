@@ -67,6 +67,7 @@ public abstract class WeaponBaseSO : ScriptableObject
         // 발사 시 복사된 출처를 유지하여 무기 교체 후 적중도 구분한다.
         [NonSerialized] public WeaponBaseSO sourceWeapon;
         [NonSerialized] public CharacterController2D sourceOwner;
+        [NonSerialized] internal TrainingChecklistAttackKind checklistAttackKind;
 
         // 공격 시작 위치와 방향을 보관해 발사 후 플레이어가 이동해도 밀리는 방향을 유지한다.
         [NonSerialized] public Vector2 knockbackOrigin;
@@ -86,6 +87,9 @@ public abstract class WeaponBaseSO : ScriptableObject
     {
         info.sourceWeapon = this;
         info.sourceOwner = owner;
+        if (owner is PlayerController player)
+            info.checklistAttackKind = player.AbilityManager?.AttackAbility?.ClassifyChecklistAttack(this)
+                ?? TrainingChecklistAttackKind.None;
         return info;
     }
 

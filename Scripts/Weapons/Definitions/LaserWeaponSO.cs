@@ -30,7 +30,7 @@ public class LaserWeaponSO : WeaponBaseSO
             return;
 
         activeBeam = WorldEntityPool.Instance.Spawn(beamPrefab, controller.transform.position, Quaternion.identity);
-        activeBeam.BeginCharge(controller, this, WithSource(damageInfo), (owner, hitPoint) => OnHitEnemy?.Invoke(owner, hitPoint));
+        activeBeam.BeginCharge(controller, this, WithSource(damageInfo, controller), (owner, hitPoint) => OnHitEnemy?.Invoke(owner, hitPoint));
     }
 
     public override IEnumerator WeaponUseSequence(CharacterController2D controller, Action forceRecover = null)

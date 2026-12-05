@@ -195,6 +195,30 @@ public class PlayerWeaponAbility : PlayerAbility
     public bool IsGearQuickCharged => gearState != GearState.Inactive && gearQuickCharged;
     /// <summary>현재 스킬 게이지.</summary>
     public float SkillGaugeValue => skillGauge;
+    internal float SkillGaugeCapacity => maxSkillGauge;
+
+    internal TrainingChecklistAttackKind ClassifyChecklistAttack(WeaponBaseSO weapon)
+    {
+        if (weapon == selectedWeapon && IsActive && !isStoringSkill)
+        {
+            if (executionSetIndex >= 0) return TrainingChecklistAttackKind.Gear;
+            if (weapon == normalWeapon) return TrainingChecklistAttackKind.Normal;
+            return weapon != secondaryWeapon ? TrainingChecklistAttackKind.Gear : TrainingChecklistAttackKind.None;
+        }
+
+        if (weapon == primaryOverride) return TrainingChecklistAttackKind.Normal;
+        // 반격 등은 준비 동작이 끝난 뒤에도 실제로 쓴 무장 슬롯으로 분류한다.
+        for (int i = 0; i < WeaponSetCount; i++)
+        {
+            var set = GetWeaponSet(i);
+            if (set == null) continue;
+            if (weapon == set.normal) return TrainingChecklistAttackKind.Normal;
+            if (weapon == set.gearStage1 || weapon == set.gearStage2 || weapon == set.gearStage3
+                || weapon == GetEquippedArmament(i)?.gearStage3)
+                return TrainingChecklistAttackKind.Gear;
+        }
+        return TrainingChecklistAttackKind.None;
+    }
     /// <summary>지금 실행 중이거나 마지막으로 고른 무기(기본 공격·기어 기술·보조 무기).</summary>
     public WeaponBaseSO SelectedWeaponView => selectedWeapon;
     /// <summary>무기의 남은 재사용 대기 시간(초, 없으면 0). 기초 훈련 빠른 장전 수업이 '재사용 대기'를 안내할 때 읽는다.</summary>
@@ -320,6 +344,24 @@ public class PlayerWeaponAbility : PlayerAbility
 
     // 게이지가 바뀌는 곳은 모두 여기로 모아 HUD와 몸 옆 배터리를 함께 갱신한다.
     // silent면 칸이 다 차도 'Charge!'와 소리를 내지 않는다(방 초기화 등).
+    internal void RestoreChecklistSkillGauge(float fraction, bool silent = false)
+    {
+        AddSkillGauge(maxSkillGauge * fraction, silent);
+    }
+
+    internal void StoreTrainingStartGearSkills()
+    {
+        const int stage = 3;
+        Color color = gearUI != null ? gearUI.GetStageColor(stage) : Color.cyan;
+        for (int i = 0; i < WeaponSetCount && storedSkills.Count < StoredSkillCapacity; i++)
+        {
+            // 점검표의 사전 장전은 장착 무장의 기술을 이번 훈련의 저장 슬롯에 1회 넣는다.
+            var weapon = GetEquippedArmament(i)?.gearStage3 ?? GetWeaponSet(i)?.GetGearWeapon(stage);
+            if (weapon != null) storedSkills.Add(new StoredGearSkill(weapon, i, stage, color));
+        }
+        StoredSkillsChanged?.Invoke();
+    }
+
     private void PublishSkillGauge(bool silent = false)
     {
         UIManager.Instance.UpdateSkillGauge(skillGauge, maxSkillGauge, weaponData.weaponSets[currentSetIndex]);
@@ -1190,12 +1232,10 @@ public class PlayerWeaponAbility : PlayerAbility
         // 예전에는 적중 지점에서 구슬이 날아와 도착할 때 게이지가 올랐다(투사체와 헷갈린다는 지적). 이제 바로 오른다.
         AddSkillGauge(source.skillGainPerHit);
     }
-    private void AddSkillGauge(float amount)
+    private void AddSkillGauge(float amount, bool silent = false)
     {
-        skillGauge += amount;
-        skillGauge = Mathf.Min(skillGauge, maxSkillGauge);
-
-        PublishSkillGauge();
+        skillGauge = Mathf.Min(skillGauge + amount, maxSkillGauge);
+        PublishSkillGauge(silent);
     }
     #endregion
 
@@ -1612,6 +1652,7 @@ public class PlayerWeaponAbility : PlayerAbility
     }
     private void StartWindup()
     {
+        TrainingChecklistEffects.For(controller)?.MarkAttack();
         if (selectedWeapon is SwordFinisherWeaponSO) Traits.ChangeResolve(-PlayerWeaponTraits.ResolveCapacity);
         FinishModelReturn();
         attackRun++;

@@ -170,13 +170,14 @@ public class DestructibleProp : EnemyHealth, IDungeonPropTarget, IDungeonBreakab
         // 피해가 막혀도 무기는 곧바로 OnHitEnemy를 부른다 — 적립 건너뛰기 기록은 먼저 남긴다(무기 출처가 없는 피해는 기록하지 않는다).
         DungeonPropHitLog.Record(this, damageInfo, hitPosition);
         if (broken || IsDamageBlocked || !isActiveAndEnabled) return;
+        TrainingChecklistEffects.AdjustOutgoingDamage(ref damageInfo);
         float damage = damageInfo.damage;
         if (!(damage > 0f) || float.IsInfinity(damage)) return;
         LastDamage = damageInfo;
         currentHP = Mathf.Max(0f, currentHP - damage);
         if (currentHP <= 0f)
         {
-            Break(hitPosition);
+            Break(hitPosition, damageInfo.sourceOwner as PlayerController);
             return;
         }
         if (hitFeedback != null) DungeonPropFeedback.Play(hitFeedback, hitPosition, Quaternion.identity);
@@ -188,7 +189,9 @@ public class DestructibleProp : EnemyHealth, IDungeonPropTarget, IDungeonBreakab
     protected override void Die() => Break(Center);
 
     /// <summary>체력과 관계없이 지금 부순다(검사·연출용). 이미 부서졌으면 무시한다.</summary>
-    public void Break(Vector3 point)
+    public void Break(Vector3 point) => Break(point, null);
+
+    private void Break(Vector3 point, PlayerController breaker)
     {
         if (broken) return;
         broken = true;
@@ -213,6 +216,7 @@ public class DestructibleProp : EnemyHealth, IDungeonPropTarget, IDungeonBreakab
         if (breakFeedback != null) DungeonPropFeedback.Play(breakFeedback, center, Quaternion.identity);
         EmitHit(point, hitParticleCount * 2);
         EmitBreak();
+        TrainingChecklistEffects.For(breaker)?.OnPlayerBrokeProp(center);
         Broken?.Invoke(this);
         OnDeath?.Invoke();
         if ((returnDelay >= 0f || HasEmbers) && isActiveAndEnabled) returnRoutine = StartCoroutine(ReturnAfterBreak());

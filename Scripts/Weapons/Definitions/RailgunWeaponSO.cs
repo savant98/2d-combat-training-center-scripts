@@ -223,7 +223,7 @@ public class RailgunWeaponSO : WeaponBaseSO
     // 쏜 순간의 피해 정보: 넉백 출처는 WorldEntityBase.Initialize가 Player 탄에 넣는 값과 같다.
     private WeaponBaseSO.DamageInfo ShotInfo(CharacterController2D controller)
     {
-        WeaponBaseSO.DamageInfo info = WithSource(damageInfo);
+        WeaponBaseSO.DamageInfo info = WithSource(damageInfo, controller);
         if (controller.Faction == Faction.Player)
         {
             info.knockbackOrigin = controller.transform.position;

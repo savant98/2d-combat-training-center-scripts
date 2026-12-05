@@ -49,7 +49,7 @@ public class SwordFinisherWeaponSO : WeaponBaseSO
         Vector3 origin = controller.transform.position + new Vector3(spawnOffset.x * facing, spawnOffset.y, 0f);
         SwordFinisherSlash slash = WorldEntityPool.Instance.Spawn(slashPrefab, origin, Quaternion.identity);
         slash.SetHit(hitFeedback, splitFeedback, impactFeedback, RewardedHitLimit, (owner, point) => OnHitEnemy?.Invoke(owner, point));
-        var info = WithSource(damageInfo);
+        var info = WithSource(damageInfo, controller);
         info.popupGroup = NewPopupGroup();
         slash.Initialize(controller, info);   // 밀리는 방향은 발도한 자리와 방향을 기준으로 한다
         slash.Begin(facing, damageMask);

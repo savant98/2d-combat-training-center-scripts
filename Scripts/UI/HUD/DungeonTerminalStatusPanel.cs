@@ -48,7 +48,11 @@ public struct DungeonTerminalTrainingState
     public static DungeonTerminalTrainingState FromTracker(TrainingRunTracker tracker)
     {
         if (tracker == null || tracker.TrainingDefinition == null || !tracker.IsRunActive) return None;
-        return From(tracker.TrainingDefinition, tracker.CurrentHItCount, tracker.CurrentTimeSeconds, tracker.CurrentPredictedGrade, true);
+        var state = From(tracker.TrainingDefinition, tracker.CurrentHItCount, tracker.CurrentTimeSeconds, tracker.CurrentPredictedGrade, true);
+        state.passTime = tracker.ExtendTimeLimit(state.passTime);
+        state.excellentTime = tracker.ExtendTimeLimit(state.excellentTime);
+        state.flawlessTime = tracker.ExtendTimeLimit(state.flawlessTime);
+        return state;
     }
 
     /// <summary>등급 g를 지키는 피격·시간 한도(미흡이면 둘 다 −1이고 false).</summary>

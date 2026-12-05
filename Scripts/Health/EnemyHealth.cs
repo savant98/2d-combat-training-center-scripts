@@ -105,6 +105,7 @@ public class EnemyHealth : HealthBase
     public override void TakeDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
         if (IsDamageBlocked || (requiredDamageWeapon != null && damageInfo.sourceWeapon != requiredDamageWeapon)) return;
+        TrainingChecklistEffects.AdjustOutgoingDamage(ref damageInfo);
         uint popupLife = LifeVersion;
         if (minimumHealth > 0f)
         {

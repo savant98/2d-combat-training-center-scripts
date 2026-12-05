@@ -209,7 +209,7 @@ public class TrainingScoreboardUI : MonoBehaviour
             limitWarning.Tick(timeLimit >= 0f ? snapshot.timeSeconds : -1f, snapshot.hitsLeft, busy);
         }
 
-        // 예상 등급은 피격 수와 경과 시간에만 따라 내려간다(Begin에서 다시 시작하면 Show가 기준을 새로 잡는다).
+        // 포상으로 등급을 회복한 경우에도 현재 등급을 기억해 다음 하락을 표시한다.
         if (snapshot.grade < lastGrade && gradeAlert != null)
             gradeAlert.Play(lastGrade, snapshot.grade);
         lastGrade = snapshot.grade;
@@ -222,7 +222,8 @@ public class TrainingScoreboardUI : MonoBehaviour
         return new TrainingStatusSnapshot
         {
             grade = tracker.CurrentPredictedGrade,
-            timeSeconds = timeLimit >= 0f ? Mathf.Max(0f, timeLimit - elapsed) : elapsed,
+            timeSeconds = timeLimit >= 0f ? Mathf.Max(0f, tracker.ExtendTimeLimit(timeLimit) - elapsed) : elapsed,
+            timeLimitBonus = tracker.TimeLimitBonus,
             hitsLeft = hitLimit >= 0 ? Mathf.Max(0, hitLimit - tracker.CurrentHItCount) : -1,
             waveNumber = waveNumber,
             waveTotal = waveTotal,

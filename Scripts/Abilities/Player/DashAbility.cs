@@ -50,7 +50,8 @@ public class DashAbility : PlayerAbility
             return;
         
         //쿨타임 체크
-        if (Time.time < lastDashTime + dashCooldown)
+        float cooldown = dashCooldown * (TrainingChecklistEffects.For(controller)?.DashCooldownMultiplier ?? 1f);
+        if (Time.time < lastDashTime + cooldown)
             return;
 
         if (!buffer.ConsumeIfValid())

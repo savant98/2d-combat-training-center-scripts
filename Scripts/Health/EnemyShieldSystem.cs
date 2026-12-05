@@ -216,6 +216,7 @@ public class EnemyShieldSystem : MonoBehaviour
     }
     private void ApplyShieldDamage(WeaponBaseSO.DamageInfo dmgInfo, Vector3 hitPosition)
     {
+        TrainingChecklistEffects.AdjustOutgoingDamage(ref dmgInfo, againstShield: true);
         OnShieldDamaged?.Invoke(dmgInfo);
         float shieldApplied = Mathf.Clamp(dmgInfo.damage, 0f, Mathf.Max(0f, CurrentShield));
         if (shieldApplied > 0f) ShieldDamageApplied?.Invoke(health, dmgInfo, shieldApplied);

@@ -48,7 +48,7 @@ public class StarSpearWeaponSO : WeaponBaseSO
         {
             Vector3 firePoint = controller.transform.position + (Vector3)firePointOffset;
             var volley = WorldEntityPool.Instance.Spawn(volleyPrefab, firePoint, Quaternion.identity);
-            volley.Begin(controller, this, WithSource(damageInfo), (owner, hitPoint) => OnHitEnemy?.Invoke(owner, hitPoint));
+            volley.Begin(controller, this, WithSource(damageInfo, controller), (owner, hitPoint) => OnHitEnemy?.Invoke(owner, hitPoint));
         }
         yield break;
     }

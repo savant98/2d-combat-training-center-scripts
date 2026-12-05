@@ -21,6 +21,14 @@ public class PlayerHealth : HealthBase
     public bool IsDeathPending => deathRequested;
     private bool applyingDamage;
     private bool deathRequested;
+    private float checklistMaxHealthBonus;
+    private float reviveProtectedUntil;
+    private const float ReviveProtectionSeconds = 1f;
+    private PlayerRevivePresentation revivePresentation;
+    private Coroutine reviveRoutine;
+
+    /// <summary>부활권을 소모하고 되감기 연출을 진행 중인지.</summary>
+    public bool IsReviving => revivePresentation != null;
 
     private Material hitMaterial;
     private Coroutine coroutine;
@@ -44,7 +52,7 @@ public class PlayerHealth : HealthBase
     }
     public override void TakeDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
-        if (IsDead) return;
+        if (IsDead || IsReviving || Time.time < reviveProtectedUntil) return;
         var owner = GetComponentInParent<PlayerController>();
         // Wave 준비 중 구속 상자·관 통과처럼 보호하는 구속에 잡힌 동안은 피해를 받지 않는다(전투 중 크레인 같은 보호 없는 구속은 피해를 받는다).
         // 반격·사망이 쓰는 IsInvincible과 따로 판정해 서로의 저장·복원이 섞이지 않게 한다. 잡기 차단은 보호 여부와 관계없이 구속이면 유지된다.
@@ -58,7 +66,7 @@ public class PlayerHealth : HealthBase
     public bool TakeGrabDamage(UnityEngine.Object attacker, uint session, WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
         var grab = GetComponentInParent<PlayerController>().AbilityManager.Grab;
-        if (grab == null || !grab.IsOwnedBy(attacker, session) || currentHP <= 0) return false;
+        if (IsReviving || grab == null || !grab.IsOwnedBy(attacker, session) || currentHP <= 0 || Time.time < reviveProtectedUntil) return false;
         ApplyDamage(damageInfo, hitPosition, true); return true;
     }
     private void ApplyDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition, bool grabbed)
@@ -95,6 +103,7 @@ public class PlayerHealth : HealthBase
         if (currentHP <= 0)
         {
             currentHP = 0;
+            if (!forced && TryReviveFromChecklist()) return;
             if (grabbed || forced) CompleteDeath(); else Die();
             return;
         }
@@ -105,6 +114,53 @@ public class PlayerHealth : HealthBase
             coroutine = StartCoroutine(HitSpriteFeedback(shielded ? ShieldFlashColor : Color.red));
         }
     }
+    private bool TryReviveFromChecklist()
+    {
+        var owner = GetComponentInParent<PlayerController>();
+        if (TrainingRunTracker.Instance?.TrySpendChecklistRevive(owner) != true) return false;
+
+        hitAbility.ForceStop();
+        if (coroutine != null) StopCoroutine(coroutine);
+        hitMaterial.SetColor("_EmissionColor", Color.red * 3f);
+        revivePresentation = PreTrainingChecklistCatalogSO.Load()?.ReviveTransition?.CreateRevival(owner);
+        if (revivePresentation != null) reviveRoutine = StartCoroutine(PlayChecklistRevive());
+        else FinishChecklistRevive();
+        return true;
+    }
+
+    private IEnumerator PlayChecklistRevive()
+    {
+        yield return revivePresentation.Play();
+        reviveRoutine = null;
+        FinishChecklistRevive();
+    }
+
+    private void FinishChecklistRevive()
+    {
+        reviveProtectedUntil = Time.time + ReviveProtectionSeconds;
+        EndRevivePresentation();
+        Heal(new WeaponBaseSO.DamageInfo { damage = maxHP });
+    }
+
+    private void EndRevivePresentation()
+    {
+        if (reviveRoutine != null) StopCoroutine(reviveRoutine);
+        reviveRoutine = null;
+        revivePresentation?.Dispose();
+        revivePresentation = null;
+    }
+
+    private void OnDisable() => EndRevivePresentation();
+
+    internal void SetChecklistMaxHealthBonus(float bonus)
+    {
+        float change = bonus - checklistMaxHealthBonus;
+        checklistMaxHealthBonus = bonus;
+        maxHP += change;
+        currentHP = Mathf.Clamp(currentHP + Mathf.Max(0f, change), 0f, maxHP);
+        if (UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
+    }
+
     // 방어막이 막은 양을 방어막 색 숫자로 띄운다. 체력 피해와 함께 나면(방어막이 부서진 피격) 왼쪽 위로 비켜 빨간 체력 피해 숫자와 겹치지 않게 한다.
     // 숫자 색 덮어쓰기는 일반 피해 모양에만 적용되므로(FloatingText.Show) 막은 양은 일반 피해 크기·모양으로 띄운다.
     private void ShowAbsorbed(WeaponBaseSO.DamageInfo damageInfo, float absorbed, bool shielded)
@@ -163,6 +219,8 @@ public class PlayerHealth : HealthBase
 
     internal void ResetHealth(bool preserveAttackGeneration)
     {
+        EndRevivePresentation();
+        reviveProtectedUntil = 0f;
         base.ResetHealth();
         GetComponentInParent<PlayerController>()?.AbilityManager?.AttackAbility?.Traits?.Reset(preserveAttackGeneration);
         UIManager.Instance.UpdateHP(maxHP, maxHP);
@@ -187,6 +245,7 @@ public class PlayerHealth : HealthBase
             deathRequested = true;
             return true;
         }
+        EndRevivePresentation();
         currentHP = 0;
         if (UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
         hitAbility.CancelForGrab();     // 피격 경직 중이면 Hit 자세를 끈다

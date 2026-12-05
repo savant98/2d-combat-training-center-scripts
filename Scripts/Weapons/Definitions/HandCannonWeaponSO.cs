@@ -175,7 +175,7 @@ public class HandCannonWeaponSO : WeaponBaseSO
         int count = controller.Motor.OverlapAttackCircle(apex, fanRadius + edgePadding, filter, overlapResults);
         if (count <= 0) return 0;
 
-        WeaponBaseSO.DamageInfo info = WithSource(damageInfo);
+        WeaponBaseSO.DamageInfo info = WithSource(damageInfo, controller);
         if (controller.Faction == Faction.Player)
         {
             info.knockbackOrigin = controller.transform.position;

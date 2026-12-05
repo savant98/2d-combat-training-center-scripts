@@ -34,7 +34,9 @@ public class HealingWeaponSO : WeaponBaseSO
         {
             case Faction.Player:
                 PlayerController playerController = controller as PlayerController;
-                playerController.Health.Heal(WithSource(damageInfo));
+                var heal = WithSource(damageInfo, playerController);
+                heal.damage *= TrainingChecklistEffects.For(playerController)?.HealingAbilityMultiplier ?? 1f;
+                playerController.Health.Heal(heal);
                 yield break;
             case Faction.Enemy: 
                 EnemyController enemyController = controller as EnemyController;

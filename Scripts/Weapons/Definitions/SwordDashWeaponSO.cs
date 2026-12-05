@@ -53,7 +53,7 @@ public class SwordDashWeaponSO : WeaponBaseSO
         Vector3 start = controller.transform.position;
         SwordDashSlash slash = WorldEntityPool.Instance.Spawn(slashPrefab, start, Quaternion.identity);
         slash.SetHit(hitFeedback, finalHitFeedback, sheatheFeedback, cutFeedback, (owner, point) => OnHitEnemy?.Invoke(owner, point));
-        var info = WithSource(damageInfo);
+        var info = WithSource(damageInfo, controller);
         info.popupGroup = NewPopupGroup();
         slash.Initialize(controller, info);   // 밀리는 방향은 돌진을 시작한 자리와 방향을 기준으로 한다
         slash.Begin(facing, dashDistance);

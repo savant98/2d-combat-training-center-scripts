@@ -14,7 +14,7 @@ public enum ChecklistCategory
 /// 훈련전 점검표 항목과 재화 '훈련 메달' 표시 정보의 원본.
 /// Resources/Training/PreTrainingChecklistCatalog 에 한 벌만 둔다(TrainingCatalogSO와 같은 방식).
 /// 각 항목은 훈련 메달로 영구 잠금 해제한 뒤, 다시 훈련 메달을 투입해 체크박스 활성화(해제 시 전액 환불)한다.
-/// 실제 전투 능력 적용은 추후 게임플레이 영역에서 DataManager.IsChecklistChecked / GetActiveChecklistIds를 구독해 연결한다.
+/// 훈련 시작 시 TrainingRunTracker가 현재 체크 항목을 읽어 이번 훈련의 전투 효과를 구성한다.
 /// </summary>
 [CreateAssetMenu(menuName = "Training/PreTrainingChecklistCatalog", fileName = "PreTrainingChecklistCatalog")]
 public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
@@ -53,6 +53,10 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
     public bool grantInitialTestMedals = true;
     [Min(0), Tooltip("최초 1회 지급할 테스트용 훈련 메달 수")]
     public int initialTestMedals = DefaultInitialTestMedals;
+
+    [Header("부활 연출")]
+    [SerializeField] private PlayerDeathTransitionSO reviveTransition;
+    internal PlayerDeathTransitionSO ReviveTransition => reviveTransition;
 
     [Header("점검표 항목 목록")]
     public Entry[] entries = Array.Empty<Entry>();
@@ -197,7 +201,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         // Ⅰ. 화력 및 무장 점검
         new Entry
         {
-            id = "ForwardUnsupported",
+            id = TrainingChecklistEffects.ForwardUnsupported,
             code = "CHK-A1",
             category = ChecklistCategory.Firepower,
             displayName = "전진무의탁",
@@ -208,7 +212,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "CrewServedFire",
+            id = TrainingChecklistEffects.CrewServedFire,
             code = "CHK-A2",
             category = ChecklistCategory.Firepower,
             displayName = "공용화기 사격",
@@ -219,7 +223,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "ZeroingCheck",
+            id = TrainingChecklistEffects.ZeroingCheck,
             code = "CHK-A3",
             category = ChecklistCategory.Firepower,
             displayName = "영점 사격 완료",
@@ -230,7 +234,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "CommandInspection",
+            id = TrainingChecklistEffects.CommandInspection,
             code = "CHK-A4",
             category = ChecklistCategory.Firepower,
             displayName = "전투장비지휘검열",
@@ -243,7 +247,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         // Ⅱ. 생존 및 위생 점검
         new Entry
         {
-            id = "PersonalGearCheck",
+            id = TrainingChecklistEffects.PersonalGearCheck,
             code = "CHK-B1",
             category = ChecklistCategory.Survival,
             displayName = "개인 장구류 점검",
@@ -254,7 +258,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "CombatRationReady",
+            id = TrainingChecklistEffects.CombatRationReady,
             code = "CHK-B2",
             category = ChecklistCategory.Survival,
             displayName = "즉각취식형 전투식량 구비",
@@ -265,7 +269,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "StealthDiscipline",
+            id = TrainingChecklistEffects.StealthDiscipline,
             code = "CHK-B3",
             category = ChecklistCategory.Survival,
             displayName = "기도비닉 유지",
@@ -276,11 +280,11 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "ReevaluationRevive",
+            id = TrainingChecklistEffects.ReevaluationRevive,
             code = "CHK-B4",
             category = ChecklistCategory.Survival,
             displayName = "성과 미달자 재평가",
-            description = "전투 훈련 중 체력이 전부 닳을 시 1회 부활",
+            description = TrainingChecklistEffects.ReviveDescription,
             militaryNote = "검열 기준: 전투 불능 시 긴급 소생 프로토콜 1회 허가",
             unlockCost = 40,
             equipCost = 50,
@@ -289,7 +293,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         // Ⅲ. 전술 및 보급 점검
         new Entry
         {
-            id = "CanteenFullCheck",
+            id = TrainingChecklistEffects.CanteenFullCheck,
             code = "CHK-C1",
             category = ChecklistCategory.Tactics,
             displayName = "수통 충만 확인",
@@ -300,18 +304,18 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "FieldForaging",
+            id = TrainingChecklistEffects.FieldForaging,
             code = "CHK-C2",
             category = ChecklistCategory.Tactics,
             displayName = "식량 현지 조달",
-            description = "물체 파괴 시 50% 확률로 전투에 도움이 되는 효과 발생 (체력 회복, 스킬 게이지 회복)",
+            description = TrainingChecklistEffects.ForagingDescription,
             militaryNote = "검열 기준: 전장 잔해 속 가용 보급품 식별 및 즉시 회수",
             unlockCost = 25,
             equipCost = 30,
         },
         new Entry
         {
-            id = "FullPackMarch",
+            id = TrainingChecklistEffects.FullPackMarch,
             code = "CHK-C3",
             category = ChecklistCategory.Tactics,
             displayName = "완전군장 행군 단련",
@@ -322,7 +326,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
         },
         new Entry
         {
-            id = "SpecialWarriorReward",
+            id = TrainingChecklistEffects.SpecialWarriorReward,
             code = "CHK-C4",
             category = ChecklistCategory.Tactics,
             displayName = "특급 전사 포상",
