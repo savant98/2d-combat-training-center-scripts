@@ -25,11 +25,13 @@ public class FloatingTextManager : MonoBehaviour
     }
 
     private readonly List<StackedPopup> stacked = new();
+    private int statusPopupGroup;
     internal Canvas DamageCanvas => canvasParent != null ? canvasParent.GetComponentInParent<Canvas>() : null;
 
     private void Awake()
     {
         Instance = this;
+        statusPopupGroup = WeaponBaseSO.NewPopupGroup();
 
         for (int i = 0; i < poolSize; i++)
         {
@@ -90,20 +92,8 @@ public class FloatingTextManager : MonoBehaviour
         var previous = stacks && !damageInfo.popupAnchorOnly
             ? FindPredecessor(damageInfo.popupGroup, target, targetLife) : null;
         Vector3 origin = previous?.origin ?? worldPos;
-        worldPos = origin + (Vector3)offSet;
+        Place(ft, origin, camera);
 
-        // 월드 위치 → UI 캔버스 화면 위치 변환
-        Vector2 screenPos = camera.WorldToScreenPoint(worldPos);
-
-        RectTransformUtility.ScreenPointToLocalPointInRectangle(
-            canvasParent,
-            screenPos,
-            camera,
-            out Vector2 localPos);
-
-        ft.rect.anchoredPosition = localPos;
-
-        // 데미지 표시
         ft.Show(damageInfo, overrideColor);
         if (!stacks) return;
         ft.MeasureStackInk();
@@ -113,6 +103,29 @@ public class FloatingTextManager : MonoBehaviour
             text = ft, below = previous?.text, origin = origin, frame = Time.frameCount, group = damageInfo.popupGroup,
             target = target, life = targetLife, anchor = damageInfo.popupAnchorOnly
         });
+    }
+
+    internal void ShowStatus(string message, Vector3 worldPos, Color tint)
+    {
+        var camera = Camera.main;
+        if (camera == null) return;
+        var ft = Get();
+        Place(ft, worldPos, camera);
+        ft.ShowStatus(message, tint);
+
+        // 여러 Prop의 회복이 같은 프레임에 도착하면 다음 숫자를 위에 띄운다.
+        var previous = FindPredecessor(statusPopupGroup, null, 0);
+        var below = previous.HasValue && previous.Value.frame == Time.frameCount ? previous.Value.text : null;
+        ft.MeasureStackInk();
+        if (below != null) ft.PlaceAbove(below);
+        stacked.Add(new StackedPopup { text = ft, below = below, group = statusPopupGroup, frame = Time.frameCount });
+    }
+
+    private void Place(FloatingText ft, Vector3 origin, Camera camera)
+    {
+        Vector2 screenPos = camera.WorldToScreenPoint(origin + (Vector3)offSet);
+        RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasParent, screenPos, camera, out Vector2 localPos);
+        ft.rect.anchoredPosition = localPos;
     }
 
     internal float GetStackRise(int group, EnemyHealth target, uint life)

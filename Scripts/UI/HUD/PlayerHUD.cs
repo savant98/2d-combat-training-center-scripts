@@ -193,13 +193,15 @@ public class PlayerHUD : MonoBehaviour
 
     private void Start()
     {
-        var revivePrefab = Resources.Load<GameObject>(PlayerReviveIcon.ResourcePath);
-        if (revivePrefab != null && Instantiate(revivePrefab, transform).TryGetComponent<PlayerReviveIcon>(out var reviveIcon))
-            reviveIcon.Bind(hpBar.rectTransform, TrainingRunTracker.Instance);
-
+        var font = gearStage1Slot?.cooldownText?.font;
+        WeaponTraitHud combatBand = null;
         var prefab = Resources.Load<GameObject>("UI/WeaponTraitHud");
         if (prefab != null)
-            Instantiate(prefab, transform).GetComponent<WeaponTraitHud>().Configure(gearStage1Slot?.cooldownText?.font, hpBar.rectTransform);
+        {
+            combatBand = Instantiate(prefab, transform).GetComponent<WeaponTraitHud>();
+            combatBand.Configure(font, hpBar.rectTransform);
+        }
+        TrainingChecklistHud.Create(transform, font, TrainingRunTracker.Instance, combatBand);
 
         // 체력 바 바로 위의 해머 방어막 바(2026-11-21 4차 사용자 요청 "체력 위에 쉴드 바"). 체력 바 바로 다음 형제로 들어간다(MainScene 무수정).
         var shieldPrefab = Resources.Load<GameObject>(PlayerShieldBar.ResourcePath);

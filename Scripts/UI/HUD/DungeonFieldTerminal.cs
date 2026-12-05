@@ -1981,6 +1981,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         }
         if (trainingText == null) return;
         TrainingBoardStyle.GetPassLimits(training, out int hitLimit, out float timeLimit);
+        hitLimit = tracker.ExtendHitLimit(hitLimit);
         builder.Clear();
         if (AppendThreatRow()) builder.Append('\n');
         Row("경과 시간").Append("<mspace=0.6em>").AppendClock(seconds).Append("</mspace>");
@@ -1995,7 +1996,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         else
         {
             bool any = false;
-            if (rule.Value.maxHits >= 0) { builder.AppendStatic("피격 ").Append(Mathf.Max(0, rule.Value.maxHits - hits)).AppendStatic("회"); any = true; }
+            if (rule.Value.maxHits >= 0) { builder.AppendStatic("피격 ").Append(Mathf.Max(0, tracker.ExtendHitLimit(rule.Value.maxHits) - hits)).AppendStatic("회"); any = true; }
             if (rule.Value.maxTimeSeconds >= 0f)
             {
                 if (any) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
@@ -2011,7 +2012,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             {
                 builder.Append('\n').AppendColorTag(r.grade == grade ? TrainingBoardStyle.GradeColor(r.grade) : Dim)
                        .AppendStatic(TrainingBoardStyle.GradeLabel(r.grade)).Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
-                if (r.maxHits >= 0) builder.AppendStatic("피격 ").Append(r.maxHits).AppendStatic("회 이하");
+                if (r.maxHits >= 0) builder.AppendStatic("피격 ").Append(tracker.ExtendHitLimit(r.maxHits)).AppendStatic("회 이하");
                 else builder.AppendStatic("피격 제한 없음");
                 if (r.maxTimeSeconds >= 0f) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag).AppendClock(tracker.ExtendTimeLimit(r.maxTimeSeconds)).AppendStatic(" 이내");
                 builder.Append("</color>");

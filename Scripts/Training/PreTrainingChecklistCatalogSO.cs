@@ -54,9 +54,13 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
     [Min(0), Tooltip("최초 1회 지급할 테스트용 훈련 메달 수")]
     public int initialTestMedals = DefaultInitialTestMedals;
 
-    [Header("부활 연출")]
+    [Header("전투 보상 연출")]
     [SerializeField] private PlayerDeathTransitionSO reviveTransition;
+    [SerializeField] private FeedbackDataSO reviveFeedback;
+    [SerializeField] private FeedbackDataSO warriorRewardFeedback;
     internal PlayerDeathTransitionSO ReviveTransition => reviveTransition;
+    internal FeedbackDataSO ReviveFeedback => reviveFeedback;
+    internal FeedbackDataSO WarriorRewardFeedback => warriorRewardFeedback;
 
     [Header("점검표 항목 목록")]
     public Entry[] entries = Array.Empty<Entry>();
@@ -330,7 +334,7 @@ public sealed class PreTrainingChecklistCatalogSO : ScriptableObject
             code = "CHK-C4",
             category = ChecklistCategory.Tactics,
             displayName = "특급 전사 포상",
-            description = "피해를 입지 않고 1000 데미지를 넣을 때마다 피격 횟수 제한 1회 만회, 제한 시간 10초 증가",
+            description = TrainingChecklistEffects.WarriorDescription,
             militaryNote = "검열 기준: 무피격 고화력 교전 성과에 대한 현장 포상 적용",
             unlockCost = 35,
             equipCost = 45,

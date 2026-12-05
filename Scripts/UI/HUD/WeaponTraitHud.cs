@@ -72,6 +72,8 @@ public sealed class WeaponTraitHud : MaskableGraphic
     // ===== 검증·디버그가 읽기만 하는 값 =====
     public TraitGaugeModel Model => model;
     public bool IsShown => visibility != null && visibility.alpha > 0f;
+    /// <summary>사라지는 중인 칩도 포함하는 현재 전투 상태 띠의 오른쪽 끝.</summary>
+    internal float VisibleRightEdge { get; private set; }
     /// <summary>지금 보여야 하는 칩 수(나타나는·사라지는 중인 칩은 포함·제외 기준이 want). 순서는 방어막 → 검 필살 → 작열탄 → 기관총 → 라이플 탄창 → 레일건 열(고정).</summary>
     public int ChipCount => order.Count;
     public TraitGaugeKind GetChipKind(int index) => index >= 0 && index < order.Count ? order[index] : TraitGaugeKind.None;
@@ -207,15 +209,17 @@ public sealed class WeaponTraitHud : MaskableGraphic
             foreach (var slot in slots) slot.alpha = 0f;
         }
 
-        bool dirty = false, any = false;
+        bool dirty = false;
+        float rightEdge = 0f;
         foreach (var slot in slots)
         {
-            if (slot.alpha > Hidden) any = true;
+            if (slot.alpha > Hidden) rightEdge = Mathf.Max(rightEdge, slot.x + ChipWidth(slot.kind) * .5f);
             if (Changed(slot)) dirty = true;
         }
+        VisibleRightEdge = rightEdge;
 
         if (instance != null) instance.SetFloat(ClockId, now);
-        if (visibility != null) visibility.alpha = any ? 1f : 0f;
+        if (visibility != null) visibility.alpha = rightEdge > 0f ? 1f : 0f;
         if (dirty) SetVerticesDirty();
     }
 

@@ -140,6 +140,7 @@ public class PlayerHealth : HealthBase
         reviveProtectedUntil = Time.time + ReviveProtectionSeconds;
         EndRevivePresentation();
         Heal(new WeaponBaseSO.DamageInfo { damage = maxHP });
+        FeedbackPlayer.Instance?.Play(PreTrainingChecklistCatalogSO.Load()?.ReviveFeedback, transform);
     }
 
     private void EndRevivePresentation()
@@ -172,10 +173,12 @@ public class PlayerHealth : HealthBase
         FloatingTextManager.Instance.ShowDamage(shown, transform.position + offset, ShieldNumberColor);
     }
     // 회복 순간 본체 톱니가 초록빛으로 번쩍였다가 원래 발광색으로 돌아온다. 피격 번쩍임과 같은 경로라 서로 끊어 준다.
-    public override void Heal(WeaponBaseSO.DamageInfo damageInfo)
+    public override void Heal(WeaponBaseSO.DamageInfo damageInfo) => Heal(damageInfo, showPopup: true);
+
+    internal void Heal(WeaponBaseSO.DamageInfo damageInfo, bool showPopup)
     {
         float before = currentHP;
-        base.Heal(damageInfo);
+        ApplyHealing(damageInfo, showPopup);
         OnHealed?.Invoke(damageInfo, Mathf.Max(0f, currentHP - before));
         if (hitSprite == null) return;
         if (coroutine != null) StopCoroutine(coroutine);

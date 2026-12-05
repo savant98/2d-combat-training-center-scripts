@@ -52,6 +52,9 @@ public struct DungeonTerminalTrainingState
         state.passTime = tracker.ExtendTimeLimit(state.passTime);
         state.excellentTime = tracker.ExtendTimeLimit(state.excellentTime);
         state.flawlessTime = tracker.ExtendTimeLimit(state.flawlessTime);
+        state.passHits = tracker.ExtendHitLimit(state.passHits);
+        state.excellentHits = tracker.ExtendHitLimit(state.excellentHits);
+        state.flawlessHits = tracker.ExtendHitLimit(state.flawlessHits);
         return state;
     }
 

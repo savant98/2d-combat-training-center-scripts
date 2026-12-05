@@ -21,7 +21,9 @@ public abstract class HealthBase : MonoBehaviour
     {
         currentHP = maxHP;
     }
-    public virtual void Heal(DamageInfo damageInfo)
+    public virtual void Heal(DamageInfo damageInfo) => ApplyHealing(damageInfo, showPopup: true);
+
+    protected void ApplyHealing(DamageInfo damageInfo, bool showPopup)
     {
         currentHP += damageInfo.damage;
 
@@ -31,7 +33,8 @@ public abstract class HealthBase : MonoBehaviour
         }
 
         UIManager.Instance.UpdateHP(currentHP, maxHP);
-        FloatingTextManager.Instance.ShowDamage(damageInfo, transform.position + Vector3.up * 0.5f, Color.lightGreen);
+        if (showPopup)
+            FloatingTextManager.Instance.ShowDamage(damageInfo, transform.position + Vector3.up * 0.5f, Color.lightGreen);
     }
     public virtual void TakeDamage(DamageInfo damageInfo, Vector3 hitPosition)
     {

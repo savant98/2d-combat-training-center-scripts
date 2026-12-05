@@ -224,7 +224,7 @@ public class TrainingScoreboardUI : MonoBehaviour
             grade = tracker.CurrentPredictedGrade,
             timeSeconds = timeLimit >= 0f ? Mathf.Max(0f, tracker.ExtendTimeLimit(timeLimit) - elapsed) : elapsed,
             timeLimitBonus = tracker.TimeLimitBonus,
-            hitsLeft = hitLimit >= 0 ? Mathf.Max(0, hitLimit - tracker.CurrentHItCount) : -1,
+            hitsLeft = hitLimit >= 0 ? Mathf.Max(0, tracker.ExtendHitLimit(hitLimit) - tracker.CurrentHItCount) : -1,
             waveNumber = waveNumber,
             waveTotal = waveTotal,
         };

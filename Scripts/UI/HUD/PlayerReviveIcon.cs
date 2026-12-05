@@ -1,7 +1,8 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>체력 바 옆에서 훈련 부활권의 충전 및 소모 상태를 표시한다.</summary>
+/// <summary>훈련 점검표 HUD에서 부활권의 준비 및 소모 모양을 그린다.</summary>
+[RequireComponent(typeof(CanvasRenderer))]
 public sealed class PlayerReviveIcon : MaskableGraphic
 {
     public const string ResourcePath = "UI/PlayerReviveIcon";
@@ -26,45 +27,12 @@ public sealed class PlayerReviveIcon : MaskableGraphic
     private static readonly Color32 Panel = new(8, 20, 29, 244);
     private static readonly Color32 Core = new(224, 255, 241, 255);
 
-    private TrainingRunTracker tracker;
     private TrainingReviveState state;
     private float spendTime;
 
-    public void Bind(RectTransform hpBar, TrainingRunTracker source)
+    internal void SetState(TrainingReviveState value)
     {
-        raycastTarget = false;
-        rectTransform.anchorMin = hpBar.anchorMin;
-        rectTransform.anchorMax = hpBar.anchorMax;
-        var nearHp = new Vector3(hpBar.rect.xMax + 24f, hpBar.rect.center.y);
-        rectTransform.localPosition = rectTransform.parent.InverseTransformPoint(hpBar.TransformPoint(nearHp));
-
-        if (tracker != null) tracker.ReviveStateChanged -= SetState;
-        tracker = source;
-        if (isActiveAndEnabled) Subscribe();
-    }
-
-    protected override void OnEnable()
-    {
-        base.OnEnable();
-        Subscribe();
-    }
-
-    protected override void OnDisable()
-    {
-        if (tracker != null) tracker.ReviveStateChanged -= SetState;
-        base.OnDisable();
-    }
-
-    private void Subscribe()
-    {
-        if (tracker != null) tracker.ReviveStateChanged += SetState;
-        state = tracker != null ? tracker.ReviveState : TrainingReviveState.Unavailable;
-        spendTime = 0f;
-        SetVerticesDirty();
-    }
-
-    private void SetState(TrainingReviveState value)
-    {
+        if (state == value) return;
         spendTime = state == TrainingReviveState.Ready && value == TrainingReviveState.Spent ? SpendAnimationTime : 0f;
         state = value;
         SetVerticesDirty();

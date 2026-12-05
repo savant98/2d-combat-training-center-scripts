@@ -14,17 +14,28 @@ public class TrainingRunTracker : MonoBehaviour
     public TrainingReviveState ReviveState => ActiveChecklist?.ReviveState ?? TrainingReviveState.Unavailable;
     public event Action<TrainingReviveState> ReviveStateChanged;
 
+    // HUD는 이 훈련을 시작할 때 확정한 효과와 현재 수치만 읽는다.
+    internal bool HasChecklistEffect(string id) => ActiveChecklist?.Has(id) == true;
+    internal int ChecklistWarriorDamage => ActiveChecklist?.WarriorDamageProgress ?? 0;
+    internal event Action ChecklistStatusChanged;
+
     /// <summary>특급 전사 포상으로 이번 훈련에 추가된 제한 시간.</summary>
     public float TimeLimitBonus => ActiveChecklist?.TimeLimitBonus ?? 0f;
     /// <summary>시간 제한에 포상을 더한다. 제한이 없는 규칙은 기존 값을 유지한다.</summary>
     public float ExtendTimeLimit(float limit) => limit >= 0f ? limit + TimeLimitBonus : limit;
 
-    private Grade Evaluate(float elapsed) => training.Evaluate(hitCount, Mathf.Max(0f, elapsed - TimeLimitBonus));
+    /// <summary>무피해 피해 포상으로 이번 훈련에 추가된 피격 허용 횟수.</summary>
+    public int HitLimitBonus => ActiveChecklist?.HitLimitBonus ?? 0;
+    /// <summary>유한한 피격 한도에 포상을 더한다.</summary>
+    public int ExtendHitLimit(int limit) => limit >= 0 ? limit + HitLimitBonus : limit;
+
+    private Grade Evaluate(float elapsed) => training.Evaluate(Mathf.Max(0, hitCount - HitLimitBonus), Mathf.Max(0f, elapsed - TimeLimitBonus));
 
     internal bool TrySpendChecklistRevive(PlayerController player)
     {
         if (TrainingChecklistEffects.For(player)?.TrySpendRevive() != true) return false;
         ReviveStateChanged?.Invoke(ReviveState);
+        ChecklistStatusChanged?.Invoke();
         return true;
     }
 
@@ -118,6 +129,7 @@ public class TrainingRunTracker : MonoBehaviour
             checklist = new TrainingChecklistEffects(player, selected);
             checklist.Begin(boundWaves);
             ReviveStateChanged?.Invoke(ReviveState);
+            ChecklistStatusChanged?.Invoke();
         }
 
         playerHealth.OnPlayerDeath += HandlePlayerDeath;
@@ -171,6 +183,7 @@ public class TrainingRunTracker : MonoBehaviour
         checklist = null;
         effects.End();
         ReviveStateChanged?.Invoke(TrainingReviveState.Unavailable);
+        ChecklistStatusChanged?.Invoke();
     }
 
     private void CleanupSubscriptions()
@@ -254,7 +267,7 @@ public class TrainingRunTracker : MonoBehaviour
     private void Fail()
     {
         // 피격만으로 미흡이면 피격 한도 초과, 아니면 제한 시간 초과다.
-        TrainingFailReason reason = training.Evaluate(hitCount, 0f) == Grade.Poor
+        TrainingFailReason reason = Evaluate(0f) == Grade.Poor
             ? TrainingFailReason.HitLimit : TrainingFailReason.TimeLimit;
         EndRun(false, reason);
         killPending = true;
@@ -299,7 +312,9 @@ public class TrainingRunTracker : MonoBehaviour
     {
         if (ended) return;
         Stats.RecordTaken(applied);
+        int previousProgress = ChecklistWarriorDamage;
         checklist?.RecordPlayerDamage(applied);
+        if (ChecklistWarriorDamage != previousProgress) ChecklistStatusChanged?.Invoke();
     }
 
     private void HandlePlayerHealed(WeaponBaseSO.DamageInfo damageInfo, float applied)
@@ -311,8 +326,10 @@ public class TrainingRunTracker : MonoBehaviour
     {
         if (ended) return;
         Stats.RecordDealt(damageInfo.sourceWeapon, applied);
+        int previousProgress = ChecklistWarriorDamage;
         int rewards = checklist?.RecordEnemyDamage(damageInfo, applied) ?? 0;
-        hitCount = Mathf.Max(0, hitCount - rewards);
+        if (rewards > 0) checklist.PlayWarriorReward(rewards);
+        if (rewards > 0 || ChecklistWarriorDamage != previousProgress) ChecklistStatusChanged?.Invoke();
     }
 
     private void HandlePlayerDeath()
