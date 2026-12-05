@@ -117,12 +117,24 @@ public static partial class DungeonTemplateValidation
         }
         if (template.role == DungeonRoomRole.Secret)
         {
-            if (doors.Count != 1 || doors[0].side != DungeonDoorSide.Left) Error("비밀 공간에는 왼쪽으로 향하는 출입구 하나가 필요합니다.");
+            bool gateChamber = doors.Count == 1 && doors[0].side == DungeonDoorSide.Right
+                && mapSpawns.Any(item => item?.prefab != null && item.prefab.TryGetComponent<CombatSecretGate>(out _));
+            if (gateChamber)
+            {
+                if (mapSpawns.Count(item => item?.prefab != null && item.prefab.TryGetComponent<CombatSecretGate>(out _)) != 1)
+                    Error("잠긴 문 비밀 공간에는 잠긴 문(CombatSecretGate) 하나가 필요합니다.");
+            }
+            else
+            {
+                if (doors.Count != 1 || doors[0].side != DungeonDoorSide.Left) Error("비밀 공간에는 왼쪽으로 향하는 출입구 하나가 필요합니다.");
+                if (mapSpawns.Count(item => item?.prefab != null && item.prefab.TryGetComponent<DungeonSecretProjection>(out _)) != 1)
+                    Error("비밀 공간에는 암구호 투사기 하나가 필요합니다.");
+                if (mapSpawns.Count(item => item?.prefab != null && item.prefab.TryGetComponent<CombatSecretTerminal>(out _)) != 1)
+                    Error("비밀 공간에는 중앙 보안 잠금 단말기(CombatSecretTerminal) 하나가 필요합니다.");
+            }
             if (template.EncounterCount != 0 || template.allowAsStart) Error("비밀 공간은 적 구성과 일반 던전 시작 후보로 쓸 수 없습니다.");
             if (template.shape != DungeonRoomShape.Single || template.sizeClass != DungeonRoomSize.Small)
                 Error("비밀 공간은 단일 단위 칸의 작은 방이어야 합니다.");
-            if (mapSpawns.Count(item => item?.prefab != null && item.prefab.TryGetComponent<DungeonSecretProjection>(out _)) != 1)
-                Error("비밀 공간에는 암구호 투사기 하나가 필요합니다.");
             if (template.ResolvedBackdrop != DungeonBackdropMode.Wall || template.wallKit == DungeonWallKit.None)
                 Error("비밀 공간에는 정적 벽면 키트가 필요합니다.");
             if (box.width < 29 || box.height < 17) Error("비밀 공간 실내는 23×11칸 이상이어야 합니다.");

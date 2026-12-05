@@ -83,24 +83,28 @@ public static class DungeonRunBuilder
         int count = data.waves != null ? data.waves.Length : 0;
         run.floors = new DungeonFloor[count];
         int firstDungeon = -1;
+        CombatSecretEventSO runSecret = null;
         for (int i = 0; i < count; i++)
         {
             var wave = data.waves[i];
             if (wave == null || wave.flowMode != WaveFlowMode.Dungeon) continue;
             yield return null;
             var settings = wave.dungeon ?? new DungeonWaveSettings();
+            if (settings.secretEvent != null) runSecret = settings.secretEvent;
+            bool reserveBossLeftWall = runSecret != null && i > 0 && settings.includeBossRoom;
             int seed = settings.seed != 0 ? settings.seed : Mix(runSeed, i);
-            if (!DungeonGenerator.TryGenerate(settings, seed, out var layout, out var error))
+            if (!DungeonGenerator.TryGenerate(settings, seed, out var layout, out var error, reserveBossLeftWall))
             {
                 Debug.LogError($"[DungeonRunBuilder] {source.name} Wave {i + 1} 던전 생성 실패 — 원본 그대로(기본 진행) 진행합니다.\n{error}", source);
                 continue;
             }
             if (!string.IsNullOrEmpty(error)) Debug.LogWarning($"[DungeonRunBuilder] {source.name} Wave {i + 1}: {error}", source);
-            var floor = BuildFloor(data, i, settings, layout);
+            var floor = BuildFloor(data, i, settings, layout, runSecret);
             run.floors[i] = floor;
             if (settings.encounterMode == DungeonEncounterMode.Dynamic && settings.encounterRules == null)
                 Debug.LogWarning($"[DungeonRunBuilder] {source.name} Wave {i + 1}: 적 구성 방식이 Dynamic이지만 적 생성 규칙(encounterRules)이 비어 있어 손 배치 구성(Authored)으로 진행합니다.", source);
             if (floor.Dynamic) HintDynamic(run, floor.EncounterRules);
+            if (settings.secretEvent != null) HintSecretAmbush(run, settings.secretEvent);
             if (firstDungeon < 0) firstDungeon = i;
             ApplyFloor(data, wave, floor, i);
         }
@@ -183,7 +187,7 @@ public static class DungeonRunBuilder
         wave.terrainEvents = Array.Empty<WaveTerrainEvent>();
     }
 
-    private static DungeonFloor BuildFloor(WaveDataSO data, int index, DungeonWaveSettings settings, DungeonLayout layout)
+    private static DungeonFloor BuildFloor(WaveDataSO data, int index, DungeonWaveSettings settings, DungeonLayout layout, CombatSecretEventSO runSecret)
     {
         var rules = DungeonRulesSO.Default;
         var floor = new DungeonFloor
@@ -384,14 +388,27 @@ public static class DungeonRunBuilder
                 host.props[secret.WallPropIndex] = new WaveSpawnInfo
                 {
                     prefab = settings.secretEvent.breakableWall.gameObject,
-                    spawnPosition = secret.HostFace + new Vector2(-secret.Direction * .13f, 1.5f),
+                    spawnPosition = secret.HostFace + new Vector2(-secret.Direction * .04f, 1.5f),
                     rotationSteps = secret.Direction < 0 ? 2 : 0,
                     isRequiredToClear = false,
                 };
                 host.secret = secret;
             }
         }
+        if (!settings.UsesServerDefense && runSecret != null && index > 0 && layout.bossRoom >= 0)
+            floor.bossSecret = DungeonSecretRoom.BuildBossGateChamber(floor, runSecret, template => StyleMap(template, data));
         return floor;
+    }
+
+    private static void HintSecretAmbush(DungeonRun run, CombatSecretEventSO secret)
+    {
+        if (run == null || secret == null) return;
+        if (secret.fencer != null) run.HintPrewarm(secret.fencer.gameObject, 4);
+        if (secret.skyFencer != null) run.HintPrewarm(secret.skyFencer.gameObject, 2);
+        if (secret.jumper != null) run.HintPrewarm(secret.jumper.gameObject, 2);
+        if (secret.roller != null) run.HintPrewarm(secret.roller.gameObject, 2);
+        if (secret.bulwark != null) run.HintPrewarm(secret.bulwark.gameObject, 1);
+        if (secret.heavyFencer != null) run.HintPrewarm(secret.heavyFencer.gameObject, 1);
     }
 
     // 방 하나의 실행 데이터 좌표(셀·실내·시작점·출입구·Prop·텔레포트·목표·출구/도착 자리·생성 구역·적 구성)를 offset만큼 옮긴다.

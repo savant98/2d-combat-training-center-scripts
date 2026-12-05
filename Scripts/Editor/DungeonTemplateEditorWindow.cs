@@ -384,6 +384,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
                 foreach (var entry in settings.templates ?? Array.Empty<DungeonTemplateEntry>()) Add(entry?.template);
                 if (settings.includeBossRoom) Add(settings.bossRoom);
                 foreach (var secret in settings.secretEvent?.rooms ?? Array.Empty<DungeonRoomTemplateSO>()) Add(secret);
+                Add(settings.secretEvent?.gateRoom);
                 foreach (var start in settings.startTemplates ?? new List<DungeonRoomTemplateSO>()) Add(start);
             }
         }

@@ -1,6 +1,7 @@
 using System.Linq;
 using Unity.Cinemachine;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.Tilemaps;
 
 // 원본 가상 카메라 설정을 유지하고 최종 출력과 하단 마감에만 공통 규칙을 적용한다.
@@ -67,13 +68,35 @@ public sealed class RoomViewRules : MonoBehaviour
     {
         if(room == null || RoomManager.Instance == null || RoomManager.Instance.CurrentRoom != room || brain.OutputCamera == null) return;
         CurrentBounds=ResolveBounds(brain);
-        if(CurrentBounds == null) return;
+        if(CurrentBounds == null)
+        {
+            SyncOverlayCameras(brain.OutputCamera);
+            return;
+        }
         // Player 프레이밍은 각 VCam의 PlayerCameraFraming 확장이 Cinemachine 계산 안에서 이미 적용했다. 여기서는 최종 출력만 경계 안으로 제한한다.
         Constrain(brain.OutputCamera,CurrentBounds);
+        // 보스 결투 줌(BossDuelFraming)이나 방 비율 축소(Constrain)로 Main Camera의 직교 크기가 바뀔 때
+        // 오버레이 UICamera도 같은 직교 크기로 맞춰 World Space UI(크레인 상호작용 버튼 등)가 어긋나지 않게 한다.
+        SyncOverlayCameras(brain.OutputCamera);
         // 방에 속하지 않은 카메라 범위(각개 전투 엘리베이터의 이동 카메라처럼 방 밖에 둔 가상 카메라의 Confiner)에는 바닥 그림자를 옮기지 않는다.
         // 옮기면 방 내용의 그림자가 그 범위 개체의 자식이 되어, 방이 꺼진 뒤에도 남아 보이고 다른 방으로 함께 끌려간다.
         if(CurrentBounds.transform.IsChildOf(transform)) ApplyBlinder(CurrentBounds);
         ApplyTerrainOutlines();
+    }
+
+    private static void SyncOverlayCameras(Camera mainCamera)
+    {
+        if (mainCamera == null || !mainCamera.orthographic) return;
+        var additional = mainCamera.GetUniversalAdditionalCameraData();
+        var stack = additional != null ? additional.cameraStack : null;
+        if (stack == null) return;
+        float ortho = mainCamera.orthographicSize;
+        for (int i = 0; i < stack.Count; i++)
+        {
+            var overlay = stack[i];
+            if (overlay != null && overlay.orthographic && !Mathf.Approximately(overlay.orthographicSize, ortho))
+                overlay.orthographicSize = ortho;
+        }
     }
 
     // Collider.bounds는 물리 동기화보다 늦을 수 있어 현재 Transform·offset·size로 계산한다.

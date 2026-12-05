@@ -2,6 +2,16 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using System.Collections;
 
+/// <summary>
+/// 기본 Mask·레이저 등장 연출 대신 보스 전용 등장 연출(예: Pioneer 땅속 솟구침)을 수행하는 컴포넌트 인터페이스입니다.
+/// </summary>
+public interface IEnemyCustomSpawn
+{
+    IEnumerator PlayCustomSpawn();
+    void ResetCustomSpawn();
+    void CompleteCustomSpawnInstantly();
+}
+
 public class EnemySpawnController : MonoBehaviour
 {
     [Header("Feedback")]
@@ -47,6 +57,18 @@ public class EnemySpawnController : MonoBehaviour
     // 같은 자리에 함께 생성된 다른 적의 Mask가 아직 드러나지 않은 이 적의 Sprite를 미리 보여 주지 않게 한다.
     // 평소 그리기 순서를 바꾸지 않도록 연출이 끝나면 끈다.
     private SortingGroup revealSortingGroup;
+    private IEnemyCustomSpawn customSpawn;
+    private bool customSpawnResolved;
+
+    private IEnemyCustomSpawn ResolveCustomSpawn()
+    {
+        if (!customSpawnResolved)
+        {
+            customSpawnResolved = true;
+            customSpawn = GetComponent<IEnemyCustomSpawn>();
+        }
+        return customSpawn;
+    }
 
     private void Awake()
     {
@@ -106,6 +128,7 @@ public class EnemySpawnController : MonoBehaviour
                 if (maskOffSprites[i] != null) maskOffSprites[i].maskInteraction = initialMaskInteractions[i];
         if (maskLine != null) maskLine.maskInteraction = initialLineMaskInteraction;
         SetRevealIsolation(false);
+        ResolveCustomSpawn()?.ResetCustomSpawn();
     }
 
 
@@ -121,6 +144,12 @@ public class EnemySpawnController : MonoBehaviour
     public void CompleteRevealInstantly()
     {
         StopRevealLoopSound();
+        var custom = ResolveCustomSpawn();
+        if (custom != null)
+        {
+            custom.CompleteCustomSpawnInstantly();
+            return;
+        }
         if (animationOnly) return;
         if (laserLine != null) laserLine.SetActive(false);
         if (laserParticle != null) laserParticle.SetActive(false);
@@ -134,6 +163,7 @@ public class EnemySpawnController : MonoBehaviour
         else if (revealMask != null) revealMask.enabled = true;
         if (maskLine != null) maskLine.maskInteraction = SpriteMaskInteraction.None;
         SetRevealIsolation(false);
+        ResolveCustomSpawn()?.ResetCustomSpawn();
     }
 
     public IEnumerator PlaySpawnSequence()
@@ -143,6 +173,13 @@ public class EnemySpawnController : MonoBehaviour
         StopBossMusic();
         if (SoundManager.Instance != null && HasDedicatedBossMusic)
             bossBgmPlaybackId = SoundManager.Instance.PlayBGMWithPrelude(bossBgmPrelude, bossBgmLoop, bossBgmLoopStart, bossBgmVolume, bossBgmLoopOffset);
+
+        var custom = ResolveCustomSpawn();
+        if (custom != null)
+        {
+            yield return custom.PlayCustomSpawn();
+            yield break;
+        }
 
         if (animationOnly)
         {

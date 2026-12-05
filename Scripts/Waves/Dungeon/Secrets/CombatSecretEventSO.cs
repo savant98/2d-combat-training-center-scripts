@@ -8,18 +8,43 @@ public sealed class CombatSecretEventSO : ScriptableObject
     public const string PioneerClearedEvent = "CombatSecret.PioneerCleared";
 
     public DungeonRoomTemplateSO[] rooms;
+    public DungeonRoomTemplateSO gateRoom;
     public DestructibleProp breakableWall;
     public DungeonSecretProjection projection;
+    public CombatSecretTerminal lockTerminal;
+    public CombatSecretBarrier exitBarrier;
     public CombatSecretGate gate;
     public CombatSecretKeypad keypad;
     public CombatSecretShaft shaft;
     public FieldElevatorCar wornCar;
     public FieldElevatorCar returnCar;
     public GameObject lobbyLiftModel;
+    public GameObject arenaReturnLiftModel;
+    public GameObject nextWingPreviewModel;
     public WaveDataSO pioneerArena;
     public EnemyController stomper;
     public Vector2 pioneerLiftPosition = new(26f, 0f);
     public FeedbackDataSO landingFeedback;
+
+    [Header("비밀방 습격 적")]
+    public EnemyController fencer;
+    public EnemyController skyFencer;
+    public EnemyController jumper;
+    public EnemyController roller;
+    public EnemyController bulwark;
+    public EnemyController heavyFencer;
+
+    [Header("비밀방·잠긴문·승강기 효과음")]
+    public SoundOptions alarmBurstSound;
+    public SoundOptions alarmLoopSound;
+    public SoundOptions unlockSound;
+    public SoundOptions boltSound;
+    public SoundOptions sealSound;
+    public SoundOptions openSound;
+    public SoundOptions spinUpSound;
+    public SoundOptions motorLoopSound;
+    public SoundOptions railTickSound;
+    public FeedbackDataSO alarmFeedback;
 
     public static Color32 Color(int slot) => slot switch
     {
@@ -29,6 +54,10 @@ public sealed class CombatSecretEventSO : ScriptableObject
         3 => new Color32(20, 23, 29, 255),
         _ => new Color32(242, 248, 252, 255),
     };
+
+    public static Color32 SlotBackingColor(int slot) => slot == 3
+        ? new Color32(214, 234, 242, 238)
+        : new Color32(9, 20, 29, 224);
 
     public static string ColorName(int slot) => slot switch
     {

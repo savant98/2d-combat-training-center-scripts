@@ -83,6 +83,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     private Vector2 entry;
     private RectInt frame, inner, hidden;
     private float shaftMin, shaftMax;
+    private bool shaftAbove;
     private bool shaded, armed, retiring;
     private float opacity = 1f;
     // 그리는 그림(시작 방 벽의 셀 스타일·셀 Prefab에서 고른다)
@@ -126,7 +127,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     /// 지금 지형(시작 방)의 바깥을 채운다. entryWorld는 케이지가 올라오는 축(입장 지점, 월드)이다. 그린 칸이 있으면 true.
     /// 이후 지형의 테두리·음영·켜진 칸이 바뀌면 LateUpdate가 다시 그린다(Retire·Clear 전까지).
     /// </summary>
-    public bool Build(WaveCellTerrain target, Vector2 entryWorld)
+    public bool Build(WaveCellTerrain target, Vector2 entryWorld, bool shaftAboveCeiling = false)
     {
         Ensure();
         RemovedFrame = -1;
@@ -134,6 +135,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
         removed.Clear();
         terrain = target;
         entry = entryWorld;
+        shaftAbove = shaftAboveCeiling;
         armed = terrain != null;
         return Redraw();
     }
@@ -348,7 +350,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     // 그래서 채움은 방 벽과 이음매 없이 이어지는 안쪽 강판으로 그려지고, 갱도 쪽만 가장자리 그림이 된다.
     private bool IsConnected(Vector2Int cell) => !IsShaft(cell) && (!frame.Contains(cell) || solids.Contains(cell));
 
-    private bool IsShaft(Vector2Int cell) => cell.y < frame.yMin && cell.x >= shaftMin && cell.x < shaftMax;
+    private bool IsShaft(Vector2Int cell) => (shaftAbove ? cell.y >= frame.yMax : cell.y < frame.yMin) && cell.x >= shaftMin && cell.x < shaftMax;
 
     private float CornerBrightness(Vector2Int cell)
         => Mathf.Max(Mathf.Max(BrightnessAt(new Vector2(cell.x, cell.y)), BrightnessAt(new Vector2(cell.x + 1, cell.y))),
@@ -377,7 +379,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     private float EdgeBrightness(float x, float y)
     {
         if (!shaded) return 1f;
-        if (y > frame.yMin) return 0f;
+        if (shaftAbove ? y < frame.yMax : y > frame.yMin) return 0f;
         float outside = Mathf.Max(inner.xMin - x, x - inner.xMax);
         return 1f - Mathf.Clamp01(outside / WaveRoomFloorShade.GradientRows);
     }
@@ -386,7 +388,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     private float ShaftFactor(Vector2 point)
     {
         float dx = Mathf.Max(0f, Mathf.Max(shaftMin - point.x, point.x - shaftMax));
-        float dy = Mathf.Max(0f, point.y - frame.yMin);
+        float dy = shaftAbove ? Mathf.Max(0f, frame.yMax - point.y) : Mathf.Max(0f, point.y - frame.yMin);
         return Mathf.Lerp(ShaftShadow, 1f, Smooth(Mathf.Sqrt(dx * dx + dy * dy) / ShaftShadowCells));
     }
 

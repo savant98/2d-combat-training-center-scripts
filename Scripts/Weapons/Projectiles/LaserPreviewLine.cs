@@ -37,6 +37,10 @@ public class LaserPreviewLine : WorldEntityBase
     private float width;
     private LayerMask blockMask;
     private bool activePreview;
+    private float castRadiusOverride = -1f;
+    private float baseEmissionOverride = -1f;
+    private float flashEmissionOverride = -1f;
+    private float appearDurationOverride = -1f;
 
     private static readonly int ScrollOffsetID = Shader.PropertyToID("_ScrollOffset");
     private static readonly int EmissionColorID = Shader.PropertyToID("_EmissionColor");
@@ -102,6 +106,7 @@ public class LaserPreviewLine : WorldEntityBase
         }
         previewColor = color;
         PlayWidthTween(width);
+        RefreshLine();
 
         StopLifeRoutine();
 
@@ -109,6 +114,19 @@ public class LaserPreviewLine : WorldEntityBase
             return;
 
         lifeRoutine = StartCoroutine(CoReturnAfter(duration));
+    }
+
+    public void SetCastRadiusOverride(float radius)
+    {
+        castRadiusOverride = radius;
+        if (activePreview) RefreshLine();
+    }
+
+    public void SetEmissionOverride(float baseIntensity, float flashIntensity, float appearOverride = -1f)
+    {
+        baseEmissionOverride = baseIntensity;
+        flashEmissionOverride = flashIntensity;
+        appearDurationOverride = appearOverride;
     }
     private void StopLifeRoutine()
     {
@@ -130,7 +148,22 @@ public class LaserPreviewLine : WorldEntityBase
     {
         widthTween?.Kill();
 
-        float currentWidth = 0f;
+        float duration = appearDurationOverride >= 0f ? appearDurationOverride : appearDuration;
+        float currentWidth = appearDurationOverride >= 0f ? targetWidth * 0.4f : 0f;
+        if (lineRenderer != null)
+        {
+            lineRenderer.startWidth = currentWidth;
+            lineRenderer.endWidth = currentWidth;
+        }
+        if (duration <= 0.001f)
+        {
+            if (lineRenderer != null)
+            {
+                lineRenderer.startWidth = targetWidth;
+                lineRenderer.endWidth = targetWidth;
+            }
+            return;
+        }
 
         widthTween = DOTween.To(
             () => currentWidth,
@@ -145,7 +178,7 @@ public class LaserPreviewLine : WorldEntityBase
                 }
             },
             targetWidth,
-            appearDuration
+            duration
         ).SetEase(Ease.OutCubic);
     }
 
@@ -171,17 +204,20 @@ public class LaserPreviewLine : WorldEntityBase
 
         Color emissionColor;
 
+        float baseInt = baseEmissionOverride > 0f ? baseEmissionOverride : baseEmissionIntensity;
+        float flashInt = flashEmissionOverride > 0f ? flashEmissionOverride : flashEmissionIntensity;
+
         if (remainingTime > flashLeadTime)
         {
-            emissionColor = previewColor * baseEmissionIntensity;
+            emissionColor = previewColor * baseInt;
         }
         else
         {
             bool isWhite = Mathf.FloorToInt(Time.time * blinkSpeed) % 2 == 0;
 
             emissionColor = isWhite
-                ? flashColor * flashEmissionIntensity
-                : previewColor * baseEmissionIntensity;
+                ? flashColor * flashInt
+                : previewColor * baseInt;
         }
 
         lineMaterial.SetColor(EmissionColorID, emissionColor);
@@ -205,14 +241,17 @@ public class LaserPreviewLine : WorldEntityBase
         if (lineRenderer == null)
             return;
 
-        RaycastHit2D hit = LaserLineUtility.GetBlockHit(
-            origin,
-            direction,
-            length,
-            width * 0.5f,
-            blockMask);
+        float castRadius = castRadiusOverride >= 0f ? castRadiusOverride : width * 0.5f;
+        RaycastHit2D hit = blockMask.value != 0
+            ? LaserLineUtility.GetBlockHit(
+                origin,
+                direction,
+                length,
+                castRadius,
+                blockMask)
+            : default;
 
-        float distance = hit.collider != null ? hit.distance + width * 0.5f : length;
+        float distance = hit.collider != null ? hit.distance + castRadius : length;
         Vector2 endPoint = origin + direction * distance;
 
         UpdateWarningLoopSoundPosition(endPoint);
@@ -296,6 +335,10 @@ public class LaserPreviewLine : WorldEntityBase
         direction = Vector2.right;
         length = 0f;
         width = 0.01f;
+        castRadiusOverride = -1f;
+        baseEmissionOverride = -1f;
+        flashEmissionOverride = -1f;
+        appearDurationOverride = -1f;
 
         if (lineRenderer != null)
         {

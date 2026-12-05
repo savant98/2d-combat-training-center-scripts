@@ -114,6 +114,8 @@ public sealed class DungeonFloor
     public DungeonLayout layout;
     public DungeonRoomData[] rooms = System.Array.Empty<DungeonRoomData>();
     public DungeonSecretRoom[] secrets = System.Array.Empty<DungeonSecretRoom>();
+    /// <summary>Stomper 보스 방 왼쪽 비밀 통로 너머의 잠긴 문 전용 방(Wave 2 전용).</summary>
+    public DungeonSecretRoom bossSecret;
     public DungeonPassageEffectSO passage;
     /// <summary>이 던전의 목표 모듈(설정의 objective, 클리어 조건이 Objective일 때만). 없으면 null.</summary>
     public DungeonObjectiveSO objective;
@@ -191,6 +193,12 @@ public sealed class DungeonRun
                 foreach (var cell in room.cells) yield return cell;
             foreach (var secret in floor.secrets)
                 foreach (var cell in secret.Chamber.cells) yield return cell;
+            if (floor.bossSecret != null)
+            {
+                foreach (var cell in floor.bossSecret.Chamber.cells) yield return cell;
+                if (floor.bossSecret.HatchOpenCells != null)
+                    foreach (var cell in floor.bossSecret.HatchOpenCells) yield return cell;
+            }
         }
     }
 

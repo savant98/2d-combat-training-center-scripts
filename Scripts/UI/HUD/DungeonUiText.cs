@@ -52,7 +52,8 @@ public static class DungeonUiText
         "모든압열림" +
         "원콘솔게틀링저류탄막생성복마스조사종좌릭환당공교체" +
         "층" +
-        "나박보본습임프";
+        "나박보본습임프" +
+        "암호안";
 
     /// <summary>공백을 여백 태그로 바꾼다(공백이 없으면 같은 문자열을 그대로 돌려준다 — 할당 없음).</summary>
     public static string Static(string text)

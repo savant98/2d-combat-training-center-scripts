@@ -18,13 +18,21 @@ public sealed class DungeonSecretRoom
     public DungeonRoomData Chamber { get; private set; }
     public DungeonRoomDetail MapDetail { get; private set; }
     public WaveMapCell[] OpenCells { get; private set; }
+    public WaveMapCell[] HatchOpenCells { get; private set; }
     public Vector2 ChamberFace { get; private set; }
     public Vector2 ProjectionPosition { get; private set; }
+    public Vector2 TerminalPosition { get; private set; }
+    public Vector2 GatePosition { get; private set; }
+    public bool IsBossGateChamber { get; private set; }
     public Vector2 HostFace => new(Opening.wallFaceX, Opening.floorY);
     public int Direction => Opening.side == DungeonDoorSide.Right ? 1 : -1;
+    public int ChamberDirection => IsBossGateChamber ? 1 : -1;
     public bool WallBroken { get; set; }
     public bool Visited { get; set; }
-    public Vector2 ToChamber => ChamberFace + new Vector2(2f, .755f);
+    public bool Solved { get; set; }
+    public bool AmbushActive { get; set; }
+    public int EncounterOrder { get; set; } = -1;
+    public Vector2 ToChamber => ChamberFace + new Vector2(-ChamberDirection * 2f, .755f);
     public Vector2 ToHost => HostFace + new Vector2(-Direction * 2f, .755f);
 
     private struct Candidate
@@ -131,8 +139,10 @@ public sealed class DungeonSecretRoom
             || !template.TryReadDoors(doors, out _) || doors.Count != 1 || doors[0].side != DungeonDoorSide.Left)
             return false;
         var socket = doors[0];
-        var projection = template.MapLayer.spawnObjects.FirstOrDefault(item => item?.prefab != null && item.prefab.TryGetComponent<DungeonSecretProjection>(out _));
+        var objects = template.MapLayer.spawnObjects ?? Array.Empty<WaveSpawnInfo>();
+        var projection = objects.FirstOrDefault(item => item?.prefab != null && item.prefab.TryGetComponent<DungeonSecretProjection>(out _));
         if (projection == null) return false;
+        var terminal = objects.FirstOrDefault(item => item?.prefab != null && item.prefab.TryGetComponent<CombatSecretTerminal>(out _));
         var chamberCells = template.MapCells.Where(c => !socket.carve.Contains(c.position)).Select(c =>
         {
             c.position += ChamberOffset;
@@ -163,6 +173,9 @@ public sealed class DungeonSecretRoom
                 if (reserved.Add(mapUnit)) break;
             }
         }
+        Vector2 terminalPos = terminal != null
+            ? terminal.spawnPosition + ChamberOffset
+            : new Vector2(chamber.interior.center.x, chamber.interior.yMin);
         secret = new DungeonSecretRoom
         {
             HostId = candidate.room.Id,
@@ -174,6 +187,7 @@ public sealed class DungeonSecretRoom
             Chamber = chamber,
             ChamberFace = new Vector2(socket.wallFaceX, socket.floorY) + ChamberOffset,
             ProjectionPosition = projection.spawnPosition + ChamberOffset,
+            TerminalPosition = terminalPos,
             OpenCells = candidate.room.cells.Where(c => !candidate.socket.carve.Contains(c.position)).Concat(chamberCells).ToArray(),
         };
         secret.MapDetail = new DungeonRoomDetail
@@ -187,5 +201,188 @@ public sealed class DungeonSecretRoom
             points = Array.Empty<DungeonRoomDetailPoint>(),
         };
         return true;
+    }
+
+    /// <summary>
+    /// Wave 2 Stomper 보스 방 왼쪽 벽 너머의 잠긴 문 전용 방을 구성한다.
+    /// 보스 방 왼쪽 벽이 이미 다른 방과 연결되어 있지 않아야 하며, 오른쪽 출입구를 가진 비밀 방 템플릿(gateRoom)을 사용한다.
+    /// </summary>
+    internal static DungeonSecretRoom BuildBossGateChamber(DungeonFloor floor, CombatSecretEventSO asset, Func<DungeonRoomTemplateSO, int[]> styles)
+    {
+        if (floor == null || asset == null || asset.gateRoom == null || asset.breakableWall == null || asset.gate == null)
+            return null;
+        var boss = floor.layout != null ? floor.Room(floor.layout.bossRoom) : null;
+        if (boss == null) return null;
+
+        // 보스 방의 연결되지 않은 왼쪽 출입구 자리(또는 왼쪽 벽 바닥 구간)를 찾는다.
+        DungeonDoorSocket hostSocket = default;
+        bool foundSocket = false;
+        foreach (var door in boss.doors)
+        {
+            if (door == null || door.Connected || door.info.side != DungeonDoorSide.Left) continue;
+            hostSocket = door.info;
+            foundSocket = true;
+            break;
+        }
+        if (!foundSocket)
+        {
+            int face = Mathf.RoundToInt(boss.interior.xMin);
+            int floorY = Mathf.RoundToInt(boss.interior.yMin);
+            bool blockedByDoor = boss.doors.Any(d => d != null && d.Connected && d.info.side == DungeonDoorSide.Left);
+            if (blockedByDoor)
+            {
+                Debug.LogWarning("[DungeonSecretRoom] 보스 방 왼쪽 벽이 이미 다른 방과 연결되어 잠긴 문 비밀 방을 붙이지 못했습니다.", asset);
+                return null;
+            }
+            hostSocket = new DungeonDoorSocket
+            {
+                side = DungeonDoorSide.Left,
+                unit = Vector2Int.zero,
+                wallFaceX = face,
+                floorY = floorY,
+                carve = new RectInt(face - DungeonDoor.Depth, floorY, DungeonDoor.Depth, DungeonDoor.Height),
+            };
+        }
+
+        var template = asset.gateRoom;
+        var doors = new List<DungeonDoorSocket>();
+        if (template.role != DungeonRoomRole.Secret || !template.TryGetCellBounds(out var box)
+            || !template.TryReadDoors(doors, out _) || doors.Count != 1 || doors[0].side != DungeonDoorSide.Right)
+            return null;
+
+        var chamberSocket = doors[0];
+        var styleMap = styles(template);
+        var chamberCells = template.MapCells.Where(c => !chamberSocket.carve.Contains(c.position)).Select(c =>
+        {
+            c.position += ChamberOffset;
+            c.style = c.style >= 0 && c.style < styleMap.Length ? styleMap[c.style] : 0;
+            c.group = 0;
+            return c;
+        }).ToArray();
+
+        int margin = DungeonRoomTemplateSO.WallThickness;
+        int id = floor.rooms.Length + CombatSecretEventSO.RoomCount;
+        var chamber = new DungeonRoomData
+        {
+            node = new DungeonRoomNode { id = id, template = template, kind = DungeonRoomKind.Secret },
+            cells = chamberCells,
+            interior = new Rect(box.xMin + margin, box.yMin + margin + ChamberOffset.y,
+                box.width - margin * 2, box.height - margin * 2),
+            backdrop = template.ResolvedBackdrop,
+            wallKit = template.wallKit,
+        };
+
+        var objects = template.MapLayer?.spawnObjects ?? Array.Empty<WaveSpawnInfo>();
+        var gateItem = objects.FirstOrDefault(item => item?.prefab != null && item.prefab.TryGetComponent<CombatSecretGate>(out _));
+        Vector2 gatePosition = gateItem != null
+            ? gateItem.spawnPosition + ChamberOffset
+            : new Vector2(chamber.interior.center.x, chamber.interior.yMin);
+
+        var hostUnit = boss.node.gridOrigin + hostSocket.unit;
+        var baseOpen = boss.cells.Where(c => !hostSocket.carve.Contains(c.position)).Concat(chamberCells).ToArray();
+        var hatchOpen = BuildHatchOpenCells(boss, hostSocket, chamberCells, gatePosition, styleMap);
+        var secret = new DungeonSecretRoom
+        {
+            HostId = boss.Id,
+            HostUnit = hostUnit,
+            MapUnit = hostUnit + Vector2Int.left,
+            ColorSlot = -1,
+            Digit = -1,
+            Opening = hostSocket,
+            Chamber = chamber,
+            ChamberFace = new Vector2(chamberSocket.wallFaceX, chamberSocket.floorY) + ChamberOffset,
+            GatePosition = gatePosition,
+            IsBossGateChamber = true,
+            Solved = true,
+            OpenCells = baseOpen,
+            HatchOpenCells = hatchOpen,
+        };
+        secret.MapDetail = new DungeonRoomDetail
+        {
+            id = id,
+            cells = chamber.cells,
+            interior = chamber.interior,
+            cellBounds = new RectInt(box.position + ChamberOffset, box.size),
+            doors = new[]
+            {
+                new DungeonRoomDetailDoor
+                {
+                    local = secret.ChamberFace + Vector2.up * 1.5f,
+                    side = DungeonDoorSide.Right,
+                    socket = 0,
+                    toRoom = boss.Id,
+                },
+            },
+            points = Array.Empty<DungeonRoomDetailPoint>(),
+        };
+        return secret;
+    }
+
+    // 잠금해제장치의 바닥 해치가 열릴 때 중앙 바닥 6칸(폭 6, 깊이 3)을 파내고 아래로 이어지는 수직 추락 갱도 벽을 붙인다.
+    private static WaveMapCell[] BuildHatchOpenCells(DungeonRoomData boss, DungeonDoorSocket hostSocket,
+        WaveMapCell[] chamberCells, Vector2 gatePosition, int[] styleMap)
+    {
+        int centerX = Mathf.RoundToInt(gatePosition.x);
+        int floorY = Mathf.RoundToInt(gatePosition.y);
+        int holeMinX = centerX - 3;
+        int holeMaxX = centerX + 2; // 6칸: centerX-3 .. centerX+2
+        int wallStyle = styleMap != null && styleMap.Length > 0 ? styleMap[0] : 0;
+
+        var list = new List<WaveMapCell>(boss.cells.Length + chamberCells.Length + 64);
+        foreach (var c in boss.cells)
+            if (!hostSocket.carve.Contains(c.position)) list.Add(c);
+
+        var occupied = new HashSet<Vector2Int>();
+        foreach (var c in chamberCells)
+        {
+            if (c.position.x >= holeMinX && c.position.x <= holeMaxX
+                && c.position.y < floorY && c.position.y >= floorY - DungeonRoomTemplateSO.WallThickness)
+                continue;
+            list.Add(c);
+            occupied.Add(c.position);
+        }
+
+        // 바닥 아래 수직 추락 갱도 양옆 전체(방 좌·우 끝까지)를 단단한 벽 덩어리로 채우고 최하단에 마감 캡을 둔다.
+        // 1) 갱도 좌·우가 빈 공간으로 남지 않아 방 바닥 아래 흰색 외곽선·배경 노출이 완전히 사라지고,
+        // 2) WaveRoomFloorShade가 통로 양옆 전체를 자연스럽게 검정 블라인더로 덮어 낙하 통로에만 시선이 집중되며,
+        // 3) 실제 1.5초 물리 낙하(~32칸)가 절대 닿지 않는 깊이(52칸 아래) 마감 바닥으로 닫힌 연결 공간을 유지한다.
+        int minChamberX = int.MaxValue;
+        int maxChamberX = int.MinValue;
+        foreach (var c in chamberCells)
+        {
+            if (c.position.x < minChamberX) minChamberX = c.position.x;
+            if (c.position.x > maxChamberX) maxChamberX = c.position.x;
+        }
+        int leftFillMin = Mathf.Min(minChamberX, holeMinX - DungeonRoomTemplateSO.WallThickness);
+        int rightFillMax = Mathf.Max(maxChamberX, holeMaxX + DungeonRoomTemplateSO.WallThickness);
+
+        int chuteTop = floorY - DungeonRoomTemplateSO.WallThickness - 1;
+        int chuteBottom = chuteTop - 48;
+        int capBottom = chuteBottom - DungeonRoomTemplateSO.WallThickness;
+        for (int y = chuteBottom; y <= floorY - 1; y++)
+        {
+            for (int x = leftFillMin; x < holeMinX; x++)
+            {
+                var left = new Vector2Int(x, y);
+                if (occupied.Add(left))
+                    list.Add(new WaveMapCell { position = left, kind = WaveCellKind.Platform, group = 0, style = wallStyle });
+            }
+            for (int x = holeMaxX + 1; x <= rightFillMax; x++)
+            {
+                var right = new Vector2Int(x, y);
+                if (occupied.Add(right))
+                    list.Add(new WaveMapCell { position = right, kind = WaveCellKind.Platform, group = 0, style = wallStyle });
+            }
+        }
+        for (int y = capBottom; y < chuteBottom; y++)
+        {
+            for (int x = leftFillMin; x <= rightFillMax; x++)
+            {
+                var cap = new Vector2Int(x, y);
+                if (occupied.Add(cap))
+                    list.Add(new WaveMapCell { position = cap, kind = WaveCellKind.Platform, group = 0, style = wallStyle });
+            }
+        }
+        return list.ToArray();
     }
 }

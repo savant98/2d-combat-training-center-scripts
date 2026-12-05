@@ -235,6 +235,15 @@ public sealed class PioneerDrillThrustAbility : AiAbility
             float nearFace = StructurePoint.x - facing * structure.Size.x * .5f;
             if ((tip.x - nearFace) * facing >= 0f) BeginGrind(tip, nearFace, facing);
         }
+        // 드릴 찌르기 범위 안에 2페이즈 낙하 스크랩 플랫폼이 있으면 함께 파쇄해 파편을 비산시킨다.
+        if (PioneerFallingScrapPlatform.ActivePiles.Count > 0)
+        {
+            Vector2 hinge = rig.HingeWorld;
+            var center = (hinge + tip) * 0.5f;
+            var sweep = new Bounds(new Vector3(center.x, center.y, 0f),
+                new Vector3(Mathf.Abs(tip.x - hinge.x) + 1.2f, Mathf.Max(2.6f, settings.thrustHitHeight), 2f));
+            PioneerFallingScrapPlatform.TryShatterInBounds(controller, sweep, new Vector2(facing * 18f, 0f));
+        }
         HitPlayers(tip);
     }
 
@@ -317,11 +326,13 @@ public sealed class PioneerDrillThrustAbility : AiAbility
         var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
         float rootX = transform.position.x, feetY = rig.FeetWorldY;
         int facing = controller.Facing >= 0 ? 1 : -1;
-        float baseX = target != null ? target.transform.position.x : center.x + facing * 6f;
+        float baseX = center.x;
+        if (target != null)
+            baseX = center.x + Mathf.Clamp(target.transform.position.x - center.x, -4.5f, 4.5f);
         var size = structure.Size;
         var terrain = LayerMask.GetMask("Platform");
         float g = settings.fragmentGravity;
-        // 꼭대기 높이: 바닥(StructurePoint) 기준, 덩어리 자리 위 천장 아래로 줄인다.
+        // 꼭대기 높이: 바닥(StructurePoint) 기준, 덩어리 자리 위 천장 아래로 줄인다(9차: 낮은 비산 각도로 X축 넓게 전개).
         float apexTop = StructurePoint.y + settings.fragmentApexHeight;
         var ceiling = controller.Motor.RaycastEnvironment(center, Vector2.up, settings.fragmentApexHeight + 2f);
         if (ceiling.collider != null) apexTop = Mathf.Min(apexTop, ceiling.point.y - .8f);
@@ -332,16 +343,17 @@ public sealed class PioneerDrillThrustAbility : AiAbility
             float away = x - rootX;
             if (Mathf.Abs(away) < settings.fragmentMinDistanceFromBody)
                 x = rootX + (Mathf.Abs(away) > .01f ? Mathf.Sign(away) : facing) * settings.fragmentMinDistanceFromBody;
-            float dir = Mathf.Sign(x - center.x);
+            float dir = Mathf.Abs(x - center.x) > 0.01f ? Mathf.Sign(x - center.x) : facing;
             var wall = controller.Motor.RaycastEnvironment(new Vector2(center.x, feetY + .5f), Vector2.right * dir, Mathf.Abs(x - center.x) + .01f);
-            if (wall.collider != null) x = wall.point.x - dir * Mathf.Max(.5f, settings.fragmentExplosionRadius * .5f);
+            if (wall.collider != null && wall.collider.GetComponentInParent<PioneerFallingScrapPlatform>() == null)
+                x = wall.point.x - dir * Mathf.Max(.5f, settings.fragmentExplosionRadius * .5f);
             var floor = controller.Motor.RaycastFloorBelow(new Vector2(x, feetY + 4f), 0f, 12f);
             var landing = new Vector2(x, floor.collider != null ? floor.point.y : feetY);
             lastTargets[i] = landing;
-            // 구조물 안에서 정해진 자리(가로 3줄 × 세로 2단)에서 나온다(전역 난수를 쓰지 않는다).
-            var origin = center + new Vector2(((i % 3) - 1) * size.x * .28f, ((i / 3) % 2 == 0 ? .2f : -.25f) * size.y);
-            // 파편마다 꼭대기를 조금씩 다르게(0·−0.8·−1.6칸) 해 한 덩어리로 겹쳐 날지 않게 한다.
-            float apex = Mathf.Max(origin.y + 1f, apexTop - .8f * ((i * 2) % 3));
+            // 구조물 안에서 정해진 자리(가로 4줄 × 세로 2단)에서 나온다(전역 난수를 쓰지 않는다).
+            var origin = center + new Vector2(((i % 4) - 1.5f) * size.x * .22f, ((i / 4) % 2 == 0 ? .18f : -.22f) * size.y);
+            // 파편마다 꼭대기를 조금씩 다르게(0·−0.55·−1.1칸) 해 한 덩어리로 겹쳐 날지 않게 한다.
+            float apex = Mathf.Max(origin.y + 0.8f, apexTop - .55f * ((i * 2) % 3));
             float vy = Mathf.Sqrt(2f * g * (apex - origin.y));
             float time = vy / g + Mathf.Sqrt(2f * Mathf.Max(.05f, apex - landing.y) / g);
             var velocity = new Vector2((landing.x - origin.x) / time, vy);

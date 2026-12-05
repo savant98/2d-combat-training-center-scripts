@@ -34,6 +34,9 @@ public class Room : MonoBehaviour
     private Material phaseWarningMaterial;
     private Vector3 currentSpawnPoint;
     private Coroutine waveCompleteRoutine;
+    private Transform landingFocus;
+
+    public bool IsHoldingLandingFocus => landingFocus != null && virtualCamera != null && virtualCamera.Follow == landingFocus;
     public void ReleaseContent()
     {
         if (waveManager != null)
@@ -120,8 +123,111 @@ public class Room : MonoBehaviour
         if (content == rootObject && rootObject.activeInHierarchy && RoomManager.Instance.CurrentRoom == this && !SuppressAutomaticWaves)
             waveManager.BeginWaves();
     }
+    /// <summary>
+    /// 착지·입장 연출 직후 Player로 바로 튀지 않도록 방 카메라를 고정 기준점에 잠시 머물게 한다.
+    /// 보스 등장 연출이 끝나면 Player 쪽으로 부드럽게 블렌드해 넘긴다.
+    /// </summary>
+    public void HoldArenaLandingFocus(Vector3 worldPos)
+    {
+        if (virtualCamera == null) return;
+        if (landingFocus == null)
+        {
+            landingFocus = new GameObject("ArenaLandingFocus").transform;
+            landingFocus.SetParent(transform, false);
+        }
+        landingFocus.position = new Vector3(worldPos.x, worldPos.y, 0f);
+        virtualCamera.Follow = landingFocus;
+    }
+
+    public void ReleaseLandingFocus()
+    {
+        if (landingFocus == null) return;
+        if (virtualCamera != null && virtualCamera.Follow == landingFocus
+            && GameManager.Instance != null && GameManager.Instance.Player != null)
+            virtualCamera.Follow = GameManager.Instance.Player.transform;
+        Destroy(landingFocus.gameObject);
+        landingFocus = null;
+    }
+
     public IEnumerator ActivateBossEntryCamera(Transform bossTr)
     {
+        var pioneerIntro = bossTr != null ? bossTr.GetComponent<PioneerSpawnIntro>() : null;
+        if (pioneerIntro != null && virtualCamera != null)
+        {
+            ResetBossEntryCameraInternal(releaseLanding: false);
+            uint pioneerVersion = bossEntryVersion;
+            UIManager.Instance.ShowWarningLine();
+            ownsBossWarning = true;
+
+            // 10차: Pioneer 등장 시에는 급격한 0.75배 줌 스냅·Player 포커스 튐을 피하고
+            // 아레나 착지 기준점 → 보스 등장 지점 → 보스 등장 완료 후 Player 순서로 부드럽게 블렌드한다.
+            if (landingFocus == null)
+            {
+                Vector3 currentPos = virtualCamera.transform.position;
+                HoldArenaLandingFocus(new Vector3(currentPos.x, currentPos.y, 0f));
+            }
+            else
+            {
+                virtualCamera.Follow = landingFocus;
+            }
+            SetCameraSize(defaultOrthographicSize);
+
+            Vector3 startFocusPos = landingFocus.position;
+            float waited = 0f;
+            const float glideToBossTime = 0.70f;
+            const float minWait = 1.20f;
+            const float maxWait = 6.50f;
+            while (waited < maxWait && pioneerVersion == bossEntryVersion)
+            {
+                if (bossTr == null || !bossTr.gameObject.activeInHierarchy || RoomManager.Instance.CurrentRoom != this)
+                    break;
+                Vector3 bossAim = new Vector3(bossTr.position.x, bossTr.position.y + 2.2f, 0f);
+                float t = Mathf.Clamp01(waited / glideToBossTime);
+                float ease = t * t * (3f - 2f * t);
+                if (landingFocus != null) landingFocus.position = Vector3.Lerp(startFocusPos, bossAim, ease);
+
+                bool introFinished = pioneerIntro.HasPlayedIntro && !pioneerIntro.IsPlaying;
+                bool noIntroFallback = pioneerIntro.IntroPlayCount == 0 && waited >= waitForBossEntryTime;
+                if (waited >= minWait && (introFinished || noIntroFallback))
+                    break;
+                yield return null;
+                waited += Time.deltaTime;
+            }
+
+            if (pioneerVersion != bossEntryVersion) yield break;
+
+            if (bossTr == null || !bossTr.gameObject.activeInHierarchy || RoomManager.Instance.CurrentRoom != this)
+            {
+                ResetBossEntryCamera();
+                yield break;
+            }
+
+            UIManager.Instance.HideWarningLine();
+            ownsBossWarning = false;
+            UIManager.Instance.ShowBossHP(true, bossTr.GetComponent<EnemyController>());
+
+            // 보스 등장이 끝나면 Player 위치로 부드럽게 이동한 뒤 Follow를 Player로 넘겨 BossDuelFraming과 자연스럽게 잇는다.
+            var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+            if (landingFocus != null && player != null)
+            {
+                Vector3 fromPos = landingFocus.position;
+                const float glideToPlayerTime = 0.55f;
+                for (float elapsed = 0f; elapsed < glideToPlayerTime && pioneerVersion == bossEntryVersion; elapsed += Time.deltaTime)
+                {
+                    if (player == null || RoomManager.Instance.CurrentRoom != this) break;
+                    float t = Mathf.Clamp01(elapsed / glideToPlayerTime);
+                    float ease = t * t * (3f - 2f * t);
+                    Vector3 targetPos = new Vector3(player.transform.position.x, player.transform.position.y, 0f);
+                    landingFocus.position = Vector3.Lerp(fromPos, targetPos, ease);
+                    yield return null;
+                }
+            }
+            if (pioneerVersion != bossEntryVersion) yield break;
+            ReleaseLandingFocus();
+            if (player != null) virtualCamera.Follow = player.transform;
+            yield break;
+        }
+
         ResetBossEntryCamera();
         uint entryVersion = bossEntryVersion;
         UIManager.Instance.ShowWarningLine();
@@ -257,7 +363,9 @@ public class Room : MonoBehaviour
         virtualCamera.Lens.OrthographicSize = size;
         virtualCamera.GetComponent<CinemachineConfiner2D>()?.InvalidateLensCache();
     }
-    public void ResetBossEntryCamera()
+    public void ResetBossEntryCamera() => ResetBossEntryCameraInternal(releaseLanding: true);
+
+    private void ResetBossEntryCameraInternal(bool releaseLanding)
     {
         CancelBossPhase();
         bossEntryVersion++;
@@ -265,9 +373,10 @@ public class Room : MonoBehaviour
         ownsBossWarning = false;
         bossEntryCameraTween?.Kill();
         bossEntryCameraTween = null;
+        if (releaseLanding) ReleaseLandingFocus();
         if (virtualCamera == null) return;
         SetCameraSize(defaultOrthographicSize);
-        if (GameManager.Instance != null && GameManager.Instance.Player != null)
+        if (releaseLanding && GameManager.Instance != null && GameManager.Instance.Player != null)
             virtualCamera.Follow = GameManager.Instance.Player.transform;
     }
 

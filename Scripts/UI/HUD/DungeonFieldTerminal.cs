@@ -176,6 +176,20 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     [SerializeField] private TMP_Text objectiveText;
     [SerializeField] private DungeonObjectivePanelGraphic objectiveCells;
 
+    [Header("전투 훈련 비밀방 암구호 UI(색깔 숫자 카드 — 색상 이름 텍스트 없음)")]
+    [SerializeField] private GameObject secretClueStripRoot;
+    [SerializeField] private GameObject[] secretClueSlotRoots = Array.Empty<GameObject>();
+    [SerializeField] private UnityEngine.UI.Image[] secretClueSlotWells = Array.Empty<UnityEngine.UI.Image>();
+    [SerializeField] private UnityEngine.UI.Image[] secretClueSlotAccents = Array.Empty<UnityEngine.UI.Image>();
+    [SerializeField] private TMP_Text[] secretClueSlotDigits = Array.Empty<TMP_Text>();
+    [SerializeField] private GameObject secretReviewRoot;
+    [SerializeField] private TMP_Text secretReviewCountText;
+    [SerializeField] private TMP_Text secretReviewEmptyText;
+    [SerializeField] private GameObject[] secretReviewCardRoots = Array.Empty<GameObject>();
+    [SerializeField] private UnityEngine.UI.Image[] secretReviewCardWells = Array.Empty<UnityEngine.UI.Image>();
+    [SerializeField] private UnityEngine.UI.Image[] secretReviewCardAccents = Array.Empty<UnityEngine.UI.Image>();
+    [SerializeField] private TMP_Text[] secretReviewCardDigits = Array.Empty<TMP_Text>();
+
     [Header("Labels")]
     [SerializeField] private string title = "현장 단말기";
     [SerializeField] private string context = "전투 구역 지도";
@@ -311,6 +325,10 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     public TMP_Text TrainingText => trainingText;
     public TMP_Text ObjectiveTitleText => objectiveTitleText;
     public TMP_Text ObjectiveText => objectiveText;
+    public GameObject SecretClueStripRoot => secretClueStripRoot;
+    public TMP_Text[] SecretClueSlotDigits => secretClueSlotDigits;
+    public GameObject SecretReviewRoot => secretReviewRoot;
+    public TMP_Text[] SecretReviewCardDigits => secretReviewCardDigits;
     public GameObject Presentation => presentation;
     public RectTransform TerminalRoot => terminalRoot;
     /// <summary>7차: 지금 배율 단계(0 전체 · 1 중간 · 2 확대)와 지금 쓸 수 있는 단계 수(전체 ≥ 확대면 1).</summary>
@@ -1698,7 +1716,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (mapPanelRoot != null) mapPanelRoot.gameObject.SetActive(!waveMode && !reviewing);
         if (infoPanelRoot != null) infoPanelRoot.gameObject.SetActive(!reviewing);
         if (waveBriefing != null) waveBriefing.gameObject.SetActive(waveMode);
-        if (secretReviewText != null) secretReviewText.gameObject.SetActive(reviewing);
+        if (secretReviewRoot != null) secretReviewRoot.SetActive(reviewing);
+        else if (secretReviewText != null) secretReviewText.gameObject.SetActive(reviewing);
         if (!reviewing) FitContent(waveMode);
         if (waveMode) RefreshBriefing();
         LayoutActionRow();
@@ -2022,37 +2041,111 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
 
     private void RefreshSecretClues()
     {
-        if (secretClueText == null && secretReviewText == null) return;
-        bool reviewing = CanReviewClues() && secretReviewText != null;
-        builder.Clear();
+        bool hasCards = secretClueStripRoot != null || secretReviewRoot != null;
+        if (!hasCards && secretClueText == null && secretReviewText == null) return;
+
+        bool reviewing = CanReviewClues();
+        int foundCount = 0;
+        var foundSlots = new int[CombatSecretEventSO.ColorCount];
+        var foundDigits = new int[CombatSecretEventSO.ColorCount];
         if (SourceAlive() && source is ICombatSecretClueSource clues)
         {
             for (int slot = 0; slot < CombatSecretEventSO.ColorCount; slot++)
             {
                 int digit = clues.DiscoveredDigit(slot);
                 if (digit < 0) continue;
-                if (builder.Length == 0)
-                {
-                    if (reviewing) builder.Append("<size=30>").AppendStatic("발견한 암구호").Append("</size>\n\n");
-                    else builder.AppendStatic("암구호").Append(DungeonUiText.SpaceTag);
-                }
-                else builder.AppendSeparator();
-                var color = slot == 3 ? new Color32(196, 202, 212, 255) : CombatSecretEventSO.Color(slot);
-                builder.AppendColorTag(color).AppendStatic(CombatSecretEventSO.ColorName(slot))
-                    .Append(' ').Append(digit).Append("</color>");
+                foundSlots[foundCount] = slot;
+                foundDigits[foundCount] = digit;
+                foundCount++;
             }
+        }
+
+        if (hasCards)
+        {
+            if (secretClueText != null) secretClueText.gameObject.SetActive(false);
+            if (secretReviewText != null) secretReviewText.gameObject.SetActive(false);
+
+            // 1. 전투 중 헤더 암구호 스트립(색상 이름 없이 색깔 숫자 칩만 표시)
+            if (secretClueStripRoot != null)
+            {
+                bool showStrip = !reviewing && foundCount > 0;
+                secretClueStripRoot.SetActive(showStrip);
+                if (showStrip)
+                {
+                    int cap = secretClueSlotRoots != null ? secretClueSlotRoots.Length : 0;
+                    for (int i = 0; i < cap; i++)
+                    {
+                        bool on = i < foundCount;
+                        if (secretClueSlotRoots[i] != null) secretClueSlotRoots[i].SetActive(on);
+                        if (!on) continue;
+                        int slot = foundSlots[i];
+                        var digitColor = CombatSecretEventSO.Color(slot);
+                        if (secretClueSlotWells != null && i < secretClueSlotWells.Length && secretClueSlotWells[i] != null)
+                            secretClueSlotWells[i].color = CombatSecretEventSO.SlotBackingColor(slot);
+                        if (secretClueSlotAccents != null && i < secretClueSlotAccents.Length && secretClueSlotAccents[i] != null)
+                            secretClueSlotAccents[i].color = slot == 3 ? new Color32(143, 244, 255, 220) : digitColor;
+                        if (secretClueSlotDigits != null && i < secretClueSlotDigits.Length && secretClueSlotDigits[i] != null)
+                        {
+                            secretClueSlotDigits[i].text = foundDigits[i].ToString();
+                            secretClueSlotDigits[i].color = digitColor;
+                        }
+                    }
+                }
+            }
+
+            // 2. 훈련 완료 후 암구호 열람 화면(단말기 컨셉 프레임 + 대형 색깔 숫자 카드, 색상 이름 텍스트 없음)
+            if (secretReviewRoot != null)
+            {
+                secretReviewRoot.SetActive(reviewing);
+                if (reviewing)
+                {
+                    if (secretReviewCountText != null)
+                    {
+                        builder.Clear();
+                        builder.AppendStatic("확인 ").Append(foundCount).Append('/').Append(CombatSecretEventSO.RoomCount);
+                        secretReviewCountText.text = builder.ToString();
+                    }
+                    if (secretReviewEmptyText != null) secretReviewEmptyText.gameObject.SetActive(foundCount == 0);
+                    int cap = secretReviewCardRoots != null ? secretReviewCardRoots.Length : 0;
+                    for (int i = 0; i < cap; i++)
+                    {
+                        bool on = i < foundCount;
+                        if (secretReviewCardRoots[i] != null) secretReviewCardRoots[i].SetActive(on);
+                        if (!on) continue;
+                        int slot = foundSlots[i];
+                        var digitColor = CombatSecretEventSO.Color(slot);
+                        if (secretReviewCardWells != null && i < secretReviewCardWells.Length && secretReviewCardWells[i] != null)
+                            secretReviewCardWells[i].color = CombatSecretEventSO.SlotBackingColor(slot);
+                        if (secretReviewCardAccents != null && i < secretReviewCardAccents.Length && secretReviewCardAccents[i] != null)
+                            secretReviewCardAccents[i].color = slot == 3 ? new Color32(143, 244, 255, 235) : digitColor;
+                        if (secretReviewCardDigits != null && i < secretReviewCardDigits.Length && secretReviewCardDigits[i] != null)
+                        {
+                            secretReviewCardDigits[i].text = foundDigits[i].ToString();
+                            secretReviewCardDigits[i].color = digitColor;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 구버전 Prefab 대체 경로에서도 색상 이름 텍스트 없이 색깔 숫자만 표시한다.
+        builder.Clear();
+        for (int i = 0; i < foundCount; i++)
+        {
+            if (i > 0) builder.AppendSeparator();
+            int slot = foundSlots[i];
+            var color = slot == 3 ? new Color32(196, 202, 212, 255) : CombatSecretEventSO.Color(slot);
+            builder.AppendColorTag(color).Append(foundDigits[i]).Append("</color>");
         }
         if (secretClueText != null)
         {
-            bool visible = !reviewing && builder.Length > 0;
+            bool visible = !reviewing && foundCount > 0;
             secretClueText.gameObject.SetActive(visible);
             secretClueText.text = visible ? builder.ToString() : "";
         }
-        if (reviewing)
-        {
-            if (builder.Length == 0) builder.AppendStatic("발견한 암구호가 없습니다.");
-            secretReviewText.text = builder.ToString();
-        }
+        if (reviewing && secretReviewText != null)
+            secretReviewText.text = foundCount == 0 ? DungeonUiText.Static("확인된 암구호가 없습니다.") : builder.ToString();
     }
 
     // 4차 난이도 줄: '난이도  중급 · 클리어 5 · 다음 단계까지 1방'(최고 단계 = '최고 단계'). 원본이 없거나 HasThreat 거짓이면 쓰지 않는다(false).

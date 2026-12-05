@@ -10,10 +10,10 @@ using UnityEngine;
 public sealed class PioneerOreBlock : MonoBehaviour
 {
     [SerializeField] private Transform body;
-    [SerializeField] private SpriteRenderer[] bodyRenderers;
-    [SerializeField] private SpriteRenderer ghost;
+    [SerializeField] private Renderer[] bodyRenderers;
+    [SerializeField] private Renderer ghost;
     [Tooltip("덩어리 몸통 크기(칸, 가로 x 세로). 바닥 가운데가 원점이다. 드릴 끝이 앞면에 닿으면 갈기 시작한다.")]
-    [SerializeField] private Vector2 size = new(2f, 3.2f);
+    [SerializeField] private Vector2 size = new(4.8f, 6.4f);
     [SerializeField, Min(0f)] private float ghostIntensity = 2.2f;
     [Tooltip("바닥에 꽂힌 뒤 튀어 오르는 높이(칸)·기우뚱하는 각도(도)·가라앉는 시간(초).")]
     [SerializeField, Min(0f)] private float landBounce = .16f;
@@ -21,8 +21,12 @@ public sealed class PioneerOreBlock : MonoBehaviour
     [SerializeField, Min(.05f)] private float landSettleTime = .45f;
 
     private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
     private MaterialPropertyBlock block;
     private float[] baseIntensity;
+    private Color[] baseColors;
+    private bool[] hasIntensity;
+    private bool ghostHasIntensity;
     private float ghostAge;
     private float landAge = -1f;
     private float grind;
@@ -43,11 +47,17 @@ public sealed class PioneerOreBlock : MonoBehaviour
         block = new MaterialPropertyBlock();
         int count = bodyRenderers != null ? bodyRenderers.Length : 0;
         baseIntensity = new float[count];
+        baseColors = new Color[count];
+        hasIntensity = new bool[count];
         for (int i = 0; i < count; i++)
         {
             var material = bodyRenderers[i] != null ? bodyRenderers[i].sharedMaterial : null;
-            baseIntensity[i] = material != null && material.HasProperty(IntensityId) ? material.GetFloat(IntensityId) : 1f;
+            hasIntensity[i] = material != null && material.HasProperty(IntensityId);
+            baseIntensity[i] = hasIntensity[i] ? material.GetFloat(IntensityId) : 1f;
+            baseColors[i] = material != null && material.HasProperty(ColorId) ? material.GetColor(ColorId) : Color.white;
         }
+        var ghostMat = ghost != null ? ghost.sharedMaterial : null;
+        ghostHasIntensity = ghostMat != null && ghostMat.HasProperty(IntensityId);
     }
 
     /// <summary>떨어질 자리(바닥 가운데, 월드) 위 height칸 높이에 덩어리를 하얀 실루엣으로 번쩍 나타나게 한다.</summary>
@@ -168,11 +178,14 @@ public sealed class PioneerOreBlock : MonoBehaviour
         ghost.enabled = value > .001f;
         if (!ghost.enabled) return;
         ghost.GetPropertyBlock(block);
-        block.SetFloat(IntensityId, value);
+        if (ghostHasIntensity)
+            block.SetFloat(IntensityId, value);
+        else
+            block.SetColor(ColorId, new Color(0.92f, 0.94f, 0.98f, Mathf.Clamp01(value / Mathf.Max(0.5f, ghostIntensity * 1.6f))));
         ghost.SetPropertyBlock(block);
     }
 
-    // 덩어리 발광 배율(1 = 재질 기본 세기). 나타날 때 차오르고, 갈릴 때 달아오른다.
+    // 덩어리 발광·가열 배율(1 = 재질 기본 세기). 나타날 때 차오르고, 갈릴 때 달아오른다.
     private void SetBodyGlow(float scale)
     {
         if (bodyRenderers == null) return;
@@ -181,9 +194,25 @@ public sealed class PioneerOreBlock : MonoBehaviour
         {
             var renderer = bodyRenderers[i];
             if (renderer == null) continue;
-            float baseValue = baseIntensity != null && i < baseIntensity.Length ? baseIntensity[i] : 1f;
             renderer.GetPropertyBlock(block);
-            block.SetFloat(IntensityId, baseValue * scale);
+            if (hasIntensity != null && i < hasIntensity.Length && hasIntensity[i])
+            {
+                block.SetFloat(IntensityId, baseIntensity[i] * scale);
+            }
+            else if (baseColors != null && i < baseColors.Length)
+            {
+                Color c = baseColors[i];
+                if (scale > 1f)
+                {
+                    float heat = Mathf.Clamp01((scale - 1f) * 1.4f);
+                    c = Color.Lerp(c, new Color(1f, 0.42f, 0.16f, 1f), heat * 0.55f);
+                }
+                else
+                {
+                    c = new Color(c.r * scale, c.g * scale, c.b * scale, c.a);
+                }
+                block.SetColor(ColorId, c);
+            }
             renderer.SetPropertyBlock(block);
         }
     }

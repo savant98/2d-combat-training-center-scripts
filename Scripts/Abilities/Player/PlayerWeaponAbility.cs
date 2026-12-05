@@ -33,6 +33,10 @@ public class PlayerWeaponAbility : PlayerAbility
     // 점프가 지금 공격을 끊고 나갈 수 있는지(2026-11-21 사용자 지시 "공격 중 점프도 대시와 똑같이", JumpAbility.TryJump).
     // 대시와 같은 범위다: 회수 단계(PlayerStateMachine.CanPerform의 대시 조건)와 기술 저장 중. 기관총 연사는 끊지 않고 쏘면서 뛰므로 제외한다.
     public bool CanJumpCancel => IsActive && !IsMachineGunAttacking && (isStoringSkill || abilityState == AbilityState.Recover);
+    // 상호작용·크레인 탑승이 지금 공격을 끊고 나갈 수 있는지(후딜레이 Recover·기술 저장 중·기관총 연사 중 - 주무기·보조무기 공통).
+    public bool CanInteractCancel => IsActive && (isStoringSkill || abilityState == AbilityState.Recover || IsMachineGunAttacking);
+    // 상호작용 선입력을 잠시 보류해야 하는 실제 공격 실행 구간(Windup·Execute, 기관총 제외).
+    public bool IsAttackActionLocked => IsActive && !CanInteractCancel;
     public Vector2 PrimaryFireDirection { get; private set; } = Vector2.right;
     public RangedWeaponSO EquippedStarShot => normalWeapon is RangedWeaponSO ranged && ranged.projectilePrefab is StarShot ? ranged : null;
     public HandCannonWeaponSO ActiveHandCannon => IsActive && !isStoringSkill ? selectedWeapon as HandCannonWeaponSO : null;
@@ -814,8 +818,9 @@ public class PlayerWeaponAbility : PlayerAbility
             TryQueueRifleShot();
             timer -= SwordFinisherCinematic.DeltaFor(controller);
 
-            // 빠르게 잇는 무기(칼)는 후속 입력이 회수 중 들어와도 남은 회수 시간을 기다리지 않는다.
-            if (ChainsWithoutRecover && abilityState == AbilityState.Recover && CancelAttack())
+            bool interactBuffered = HasBufferedInteractInput();
+            // 빠르게 잇는 무기(칼)는 후속 입력이 회수 중 들어와도 남은 회수 시간을 기다리지 않는다(단 상호작용 선입력이 있으면 후딜에 양보).
+            if (!interactBuffered && ChainsWithoutRecover && abilityState == AbilityState.Recover && CancelAttack())
                 return;
 
             bool rifleCadence = IsNormalAttackRunning && IsRifle(selectedWeapon);
@@ -833,7 +838,7 @@ public class PlayerWeaponAbility : PlayerAbility
                     break;
 
                 case AbilityState.Execute:
-                    if (ChainsWithoutRecover && CancelAttack())
+                    if (!interactBuffered && ChainsWithoutRecover && CancelAttack())
                         break;
                     if (selectedWeapon.ShouldEnterRecover())
                     {
@@ -842,19 +847,19 @@ public class PlayerWeaponAbility : PlayerAbility
                         // 라이플 연사 주기에 단계 전환의 프레임 오차가 쌓이지 않게 한다.
                         if (rifleCadence) timer = Mathf.Max(0f, timer + carry);
                     }
-                    else if (!TryContinueMachineGunBurst())
+                    else if (interactBuffered || !TryContinueMachineGunBurst())
                     {
                         EndAttack();
-                        TryChainStoredSkill();
+                        if (!interactBuffered) TryChainStoredSkill();
                     }
                     break;
 
                 case AbilityState.Recover:
-                    if (TryContinueMachineGunBurst() || TryContinueRifleFire() || CancelAttack())
+                    if (!interactBuffered && (TryContinueMachineGunBurst() || TryContinueRifleFire() || CancelAttack()))
                         break;
 
                     EndAttack();
-                    TryChainStoredSkill();
+                    if (!interactBuffered) TryChainStoredSkill();
                     break;
             }
 
@@ -1600,6 +1605,17 @@ public class PlayerWeaponAbility : PlayerAbility
         controller.animator.Play("Idle", 0, 0f);
         controller.animator.Update(0f);
     }
+    // 상호작용·크레인 탑승으로 공격 후딜레이(주무기·보조무기·기술 저장)를 즉시 정리한다.
+    public void CancelForInteract()
+    {
+        Interrupt();
+        if (!controller.animator.isActiveAndEnabled) return;
+        controller.animator.Play("Idle", 0, 0f);
+        controller.animator.Update(0f);
+    }
+    private bool HasBufferedInteractInput()
+        => (manager != null && manager.InteractAbility != null && manager.InteractAbility.HasBufferedInput)
+            || (FacilityZip.Runner != null && FacilityZip.Runner.HasBufferedInput);
     public override void Interrupt()
     {
         rifleShotQueued = false;

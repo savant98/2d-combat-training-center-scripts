@@ -62,6 +62,8 @@ public static class DungeonGenerator
         public int combatMin, combatMax;
         // 시작 방을 설정의 startTemplates 목록에서 골랐는지(그 시작 방은 휴식 방 거리 규칙에서 뺀다).
         public bool startOverride;
+        // 보스 방의 왼쪽 벽을 비밀 통로용으로 남겨 둘지(전투 훈련 Wave 2).
+        public bool reserveBossLeftWall;
         // 이번 시도에서 생긴 알림(성공한 시도의 것만 결과에 남긴다).
         public readonly List<string> attemptNotes = new();
     }
@@ -71,6 +73,9 @@ public static class DungeonGenerator
     /// 실패하면 false와 오류 문장을 돌려준다(시드+1 재시도는 안에서 한다). 성공해도 건너뛴 템플릿 등 알릴 내용이 있으면 error에 담는다.
     /// </summary>
     public static bool TryGenerate(DungeonWaveSettings settings, int seed, out DungeonLayout layout, out string error)
+        => TryGenerate(settings, seed, out layout, out error, false);
+
+    public static bool TryGenerate(DungeonWaveSettings settings, int seed, out DungeonLayout layout, out string error, bool reserveBossLeftWall)
     {
         layout = null;
         var notes = new StringBuilder();
@@ -78,7 +83,7 @@ public static class DungeonGenerator
 
         // 1. 템플릿 출입구 읽기(읽기 실패·출입구 없는 템플릿은 건너뛰고 사유를 모은다)
         var read = new Dictionary<DungeonRoomTemplateSO, List<DungeonDoorSocket>>();
-        var ctx = new Context { settings = settings, normal = new List<Candidate>() };
+        var ctx = new Context { settings = settings, normal = new List<Candidate>(), reserveBossLeftWall = reserveBossLeftWall };
         foreach (var entry in settings.templates ?? Array.Empty<DungeonTemplateEntry>())
         {
             if (entry == null || entry.template == null) continue;
@@ -629,7 +634,7 @@ public static class DungeonGenerator
             TryLoops(ctx, layout, placed, rng);
         }
 
-        if (ctx.boss != null && !TryPlaceBoss(layout, ctx.boss, settings.smallRoomBeforeBoss, rng)) { failure = "보스 방을 붙일 자리가 없음"; return false; }
+        if (ctx.boss != null && !TryPlaceBoss(layout, ctx.boss, settings.smallRoomBeforeBoss, ctx.reserveBossLeftWall, rng)) { failure = "보스 방을 붙일 자리가 없음"; return false; }
         return true;
     }
 
@@ -769,7 +774,7 @@ public static class DungeonGenerator
         return true;
     }
 
-    private static bool TryPlaceBoss(DungeonLayout layout, Candidate boss, bool preferSmall, System.Random rng)
+    private static bool TryPlaceBoss(DungeonLayout layout, Candidate boss, bool preferSmall, bool reserveLeftWall, System.Random rng)
     {
         var distance = Distances(layout);
         // 시작에서 먼 방부터(동률이면 작은 방 → 연결 수가 적은 방 → id 순서) 빈 출입구에 붙여 본다.
@@ -781,6 +786,10 @@ public static class DungeonGenerator
             for (int s = 0; s < room.sockets.Count; s++)
                 if (!room.IsLinked(s) && !layout.occupancy.ContainsKey(Outside(room, s))) sockets.Add(s);
             Shuffle(sockets, rng);
+            // 보스 방 왼쪽 벽을 비밀 통로로 남겨야 하면 보스 방 오른쪽 출입구와 맞물리는(이웃의 왼쪽) 출입구를 먼저 시도한다.
+            if (reserveLeftWall)
+                sockets.Sort((a, b) => (room.sockets[a].side == DungeonDoorSide.Left ? 0 : 1)
+                    .CompareTo(room.sockets[b].side == DungeonDoorSide.Left ? 0 : 1));
             foreach (int s in sockets)
             {
                 var outside = Outside(room, s);

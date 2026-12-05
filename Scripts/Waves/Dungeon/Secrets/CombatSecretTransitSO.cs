@@ -1,58 +1,88 @@
 using System.Collections;
 using UnityEngine;
 
-/// <summary>갱도 연출에서 기존 방 전환과 Pioneer 결투장 로딩으로 이어 준다.</summary>
+/// <summary>
+/// 잠금해제장치 바닥 해치 자유낙하(PioneerFreeFall) 및
+/// Pioneer 우측 확장 방 ↔ Lobby 원형 승강기 실시간 이동 연출(Lobby / PioneerReturn)을 방 전환 흐름에 연결한다.
+/// </summary>
 public sealed class CombatSecretTransitSO : RoomTransitionEffectSO
 {
-    internal enum Destination { PioneerFight, PioneerReturn, Lobby }
+    internal enum Destination { PioneerFreeFall, PioneerReturn, Lobby }
 
     private CombatSecretEventSO settings;
     private Destination destination;
-    private bool alreadyDark;
+    private CombatSecretShaft activeShaft;
+    private CombatSecretLift sourceLift;
+    private Vector3 hatchFloor;
+    private float initialFallSpeed;
 
-    internal void Configure(CombatSecretEventSO asset, Destination target, bool dark = false)
+    internal void ConfigureFreeFall(CombatSecretEventSO asset, CombatSecretShaft shaft, Vector3 floor, float fallSpeed = 0f)
+    {
+        settings = asset;
+        destination = Destination.PioneerFreeFall;
+        activeShaft = shaft;
+        hatchFloor = floor;
+        initialFallSpeed = Mathf.Max(0f, fallSpeed);
+    }
+
+    internal void ConfigureLiftRide(CombatSecretEventSO asset, Destination target, CombatSecretShaft shaft, CombatSecretLift fromLift)
     {
         settings = asset;
         destination = target;
-        alreadyDark = dark;
+        activeShaft = shaft;
+        sourceLift = fromLift;
     }
 
     public override IEnumerator Play(RoomTransitionContext context)
     {
-        CombatSecretShaft ride = null;
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         var room = context.request.targetRoom;
-        bool previousSuppress = room.SuppressAutomaticWaves;
-        var ui = UIManager.Instance;
-        bool previousPause = ui != null && ui.PauseInputBlocked;
-        if (ui != null) ui.PauseInputBlocked = true;
+
+        if (destination == Destination.PioneerFreeFall && activeShaft != null)
+        {
+            try
+            {
+                yield return activeShaft.RunFreeFallDescent(context, settings, room, player, hatchFloor, initialFallSpeed);
+            }
+            finally
+            {
+                Destroy(this);
+            }
+            yield break;
+        }
+
+        if (activeShaft != null && sourceLift != null)
+        {
+            try
+            {
+                bool toLobby = destination == Destination.Lobby;
+                yield return activeShaft.RunElevatorRide(context, settings, room, player, sourceLift, toLobby);
+            }
+            finally
+            {
+                Destroy(this);
+            }
+            yield break;
+        }
+
+        // 안전 폴백(리그 미연결 시)
         try
         {
-            if (!alreadyDark)
-            {
-                yield return CombatSecretShaft.Fade(1f, .23f);
-                ride = Instantiate(settings.shaft);
-                yield return ride.RideService(settings, GameManager.Instance.Player, destination == Destination.Lobby);
-                Destroy(ride.gameObject);
-                ride = null;
-            }
-
-            room.SuppressAutomaticWaves = destination == Destination.PioneerReturn || previousSuppress;
+            yield return CombatSecretShaft.Fade(1f, 0.2f);
+            bool prevSuppress = room.SuppressAutomaticWaves;
+            room.SuppressAutomaticWaves = destination == Destination.PioneerReturn || prevSuppress;
             context.SwitchRoom();
-            if (destination != Destination.Lobby)
+            if (destination == Destination.PioneerReturn && room.ContentRoot != null)
             {
                 var arena = room.ContentRoot.AddComponent<CombatSecretArena>();
-                arena.Configure(settings, room, destination == Destination.PioneerReturn);
+                arena.Configure(settings, room, true);
             }
             yield return context.WaitForLoading();
-            if (destination == Destination.PioneerFight && settings.landingFeedback != null)
-                FeedbackPlayer.Instance?.Play(settings.landingFeedback, GameManager.Instance.Player.transform.position);
-            yield return CombatSecretShaft.Fade(0f, .38f);
+            room.SuppressAutomaticWaves = prevSuppress;
+            yield return CombatSecretShaft.Fade(0f, 0.3f);
         }
         finally
         {
-            if (ride != null) Destroy(ride.gameObject);
-            if (room != null) room.SuppressAutomaticWaves = previousSuppress;
-            if (ui != null) ui.PauseInputBlocked = previousPause;
             Destroy(this);
         }
     }

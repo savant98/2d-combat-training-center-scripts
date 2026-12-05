@@ -50,11 +50,14 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     private bool digStarted;
     private int flightDir = 1;
     private float bodyHalfWidth = 4f;
-    // 솟구칠 자리 계획(땅속 이동 목표)
+    // 솟구칠 자리 계획(땅속 이동 목표) 및 조절된 발사 각도·목표 꼭대기
     private bool hasPlan;
     private float planLaunchX;
+    private float planAngle;
+    private float planApex;
     // 예고·뚫고 나옴: 그림이 놓인 비스듬한 길의 각도(도)와 그 길을 따라 땅속에 남은 거리(칸)
     private float pathAngle;
+    private float activeBodyPitchLimit;
     private float emergeStart, emergePeek, emergeRemain, emergeSpeed;
     // 다시 박힘: 내려온 기울기 그대로 몸 방향으로 미끄러져 들어간다
     private float divePitch, diveSpeed, diveDistance, diveNeed;
@@ -100,6 +103,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         && rig != null && rig.LowestVisualWorldY() > groundY + .02f;
 
     private float MaxBodyPitch => Mathf.Max(5f, settings.maxPitch - PitchMargin);
+    private float CurrentBodyPitchLimit => Mathf.Max(MaxBodyPitch, activeBodyPitchLimit);
 
     private void Awake()
     {
@@ -139,6 +143,9 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         digStarted = false;
         sprayIndex = 0;
         hasPlan = false;
+        planAngle = settings.launchAngle;
+        planApex = settings.apexHeight;
+        activeBodyPitchLimit = MaxBodyPitch;
         if (sand != null) sand.ResetStats();
         // 플레이어가 뒤에 있으면 회전대로 먼저 돌아선 뒤 판다(도는 동안 준비 시간표를 미룬다).
         windupTurning = player != null && rig.TurnToward(player.position.x);
@@ -296,31 +303,68 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     }
 
     // 모터 상자 루트가 설 수 있는 가로 범위(양쪽 벽 안). 벽은 모터 질의(RaycastEnvironment)로 잰다.
+    // 2페이즈 낙하 스크랩 플랫폼(높이 2.5칸) 위(+5.5칸)로 쏴서 120칸 결투장 양쪽 벽을 정확히 찾는다.
     private void MeasureRoom(out float minRoot, out float maxRoot)
     {
         float x = transform.position.x;
-        minRoot = x - 80f;
-        maxRoot = x + 80f;
+        minRoot = x - 160f;
+        maxRoot = x + 160f;
         var motor = controller.Motor;
         if (motor == null) return;
-        var origin = new Vector2(x, rig.FeetWorldY + 1f);
-        var left = motor.RaycastEnvironment(origin, Vector2.left, 80f);
-        var right = motor.RaycastEnvironment(origin, Vector2.right, 80f);
+        var origin = new Vector2(x, rig.FeetWorldY + 5.5f);
+        var left = motor.RaycastEnvironment(origin, Vector2.left, 160f);
+        var right = motor.RaycastEnvironment(origin, Vector2.right, 160f);
         if (left.collider != null) minRoot = left.point.x + bodyHalfWidth + .3f;
         if (right.collider != null) maxRoot = right.point.x - bodyHalfWidth - .3f;
         if (minRoot > maxRoot) minRoot = maxRoot = x;
     }
 
-    // 솟구칠 자리 = Player x − 진행 방향 × (꼭대기까지 가로 거리). 양쪽 방향 중 꼭대기가 Player에 더 가까이 오고(벽에 막히지 않고) 덜 움직이는 쪽을 고른다.
+    private void ResolvePlayerMetrics(out float px, out float playerCenterAboveFloor, out float playerHeight)
+    {
+        float x = transform.position.x;
+        px = player != null ? player.position.x : x + controller.Facing * 10f;
+        playerHeight = 1.5f;
+        playerCenterAboveFloor = 0.75f;
+        if (player == null) return;
+        var col = player.GetComponent<Collider2D>();
+        if (col != null && col.enabled)
+        {
+            Bounds b = col.bounds;
+            if (b.size.y > 0.2f) playerHeight = b.size.y;
+            playerCenterAboveFloor = Mathf.Max(0f, b.center.y - groundY);
+        }
+        else
+        {
+            playerCenterAboveFloor = Mathf.Max(0f, player.position.y - groundY);
+        }
+    }
+
+    // 포물선 Y축 최고점이 Player 높이가 되도록 목표 꼭대기(발밑 기준)를 계산한다.
+    // 단, Player가 바닥 등 낮은 곳에 있어도 최소 높이(Player 키 + minApexAbovePlayer = 0.3)까지는 반드시 솟아오른다.
+    private float ComputeTargetApex(float px, float playerCenterAboveFloor, float playerHeight)
+    {
+        float maxApex = 14f;
+        if (controller.Motor != null)
+        {
+            var ceiling = controller.Motor.RaycastEnvironment(new Vector2(px, groundY + 0.5f), Vector2.up, 30f);
+            if (ceiling.collider != null)
+                maxApex = Mathf.Max(1.2f, ceiling.point.y - groundY - 3.75f);
+        }
+        float minApex = Mathf.Min(maxApex, playerHeight + Mathf.Max(0f, settings.minApexAbovePlayer));
+        float bodyCenterFromFeet = rig != null ? Mathf.Max(0.5f, -rig.FeetY) : 1.725f;
+        float fromPlayer = playerCenterAboveFloor - bodyCenterFromFeet;
+        return Mathf.Clamp(Mathf.Max(minApex, fromPlayer), minApex, maxApex);
+    }
+
+    // 솟구칠 자리·각도 계획: 포물선 꼭대기가 Player(x, y)에 오도록(최소 Player 키 + 0.3) 공격 위치와 발사 각도를 함께 조절한다.
     private void UpdatePlan()
     {
         float x = transform.position.x;
-        float px = player != null ? player.position.x : x + controller.Facing * 10f;
+        ResolvePlayerMetrics(out float px, out float playerCenterAboveFloor, out float playerHeight);
         MeasureRoom(out float minRoot, out float maxRoot);
-        float tan = Mathf.Tan(Mathf.Min(settings.launchAngle, settings.maxPitch) * Mathf.Deg2Rad);
-        float ideal = Mathf.Max(settings.minLaunchDistance, 2f * settings.apexHeight / Mathf.Max(.05f, tan));
-        float errorRight = Evaluate(1, px, ideal, minRoot, maxRoot, out float launchRight);
-        float errorLeft = Evaluate(-1, px, ideal, minRoot, maxRoot, out float launchLeft);
+        float targetApex = ComputeTargetApex(px, playerCenterAboveFloor, playerHeight);
+        float errorRight = Evaluate(1, px, targetApex, minRoot, maxRoot, out float launchRight, out float angleRight);
+        float errorLeft = Evaluate(-1, px, targetApex, minRoot, maxRoot, out float launchLeft, out float angleLeft);
         int best;
         if (Mathf.Abs(errorRight - errorLeft) > .75f) best = errorRight < errorLeft ? 1 : -1;
         else best = Mathf.Abs(launchRight - x) <= Mathf.Abs(launchLeft - x) ? 1 : -1;
@@ -332,17 +376,44 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         }
         flightDir = best;
         planLaunchX = best > 0 ? launchRight : launchLeft;
+        planAngle = best > 0 ? angleRight : angleLeft;
+        planApex = targetApex;
         hasPlan = true;
     }
 
-    private float Evaluate(int dir, float px, float ideal, float minRoot, float maxRoot, out float launch)
+    private float Evaluate(int dir, float px, float targetApex, float minRoot, float maxRoot, out float launch, out float angle)
     {
-        launch = Mathf.Clamp(px - dir * ideal, minRoot, maxRoot);
-        float roomAhead = dir > 0 ? maxRoot - settings.landingRoom - launch : launch - (minRoot + settings.landingRoom);
-        float distance = Mathf.Max(Mathf.Min(ideal, roomAhead * .5f), settings.minLaunchDistance);
-        float error = Mathf.Abs(launch + dir * distance - px);
-        // 떨어질 자리가 모자라 벽에 부딪히는 방향은 거의 고르지 않는다.
-        if (roomAhead * .5f < settings.minLaunchDistance) error += 100f;
+        float maxAngle = Mathf.Clamp(Mathf.Max(settings.launchAngle, settings.maxLaunchAngle), 15f, 76f);
+        float baseAngle = Mathf.Clamp(settings.launchAngle, 15f, maxAngle);
+        float idealD = Mathf.Max(settings.minLaunchDistance, 2f * targetApex / Mathf.Max(.05f, Mathf.Tan(baseAngle * Mathf.Deg2Rad)));
+        float minAngleD = Mathf.Max(settings.minLaunchDistance * 0.55f, 2f * targetApex / Mathf.Max(.05f, Mathf.Tan(maxAngle * Mathf.Deg2Rad)));
+
+        float backRoom = dir > 0 ? Mathf.Max(0f, px - minRoot) : Mathf.Max(0f, maxRoot - px);
+        float frontRoom = dir > 0 ? Mathf.Max(0f, maxRoot - settings.landingRoom - px) : Mathf.Max(0f, px - (minRoot + settings.landingRoom));
+        float symRoom = Mathf.Min(backRoom, frontRoom);
+
+        float d;
+        if (symRoom >= idealD)
+        {
+            d = idealD;
+            angle = baseAngle;
+        }
+        else if (symRoom >= minAngleD)
+        {
+            d = symRoom;
+            angle = Mathf.Clamp(Mathf.Atan2(2f * targetApex, Mathf.Max(0.5f, d)) * Mathf.Rad2Deg, baseAngle, maxAngle);
+        }
+        else
+        {
+            d = Mathf.Clamp(backRoom, 1.5f, Mathf.Max(1.5f, minAngleD));
+            angle = Mathf.Clamp(Mathf.Atan2(2f * targetApex, Mathf.Max(0.5f, d)) * Mathf.Rad2Deg, baseAngle, maxAngle);
+        }
+
+        launch = Mathf.Clamp(px - dir * d, minRoot, maxRoot);
+        float actualD = Mathf.Max(0f, (px - launch) * dir);
+        float error = Mathf.Abs(actualD - d);
+        if (frontRoom < minAngleD * 0.7f) error += 50f;
+        if (backRoom < 1.5f) error += 100f;
         return error;
     }
 
@@ -361,10 +432,12 @@ public sealed class PioneerBreachDiveAbility : AiAbility
             if (side * flightDir < 0f && Mathf.Abs(side) > 1f) flightDir = side > 0f ? 1 : -1;
         }
         controller.FacingUpdate(flightDir);
-        pathAngle = Mathf.Min(settings.launchAngle, settings.maxPitch);
+        float maxAngle = Mathf.Clamp(Mathf.Max(settings.launchAngle, settings.maxLaunchAngle), 15f, 76f);
+        pathAngle = Mathf.Clamp(planAngle, 15f, maxAngle);
+        activeBodyPitchLimit = Mathf.Max(MaxBodyPitch, pathAngle);
         rig.GroundSnap = false;
         rig.Pivot = PioneerRig.PosePivot.Center;
-        rig.Pitch = Mathf.Min(pathAngle, MaxBodyPitch);
+        rig.Pitch = Mathf.Min(pathAngle, CurrentBodyPitchLimit);
         rig.DrillAngle = 0f;
         // 이 자세의 드릴 끝 높이를 재고, 그림을 길(정면 기준 pathAngle) 방향 뒤·아래로 s만큼 옮겨 드릴 끝이 바닥 바로 아래(숨김)·위(peekHeight)에 오게 한다.
         rig.BurrowDepth = 0f;
@@ -403,7 +476,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         rise = 1f - (1f - rise) * (1f - rise);
         SetPathOffset(Mathf.Lerp(emergeStart, emergePeek, rise));
         // 뚫고 나오기 직전 드릴 끝이 바닥 위에서 떨린다(점점 세게).
-        float pitch = Mathf.Min(pathAngle, MaxBodyPitch);
+        float pitch = Mathf.Min(pathAngle, CurrentBodyPitchLimit);
         float drill = settings.warningDrillShake * Mathf.Clamp01(t / settings.warningTime) * Mathf.Sin(t * 113f);
         ClampPose(ref pitch, ref drill);
         rig.Pitch = pitch;
@@ -440,13 +513,13 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         rig.Thrust = 1f;
         rig.SmokeBoost = 1f;
         rig.ApplyPose();
-        // 드릴 끝이 뚫고 나온 자리: 흙덩이 분출(드릴 끝) + 소리·진동 + 바위 파편
+        // 드릴 끝이 뚫고 나온 자리: 흙덩이 분출(드릴 끝) + 소리·진동 (9차: 스크랩 파편은 땅에 들어갈 때 비산)
         breachPoint = new Vector2(rig.DrillTipWorld.x, groundY);
         PlayAt(settings.breachBurstFeedback, breachPoint);
         PlayAt(settings.breachFeedback, breachPoint);
         // 2026-12-01: 모래 폭발 소리와 따로 묵직한 분쇄음을 겹친다(분쇄기 소리).
         PlayAt(settings.breachGrindFeedback, breachPoint);
-        FireDebris();
+        ShatterOverlappingScraps();
         FeedSand(settings.sandEmerge);
     }
 
@@ -455,8 +528,8 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         controller.Velocity.x = 0f;
         emergeRemain = Mathf.MoveTowards(emergeRemain, 0f, emergeSpeed * Time.deltaTime);
         SetPathOffset(emergeRemain);
-        // 드릴이 조금 들려 앞장서 나온다(드릴 축도 정면 기준 maxPitch 안).
-        float pitch = Mathf.Min(pathAngle, MaxBodyPitch);
+        // 드릴이 조금 들려 앞장서 나온다(조절된 발사 각도 안).
+        float pitch = Mathf.Min(pathAngle, CurrentBodyPitchLimit);
         float drill = Mathf.Lerp(rig.DrillAngle, 4f, 1f - Mathf.Exp(-10f * Time.deltaTime));
         ClampPose(ref pitch, ref drill);
         rig.Pitch = pitch;
@@ -468,28 +541,32 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         if (emergeRemain <= 0f) BeginFlight();
     }
 
-    // 꼭대기가 지금 Player 위에 오도록 가로 거리를 다시 맞춘다(각도는 launchAngle 안 — 거리가 짧아지면 꼭대기를 낮춘다).
+    // 포물선의 Y축 최고점이 지금 Player(x, y)에 오도록 발사 속도와 각도를 계산한다(최소 높이: Player 키 + 0.3 보장).
     private void PlanFlight(out Vector2 velocity)
     {
         float g = Mathf.Max(.01f, -controller.Gravity);
-        float tan = Mathf.Tan(pathAngle * Mathf.Deg2Rad);
         float x = transform.position.x;
-        float px = player != null ? player.position.x : x + flightDir * 10f;
+        ResolvePlayerMetrics(out float px, out float playerCenterAboveFloor, out float playerHeight);
         MeasureRoom(out float minRoot, out float maxRoot);
         float roomAhead = flightDir > 0 ? maxRoot - settings.landingRoom - x : x - (minRoot + settings.landingRoom);
+        float targetApex = ComputeTargetApex(px, playerCenterAboveFloor, playerHeight);
+
+        float maxAngle = Mathf.Clamp(Mathf.Max(settings.launchAngle, settings.maxLaunchAngle), 15f, 76f);
+        float minAngleD = Mathf.Max(1.6f, 2f * targetApex / Mathf.Max(.05f, Mathf.Tan(maxAngle * Mathf.Deg2Rad)));
         float want = (px - x) * flightDir;
-        float distance = Mathf.Clamp(want, settings.minLaunchDistance, Mathf.Max(settings.minLaunchDistance, roomAhead * .5f));
-        float apex = Mathf.Min(settings.apexHeight, distance * tan * .5f);
-        float vy = Mathf.Sqrt(2f * g * apex);
+        float maxReach = Mathf.Max(minAngleD, roomAhead * .55f);
+        float distance = Mathf.Clamp(want, Mathf.Min(minAngleD, Mathf.Max(1.6f, want)), maxReach);
+
+        float vy = Mathf.Sqrt(2f * g * targetApex);
         float vx = distance * g / Mathf.Max(.01f, vy);
         if (settings.maxHorizontalSpeed > 0f && vx > settings.maxHorizontalSpeed)
-        {
             vx = settings.maxHorizontalSpeed;
-            vy = Mathf.Min(vy, vx * tan);
-        }
+
         velocity = new Vector2(flightDir * vx, vy);
         LastPlannedApex = vy * vy / (2f * g);
-        LastLaunchAngle = Mathf.Atan2(vy, vx) * Mathf.Rad2Deg;
+        LastLaunchAngle = Mathf.Atan2(vy, Mathf.Max(.01f, vx)) * Mathf.Rad2Deg;
+        pathAngle = Mathf.Clamp(LastLaunchAngle, 12f, maxAngle);
+        activeBodyPitchLimit = Mathf.Max(MaxBodyPitch, pathAngle);
         apexTargetX = px;
     }
 
@@ -513,25 +590,27 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         rig.ApplyPose();
     }
 
-    // 솟구친 자리에서 바위 파편을 착지점마다 debrisFlightTime 뒤 닿도록 던진다(벽 안·바닥 위). 날아오는 파편과 떨어진 자리 폭발에 피해가 있다.
-    private void FireDebris()
+    // 땅에 박혀 들어가는 자리에서 스크랩 파편을 낮은 각도로 X축 넓게 비산시킨다(벽 안·바닥 위). 날아오는 파편과 떨어진 자리 폭발에 피해가 있다.
+    private void FireDebris(Vector2 anchor)
     {
         var prefabs = settings.debrisPrefabs;
         var offsets = settings.debrisTargetOffsets;
         if (prefabs == null || prefabs.Length == 0 || offsets == null || offsets.Length == 0 || WorldEntityPool.Instance == null || controller.Motor == null) return;
         var terrain = LayerMask.GetMask("Platform");
-        float baseX = breachPoint.x;
+        float baseX = anchor.x;
+        float baseY = anchor.y;
         for (int i = 0; i < offsets.Length; i++)
         {
             float x = baseX + flightDir * offsets[i];
             float dir = Mathf.Abs(x - baseX) > .01f ? Mathf.Sign(x - baseX) : flightDir;
-            var wall = controller.Motor.RaycastEnvironment(new Vector2(baseX, groundY + .5f), Vector2.right * dir, Mathf.Abs(x - baseX) + .01f);
-            if (wall.collider != null) x = wall.point.x - dir * Mathf.Max(.5f, settings.debrisExplosionRadius * .5f);
-            var floor = controller.Motor.RaycastFloorBelow(new Vector2(x, groundY + 4f), 0f, 12f);
-            var landing = new Vector2(x, floor.collider != null ? floor.point.y : groundY);
-            // 뚫린 자리 둘레(바닥 바로 위)에서 정해진 순서로 나온다(전역 난수를 쓰지 않는다).
-            var origin = new Vector2(baseX + dir * (.35f + .3f * (i % 3)), groundY + .35f + .2f * (i % 2));
-            float time = settings.debrisFlightTime * (1f + .07f * (i % 3));
+            var wall = controller.Motor.RaycastEnvironment(new Vector2(baseX, baseY + .5f), Vector2.right * dir, Mathf.Abs(x - baseX) + .01f);
+            if (wall.collider != null && wall.collider.GetComponentInParent<PioneerFallingScrapPlatform>() == null)
+                x = wall.point.x - dir * Mathf.Max(.5f, settings.debrisExplosionRadius * .5f);
+            var floor = controller.Motor.RaycastFloorBelow(new Vector2(x, baseY + 4f), 0f, 12f);
+            var landing = new Vector2(x, floor.collider != null ? floor.point.y : baseY);
+            // 박힌 자리 둘레(바닥 바로 위)에서 정해진 순서로 나온다(전역 난수를 쓰지 않는다).
+            var origin = new Vector2(baseX + dir * (.35f + .3f * (i % 3)), baseY + .35f + .2f * (i % 2));
+            float time = settings.debrisFlightTime * (1f + .06f * (i % 3));
             float g = settings.debrisGravity;
             var velocity = new Vector2((landing.x - origin.x) / time, (landing.y - origin.y + .5f * g * time * time) / time);
             var prefab = prefabs[i % prefabs.Length];
@@ -544,13 +623,27 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         }
     }
 
+    private void ShatterOverlappingScraps()
+    {
+        if (PioneerFallingScrapPlatform.ActivePiles.Count == 0) return;
+        Vector2 center = transform.position;
+        Vector2 tip = rig != null ? rig.DrillTipWorld : center;
+        float minX = Mathf.Min(center.x - 4.2f, tip.x - 1.2f);
+        float maxX = Mathf.Max(center.x + 4.2f, tip.x + 1.2f);
+        float minY = Mathf.Min(center.y - 2.0f, tip.y - 1.2f);
+        float maxY = Mathf.Max(center.y + 2.2f, tip.y + 1.2f);
+        var bounds = new Bounds(new Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, 0f),
+            new Vector3(maxX - minX, maxY - minY, 2f));
+        PioneerFallingScrapPlatform.TryShatterInBounds(controller, bounds, controller.Velocity);
+    }
+
     // ===================== 비행: 자세가 속도 방향을 따르고(정면 기준 maxPitch 안), 몸에서 모래가 쏟아지며, 내려갈 때 같은 바닥선으로 다시 자른다
     private void UpdateAirborne()
     {
         float t = Time.time - phaseStart;
         var v = controller.Velocity;
         float dt = Time.deltaTime;
-        float limit = MaxBodyPitch;
+        float limit = CurrentBodyPitchLimit;
         float target = Mathf.Clamp(Mathf.Atan2(v.y, Mathf.Max(.5f, Mathf.Abs(v.x))) * Mathf.Rad2Deg * settings.pitchFollow, -limit, limit);
         // 감쇠 스프링으로 비행 방향을 따라간다(굳은 회전 대신 무게가 실려 살짝 지나쳤다 돌아온다).
         float w = Mathf.PI * 2f * settings.pitchSpringFrequency;
@@ -586,6 +679,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         }
         rig.HoldMaskAt(groundY);
         rig.MeasureSideRoom(9f, 0f, -1.2f, 1.2f);
+        ShatterOverlappingScraps();
         if (!controller.IsGrounded) leftGround = true;
         else if ((leftGround || t > 4f) && controller.Velocity.y <= 0f) BeginDive();
         rig.ApplyPose();
@@ -624,7 +718,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         phase = Phase.Diving;
         phaseStart = Time.time;
         // 앞이 숙여진 채 닿는다(최소 12도) — 그 기울기 길로 미끄러져 들어간다.
-        divePitch = -Mathf.Clamp(Mathf.Abs(Mathf.Min(rig.Pitch, -12f)), 12f, MaxBodyPitch);
+        divePitch = -Mathf.Clamp(Mathf.Abs(Mathf.Min(rig.Pitch, -12f)), 12f, CurrentBodyPitchLimit);
         rig.Pitch = divePitch;
         diveSpeed = LaunchVelocity.magnitude * settings.diveCarry;
         diveDistance = 0f;
@@ -634,8 +728,11 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         // 다 숨는 데 필요한 깊이: 가장 높은 점(꼬리 위·드릴 끝)이 바닥 아래로 들어갈 만큼
         diveNeed = rig.HighestVisualWorldY() - groundY + .15f;
         SetHidden(true);
+        ShatterOverlappingScraps();
         Impact();
-        if (Mathf.Abs(divePitch) < MaxBodyPitch - 3f) rig.Kick(-2.6f);
+        // 9차: 땅에 솟을 때가 아니라 땅으로 파고들어갈 때(Dive 착지 충돌) 스크랩 파편이 튀어나간다.
+        FireDebris(new Vector2(rig.DrillTipWorld.x, groundY));
+        if (Mathf.Abs(divePitch) < CurrentBodyPitchLimit - 3f) rig.Kick(-2.6f);
         FeedSand(settings.sandDive);
     }
 
@@ -810,7 +907,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     // 차체 기울기와 드릴 축(차체 + 드릴 경첩)을 정면 기준 maxPitch − 여유 안으로 묶는다(사용자 규칙: 30도 이상 꺾이지 않는다).
     private void ClampPose(ref float pitch, ref float drill)
     {
-        float limit = MaxBodyPitch;
+        float limit = CurrentBodyPitchLimit;
         pitch = Mathf.Clamp(pitch, -limit, limit);
         drill = Mathf.Clamp(pitch + drill, -limit, limit) - pitch;
     }

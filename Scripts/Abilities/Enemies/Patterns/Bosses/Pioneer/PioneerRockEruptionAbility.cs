@@ -41,11 +41,6 @@ public sealed class PioneerRockEruptionAbility : AiAbility
     private float stageStart;
     private bool boreDone;
     private float boreStartAngle, boreStartPitch;
-    // 자리 잡기
-    private int dashDir;
-    private float dashDistance, dashStartX;
-    private bool turnAfterDash;
-    private float nextSkid;
 
     public Stage CurrentStage => stage;
     public int PlannedSpikes => spikes.Count;
@@ -61,8 +56,8 @@ public sealed class PioneerRockEruptionAbility : AiAbility
     public float PlannedSpikeHeight { get; private set; }
     public ZipCraneBase ReachedCrane { get; private set; }
 
-    // 자리 잡기 대시는 빠르게 달리므로 몸통 공격이다(Stomper 지뢰 전 준비 점프와 같은 취급).
-    public override bool IsBodyAttackActive => State == AbilityState.Windup && stage == Stage.Reposition && Mathf.Abs(controller.Velocity.x) > 3f;
+    // 9차: 드릴 분출 전 예고 없는 자리 잡기 대시를 제거했으므로 몸통 공격을 켜지 않는다.
+    public override bool IsBodyAttackActive => false;
 
     // 검증용: 계획한 가시의 바닥 점
     public Vector2[] SpikePoints()
@@ -94,7 +89,7 @@ public sealed class PioneerRockEruptionAbility : AiAbility
         // 가시는 보스와 따로 움직이지 않도록 씬 루트의 묶음 아래에 둔다(화면 보간·좌우 반전의 영향을 받지 않는다).
         spikeRoot = new GameObject(name + "_DrillSpikes").transform;
         if (settings != null && settings.spikePrefab != null)
-            for (int i = 0; i < Mathf.Min(settings.maxSpikes, 22); i++)
+            for (int i = 0; i < Mathf.Min(settings.maxSpikes, 48); i++)
                 pool.Push(CreateSpike());
     }
 
@@ -133,111 +128,20 @@ public sealed class PioneerRockEruptionAbility : AiAbility
         PlanReposition();
     }
 
-    // 플레이어가 앞·뒤 어디에 있는지와 거리, 앞뒤 벽 여유로 대시 방향·거리와 회전 여부를 정한다.
+    // 9차: 드릴 소환 전 예고 없는 후진·전진 대시를 제거해 플레이어가 굴착 동작을 보고 즉시 반응할 수 있게 한다.
+    // 플레이어가 뒤에 있으면 회전대로 방향만 맞춘 뒤 곧바로 굴착을 시작한다.
     private void PlanReposition()
     {
         var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
         int facing = controller.Facing >= 0 ? 1 : -1;
-        dashDir = 0;
-        dashDistance = 0f;
-        turnAfterDash = false;
         if (target == null) { BeginBore(); return; }
-        float px = target.transform.position.x, x = transform.position.x;
-        float ahead = (px - x) * facing;
-        float dist = Mathf.Abs(px - x);
-        float roomBack = Room(-facing, Mathf.Abs(rig.RearEndWorld.x - x));
-        float roomFront = Room(facing, rig.DrillReach);
-        float need = settings.desiredDistance - dist;
-        if (ahead >= 0f)
+        float ahead = (target.transform.position.x - transform.position.x) * facing;
+        if (ahead < 0f)
         {
-            // 앞에 있고 가까움 → 꼬리부터 후진해 벌린다.
-            if (dist < settings.minimumDistance)
-            {
-                float d = Mathf.Min(need, roomBack, settings.maxRepositionDistance);
-                if (d >= settings.minRepositionDistance) { dashDir = -facing; dashDistance = d; }
-            }
+            BeginTurn();
+            return;
         }
-        else
-        {
-            // 뒤에 있음 → 가까우면 드릴부터 전진해 벌린 뒤, 돌아서서 드릴이 플레이어를 보게 한다.
-            turnAfterDash = true;
-            if (dist < settings.minimumDistance)
-            {
-                float d = Mathf.Min(need, roomFront, settings.maxRepositionDistance);
-                if (d >= settings.minRepositionDistance) { dashDir = facing; dashDistance = d; }
-            }
-        }
-        if (dashDir != 0) BeginDash();
-        else if (turnAfterDash) BeginTurn();
-        else BeginBore();
-    }
-
-    // dir 쪽(월드 ±1)으로 extent(루트에서 몸 끝까지, 칸) 너머 벽까지 남은 거리. 벽이 없으면 넉넉한 값.
-    private float Room(int dir, float extent)
-    {
-        if (controller.Motor == null) return 0f;
-        var origin = (Vector2)transform.position + Vector2.up * .2f;
-        var hit = controller.Motor.RaycastEnvironment(origin, Vector2.right * dir, 60f);
-        if (hit.collider == null) return 60f;
-        return Mathf.Max(0f, hit.distance - extent - settings.wallMargin);
-    }
-
-    private void BeginDash()
-    {
-        stage = Stage.Reposition;
-        stageStart = Time.time;
-        dashStartX = transform.position.x;
-        nextSkid = Time.time;
-        int facing = controller.Facing >= 0 ? 1 : -1;
-        bool forward = dashDir == facing;
-        RepositionDirection = forward ? 1 : -1;
-        RepositionDistance = dashDistance;
-        rig.Pivot = forward ? PioneerRig.PosePivot.RearWheel : PioneerRig.PosePivot.FrontWheel;
-        rig.Thrust = forward ? 1f : 0f;
-        rig.SmokeBoost = forward ? .3f : 1f;
-        rig.DrillSpinTarget = settings.boreSpin * .6f;
-        rig.Kick(forward ? 2.2f : -2.2f);
-        Play(settings.repositionLaunchFeedback, forward ? rig.ThrusterPortWorld(0) : rig.WheelContactWorld(rig.WheelCount - 1), DashRotation());
-        controller.Velocity.x = dashDir * DashSpeed(0f);
-    }
-
-    private float DashSpeed(float progress)
-    {
-        float baseSpeed = dashDistance / Mathf.Max(.05f, settings.repositionDuration);
-        float factor = settings.repositionCurve != null && settings.repositionCurve.length > 0 ? settings.repositionCurve.Evaluate(progress) : 1f - progress;
-        return baseSpeed * Mathf.Max(settings.repositionMinimumSpeed, factor);
-    }
-
-    private void UpdateDash()
-    {
-        float traveled = Mathf.Abs(transform.position.x - dashStartX);
-        RepositionTraveled = traveled;
-        float k = Mathf.Clamp01(traveled / Mathf.Max(.1f, dashDistance));
-        controller.Velocity.x = dashDir * DashSpeed(k);
-        RepositionPeakSpeed = Mathf.Max(RepositionPeakSpeed, Mathf.Abs(controller.Velocity.x));
-        int facing = controller.Facing >= 0 ? 1 : -1;
-        bool forward = dashDir == facing;
-        float curve = settings.repositionCurve != null && settings.repositionCurve.length > 0 ? settings.repositionCurve.Evaluate(k) : 1f - k;
-        rig.Thrust = forward ? Mathf.Clamp01(curve * 1.3f) : 0f;
-        if (Time.time >= nextSkid)
-        {
-            nextSkid = Time.time + settings.skidInterval;
-            Play(settings.skidFeedback, rig.WheelContactWorld(forward ? 0 : rig.WheelCount - 1), DashRotation());
-        }
-        // 돌 필요가 없으면 제동하며 드릴을 꺾기 시작한다(대시와 굴착을 끊김 없이 잇는다).
-        if (!turnAfterDash && k >= settings.boreBlendStart)
-        {
-            float blend = Smooth((k - settings.boreBlendStart) / Mathf.Max(.01f, 1f - settings.boreBlendStart));
-            rig.DrillAngle = settings.drillDownAngle * .55f * blend;
-            rig.Pitch = settings.noseDownPitch * .6f * blend;
-        }
-        if (k >= 1f || Time.time - stageStart >= settings.repositionDuration * 3f)
-        {
-            controller.Velocity.x = 0f;
-            rig.Thrust = 0f;
-            if (turnAfterDash) BeginTurn();
-            else BeginBore();
-        }
+        BeginBore();
     }
 
     private void BeginTurn()
@@ -291,7 +195,6 @@ public sealed class PioneerRockEruptionAbility : AiAbility
     {
         switch (stage)
         {
-            case Stage.Reposition: UpdateDash(); break;
             case Stage.Turning:
                 controller.Velocity.x = 0f;
                 if (!rig.IsTurning) BeginBore();
@@ -331,27 +234,47 @@ public sealed class PioneerRockEruptionAbility : AiAbility
         if (motor == null) return;
         int facing = controller.Facing >= 0 ? 1 : -1;
         float entryX = EntryPoint().x;
-        float prevX = entryX;
-        float floorRef = groundY;
-        float x = prevX + facing * settings.firstSpikeOffset;
+        float spacing = Mathf.Max(.3f, settings.spikeSpacing);
+        float firstOffset = settings.firstSpikeOffset > 0f ? settings.firstSpikeOffset : spacing * .5f;
         float start = Time.time;
-        for (int i = 0; i < settings.maxSpikes; i++)
+
+        // 드릴이 박힌 자리를 중심으로 앞(+facing)·뒤(-facing) 양쪽 벽 끝까지 맵 전체에 등간격으로 가시를 배치한다.
+        float fwdPrevX = entryX, bwdPrevX = entryX;
+        float fwdFloor = groundY, bwdFloor = groundY;
+        float fwdX = entryX + facing * firstOffset;
+        float bwdX = entryX - facing * firstOffset;
+        bool fwdOpen = true, bwdOpen = true;
+        int index = 0;
+
+        bool TryAddDirection(int dir, int step, ref float prevX, ref float floorRef, ref float x)
         {
-            // 앞이 벽이면 그 앞에서 멈춘다(가시 폭 절반까지 본다).
+            if (spikes.Count >= settings.maxSpikes) return false;
             float span = Mathf.Abs(x - prevX) + settings.spikeWidth * .5f;
-            var wall = motor.RaycastEnvironment(new Vector2(prevX, floorRef + .5f), Vector2.right * facing, span);
-            if (wall.collider != null) break;
-            // 바닥이 없거나(발판 끝) 단차가 크면 멈춘다.
+            var wall = motor.RaycastEnvironment(new Vector2(prevX, floorRef + .5f), Vector2.right * dir, span);
+            if (wall.collider != null) return false;
             var floor = motor.RaycastFloorBelow(new Vector2(x, floorRef + .05f), .6f, 1.5f);
-            if (floor.collider == null || Mathf.Abs(floor.point.y - floorRef) > .75f) break;
-            spikes.Add(new Spike { x = x, floorY = floor.point.y, start = start + i * settings.spikeInterval, index = i });
+            if (floor.collider == null || Mathf.Abs(floor.point.y - floorRef) > .75f) return false;
+            spikes.Add(new Spike { x = x, floorY = floor.point.y, start = start + step * settings.spikeInterval, index = index++ });
             floorRef = floor.point.y;
             prevX = x;
-            x += facing * settings.spikeSpacing;
+            x += dir * spacing;
+            return true;
         }
-        // 가시 높이: 가시 줄 근처 크레인의 매달림 높이(없으면 spikeHeight). 가시마다 위쪽 천장 아래로 줄인다.
-        float lastX = spikes.Count > 0 ? spikes[spikes.Count - 1].x : entryX;
-        float wanted = ResolveSpikeHeight(groundY, entryX, lastX);
+
+        for (int step = 0; (fwdOpen || bwdOpen) && spikes.Count < settings.maxSpikes; step++)
+        {
+            if (fwdOpen) fwdOpen = TryAddDirection(facing, step, ref fwdPrevX, ref fwdFloor, ref fwdX);
+            if (bwdOpen) bwdOpen = TryAddDirection(-facing, step, ref bwdPrevX, ref bwdFloor, ref bwdX);
+        }
+
+        // 가시 높이: 맵 전체 가시 줄(minX~maxX) 근처 크레인의 매달림 높이(없으면 spikeHeight). 가시마다 위쪽 천장 아래로 줄인다.
+        float minX = entryX, maxX = entryX;
+        foreach (var spike in spikes)
+        {
+            if (spike.x < minX) minX = spike.x;
+            if (spike.x > maxX) maxX = spike.x;
+        }
+        float wanted = ResolveSpikeHeight(groundY, minX, maxX);
         PlannedSpikeHeight = wanted;
         foreach (var spike in spikes)
         {
@@ -531,7 +454,6 @@ public sealed class PioneerRockEruptionAbility : AiAbility
     }
 
     private Quaternion FacingRotation() => controller.Facing >= 0 ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
-    private Quaternion DashRotation() => dashDir >= 0 ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
 
     private void Play(FeedbackDataSO feedback, Vector2 position, Quaternion rotation)
     {

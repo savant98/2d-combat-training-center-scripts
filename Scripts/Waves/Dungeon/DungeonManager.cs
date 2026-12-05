@@ -158,11 +158,15 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private bool CutsceneBlocking => cutscenes != null && cutscenes.BlocksDungeon;
 
     // ── 읽기 전용 상태(IDungeonCombatSource) ──
-    public DungeonRoomPhase Phase => insideSecret == null ? phase : DungeonRoomPhase.None;
-    public int HostilesRemaining => (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredRemaining : 0;
-    public int HostilesTotal => insideSecret == null && encounter != null ? encounter.RequiredTotal : 0;
-    public bool HostilesAllSpawned => encounter == null || encounter.SpawningDone;
-    public IReadOnlyList<EnemyController> HostileEnemies => (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredEnemies : NoEnemies;
+    public DungeonRoomPhase Phase => insideSecret != null ? SecretCombatPhase : phase;
+    public int HostilesRemaining => insideSecret != null ? SecretHostilesRemaining
+        : (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredRemaining : 0;
+    public int HostilesTotal => insideSecret != null ? SecretHostilesTotal
+        : encounter != null ? encounter.RequiredTotal : 0;
+    public bool HostilesAllSpawned => insideSecret != null ? SecretHostilesAllSpawned
+        : encounter == null || encounter.SpawningDone;
+    public IReadOnlyList<EnemyController> HostileEnemies => insideSecret != null ? SecretHostileEnemies
+        : (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredEnemies : NoEnemies;
     public bool IsBossRoom => floor != null && currentRoom >= 0 && currentRoom == floor.layout.bossRoom;
     public bool IsHalted => floor == null || WaveHalted();
 
@@ -280,6 +284,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private void OnDestroy()
     {
         DungeonRunState.Exit(this);
+        ResetSecretGate();
         EndFloor(false);
         Unsubscribe();
         if (minimapView != null) { try { minimapView.Unbind(); } catch (Exception e) { Debug.LogException(e); } }
@@ -361,6 +366,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     {
         floorSerial++;
         floor = next;
+        if (next.waveIndex == 0)
+        {
+            ResetSecretGate();
+            nextSecretEncounterOrder = 0;
+        }
         begun = true;
         floorCleared = false;
         passing = false;
@@ -467,6 +477,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         clearGate?.Tick(Time.deltaTime);
         // 연구소: 서버 습격 시계는 Player가 어느 방에 있든 흐른다(아래 방 이동 감지의 조건보다 먼저).
         TickLab();
+        // Stomper 처치 후 Wave 2가 종료된 상태에서도 보스 방 왼쪽 비밀 통로와 잠긴 문 방 이동을 처리한다.
+        if (TickBossSecretPassage()) return;
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
         if (CheckSecretPassage()) return;
         var state = RoomState(currentRoom);

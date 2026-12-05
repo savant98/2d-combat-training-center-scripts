@@ -47,8 +47,9 @@ using UnityEngine;
 [DefaultExecutionOrder(150)]   // 크레인(100)이 하차를 처리한 뒤 도착 보호를 푼다.
 public sealed class FacilityZip : MonoBehaviour
 {
-    public const float BufferTime = .2f;          // 선입력(점프 선입력과 같은 값)
-    public const float AttackGrace = .15f;        // 공격이 끝난 뒤 붙기를 받지 않는 시간
+    public const float BufferTime = .2f;          // 일반 선입력(점프 선입력과 같은 값)
+    public const float AttackBufferTime = .45f;   // 공격(주무기·보조무기) 실행 중 누른 상호작용 선입력 유지 시간(후딜레이 도달 시 판정)
+    public const float AttackGrace = 0f;          // 후딜레이·공격 직후에도 자연스럽게 탑승 가능하도록 직후 차단 제거
     public const float UpHoldLimit = .1f;         // ↑가 이만큼 이미 눌려 있던 채 들어온 상호작용 입력은 위 조준으로 본다(판단값)
     public const float Speed = 60f;               // 칸/초(대시 30의 2배)
     public const float MinTime = .06f, MaxTime = .25f;
@@ -121,6 +122,8 @@ public sealed class FacilityZip : MonoBehaviour
     private WavePlayerStart hold;
     private readonly InputBuffer buffer = new InputBuffer(BufferTime);
     private float lastAttackTime = -999f;
+    private float attackBufferUntil = -999f;  // 공격(Windup·Execute) 중 누른 선입력 만료 시각
+    private bool bufferedDuringAttack;        // 선입력이 공격 잠금 중에 들어왔는지(후딜레이 진입 즉시 대상 유무로 확정·폐기)
     private float pressTime = -999f;          // 받아들인 마지막 ↑ 시각(확정 대기 기준)
     private int pressFrame = int.MaxValue;    // 6차 T2: 받아들인 마지막 ↑의 프레임(상호작용 지점이 같은 ↑를 처리했는지 비교)
     private float attackInputTime = -999f;    // 마지막 무장 공격 입력 시각(공격 실행 여부와 무관)
@@ -152,7 +155,7 @@ public sealed class FacilityZip : MonoBehaviour
     /// <summary>지금 고른 붙기 대상(검사용·크레인 직선 표시).</summary>
     public IZipAnchor Focused => focused;
     /// <summary>5차: 누른 순간 고정한 대상(확정 대기 중에만, 없으면 null). 크레인은 이때 직선을 실선으로 밝힌다.</summary>
-    public IZipAnchor Locked => buffer.IsValid && !zipping ? pressTarget : null;
+    public IZipAnchor Locked => HasBufferedInput && !zipping ? pressTarget : null;
     /// <summary>5차: 이번 프레임에 후보 표시(직선·흐린 표적 괄호)를 보일 수 있는 상태인지(키 안내 우선·입력 차단·붙는 중이면 false).</summary>
     public bool CandidatesShown { get; private set; }
     /// <summary>5차: 이번 프레임 선택에 쓴 방향 입력(x ∈ {−1, 0, 1}, y ∈ {−1, 0} — 검사용).</summary>
@@ -175,8 +178,15 @@ public sealed class FacilityZip : MonoBehaviour
     public float LastDuration { get; private set; }
     /// <summary>마지막 붙기 대상(검사용 — 누른 순간 고정 확인).</summary>
     public IZipAnchor LastTarget { get; private set; }
-    /// <summary>선입력이 남아 있는지(검사용).</summary>
-    public bool HasBufferedInput => buffer.IsValid;
+    /// <summary>선입력이 남아 있는지(검사용 — 일반 버퍼 또는 공격 중 선입력).</summary>
+    public bool HasBufferedInput => buffer.IsValid || (bufferedDuringAttack && Time.time <= attackBufferUntil);
+    private void ClearBuffer()
+    {
+        buffer.Reset();
+        bufferedDuringAttack = false;
+        attackBufferUntil = -999f;
+        pressTarget = null;
+    }
     /// <summary>시야를 모터에 실제로 물은 수·기억을 재사용한 수(검사용, fix4zip).</summary>
     public int SightQueries { get; private set; }
     public int SightReuses { get; private set; }
@@ -195,9 +205,9 @@ public sealed class FacilityZip : MonoBehaviour
     {
         var r = runner;
         if (r == null || p == null || !r.isActiveAndEnabled || r.player != p) return false;
-        if (r.Blocked(p, true, out _)) return false;
+        if (r.HardBlocked(p, true, out _)) return false;
         // 같은 프레임에 무장 공격 입력이 먼저 왔으면 확정 대기에서 취소된다(Update의 AttackCancelWindow 규칙).
-        if (r.attackInputTime >= Time.time) return false;
+        if (r.attackInputTime >= Time.time && !r.IsAttackLocked(p)) return false;
         if (r.focused != null && r.Valid(p, r.focused, true)) return true;
         return r.Pick(p, true, r.ReadAim(p)) != null;
     }
@@ -229,8 +239,7 @@ public sealed class FacilityZip : MonoBehaviour
         }
         player = next;
         sightMemo.Clear();
-        buffer.Reset();
-        pressTarget = null;
+        ClearBuffer();
         hangingLast = lastLeft = null;
         lastLeftTime = -999f;
         upHeld = 0f;
@@ -253,21 +262,30 @@ public sealed class FacilityZip : MonoBehaviour
         {
             Ignored++;
             LastIgnoreReason = SameInputReason;
-            buffer.Reset();
-            pressTarget = null;
+            ClearBuffer();
             return;
         }
-        if (Blocked(player, true, out string reason))
+        if (HardBlocked(player, true, out string reason))
         {
             Ignored++;
             LastIgnoreReason = reason;
-            buffer.Reset();
-            pressTarget = null;
+            ClearBuffer();
             return;
         }
         pressTime = Time.time;
         pressFrame = Time.frameCount;
-        buffer.RegisterInput();
+        bool lockedByAttack = IsAttackLocked(player);
+        bufferedDuringAttack = lockedByAttack;
+        if (lockedByAttack)
+        {
+            buffer.Reset();
+            attackBufferUntil = Time.time + AttackBufferTime;
+        }
+        else
+        {
+            attackBufferUntil = -999f;
+            buffer.RegisterInput();
+        }
         // 5차: 누른 순간 표시 중이던 대상과 방향을 고정한다(확정 때 ↑가 아직 눌려 있어도 대상이 바뀌지 않게).
         pressTarget = focused;
         pressAim = ReadAim(player);
@@ -317,39 +335,47 @@ public sealed class FacilityZip : MonoBehaviour
         if (allowed)
         {
             // 확정 대기 중에는 누른 순간의 대상을 그대로 표시한다(유효할 때만 — 무효가 되면 다시 고른다).
-            if (buffer.IsValid && pressTarget != null && Valid(player, pressTarget, false)) best = pressTarget;
+            if (HasBufferedInput && pressTarget != null && Valid(player, pressTarget, false)) best = pressTarget;
             else best = Pick(player, false, Aim);
         }
         SetFocus(best);
-        if (!buffer.IsValid) { pressTarget = null; return; }
+        if (!HasBufferedInput) { ClearBuffer(); return; }
         // 6차 T2: 이 ↑(또는 그 뒤의 ↑)를 상호작용 지점이 처리했으면 버린다 — 이 개체가 InteractAbility보다 먼저 구독돼 선입력을 먼저 받았어도 여기서 걸러진다.
         if (FacilityInteractArbiter.HandledFrame >= pressFrame)
         {
-            buffer.Reset();
-            pressTarget = null;
+            ClearBuffer();
             Ignored++;
             LastIgnoreReason = SameInputReason;
             return;
         }
-        if (Blocked(player, false, out _)) { buffer.Reset(); pressTarget = null; return; }
+        if (HardBlocked(player, false, out _)) { ClearBuffer(); return; }
         // ↑ 뒤 0.08초 안에 무장 공격 입력이 왔으면 위 조준 공격으로 보고 버린다(아직 Begin 전 — 구속·이동 없음).
-        if (attackInputTime >= pressTime && attackInputTime - pressTime <= AttackCancelWindow)
+        // 공격 중에 선입력한 경우(bufferedDuringAttack)에는 누른 뒤 새로 들어온 공격 입력만 취소로 본다.
+        bool attackAfterPress = bufferedDuringAttack
+            ? (attackInputTime > pressTime + 1e-4f && attackInputTime - pressTime <= AttackCancelWindow)
+            : (attackInputTime >= pressTime && attackInputTime - pressTime <= AttackCancelWindow);
+        if (attackAfterPress)
         {
-            buffer.Reset();
-            pressTarget = null;
+            ClearBuffer();
             Ignored++;
             LastIgnoreReason = "↑ 뒤 공격 입력";
             return;
         }
-        // 확정 대기: 누른 뒤 0.08초가 지나야 붙는다(그 사이 공격 입력을 기다린다). 부동소수 눈금(0.01초 Step) 여유 1e-4.
-        if (Time.time - pressTime < AttackCancelWindow - 1e-4f) return;
+        // 공격 실행 구간(Windup·Execute) 중 선입력한 경우: 후딜레이(Recover) 또는 종료(None)에 도달할 때까지 선입력을 유지하며 대기한다.
+        if (IsAttackLocked(player)) return;
+        // 일반 입력 확정 대기: 누른 뒤 0.08초가 지나야 붙는다(공격 중 선입력으로 이미 대기했다면 후딜레이 도달 즉시 평가).
+        if (!bufferedDuringAttack && Time.time - pressTime < AttackCancelWindow - 1e-4f) return;
         if (zipping) return;
         // 실제 붙기 직전에는 시야를 새로 묻는다(표시용 선택은 최대 0.1초 지난 기억을 쓴다 — fix4zip).
-        // 5차: 누른 순간 고정한 대상이 여전히 유효하면 그 대상, 아니면 누른 순간의 방향으로 다시 고른다. 없으면 선입력이 남는 동안 다음 프레임에 다시 본다.
+        // 5차: 누른 순간 고정한 대상이 여전히 유효하면 그 대상, 아니면 누른 순간의 방향으로 다시 고른다.
         var chosen = pressTarget != null && Valid(player, pressTarget, true) ? pressTarget : Pick(player, true, pressAim);
-        if (chosen == null) return;
-        buffer.Reset();
-        pressTarget = null;
+        if (chosen == null)
+        {
+            // 공격 중 선입력이 후딜레이에 도달했을 때 상호작용 가능한 크레인이 없으면 그 즉시 버린다(뒤늦은 오발동 방지).
+            if (bufferedDuringAttack) ClearBuffer();
+            return;
+        }
+        ClearBuffer();
         SetFocus(chosen);
         if (chosen is IZipCallTarget call)
         {
@@ -426,8 +452,14 @@ public sealed class FacilityZip : MonoBehaviour
         return !OtherHold(p);
     }
 
-    /// <summary>입력을 받지 않을 이유(없으면 false). press = 방금 누른 입력(위 조준 유지 검사는 누른 순간에만).</summary>
-    private bool Blocked(PlayerController p, bool press, out string reason)
+    private bool IsAttackLocked(PlayerController p)
+    {
+        var attack = p != null && p.AbilityManager != null ? p.AbilityManager.AttackAbility : null;
+        return attack != null && attack.IsAttackActionLocked;
+    }
+
+    /// <summary>공격 중 선입력으로도 받을 수 없는 즉시 차단 이유(없으면 false). press = 방금 누른 입력(위 조준 유지 검사는 누른 순간에만).</summary>
+    private bool HardBlocked(PlayerController p, bool press, out string reason)
     {
         reason = string.Empty;
         if (p == null || !p.isActiveAndEnabled) { reason = "Player 없음"; return true; }
@@ -435,9 +467,6 @@ public sealed class FacilityZip : MonoBehaviour
         if (!p.CanReceiveInput) { reason = "입력 차단"; return true; }
         var abilities = p.AbilityManager;
         if (abilities != null && abilities.HitAbility != null && abilities.HitAbility.IsActive) { reason = "피격 경직"; return true; }
-        var attack = abilities != null ? abilities.AttackAbility : null;
-        if (attack != null && attack.IsActive) { reason = "공격 중"; return true; }
-        if (Time.time - lastAttackTime < AttackGrace) { reason = "공격 직후"; return true; }
         if (press && upHeld >= UpHoldLimit) { reason = "위 조준 유지"; return true; }
         if (FacilityInteractArbiter.Preferred(p) != null) { reason = "상호작용 안내 우선"; return true; }
         if (FacilityInteractArbiter.IsBusy) { reason = "시설 작동 중"; return true; }
@@ -603,7 +632,8 @@ public sealed class FacilityZip : MonoBehaviour
             var abilities = p.AbilityManager;
             if (abilities != null)
             {
-                if (abilities.InteractAbility != null) abilities.InteractAbility.Interrupt();
+                if (abilities.AttackAbility != null && abilities.AttackAbility.IsActive) abilities.AttackAbility.CancelForInteract();
+                if (abilities.InteractAbility != null) { abilities.InteractAbility.ClearPendingInput(); abilities.InteractAbility.Interrupt(); }
                 if (abilities.DashAbility != null) { abilities.DashAbility.Interrupt(); abilities.DashAbility.ClearPendingInput(); }
                 if (abilities.JumpAbility != null) abilities.JumpAbility.ClearPendingInput();
             }

@@ -338,6 +338,9 @@ public sealed class PioneerRig : MonoBehaviour, IBossCameraSubject
 
     private void OnEnable()
     {
+        if (controller == null) controller = GetComponent<EnemyController>();
+        TurnCount = 0;
+        if (controller != null && controller.Facing != 1) controller.FacingUpdate(1);
         ResetMechanism();
         DrillSpin = idleSpin;
         flameLevel = 0f;
