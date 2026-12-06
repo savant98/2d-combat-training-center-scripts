@@ -50,20 +50,25 @@ public class InputManager : MonoBehaviour
     public bool HasStoreSkillBinding => storeSkillAction != null && storeSkillAction.bindings.Count > 0
         && !string.IsNullOrEmpty(storeSkillAction.bindings[0].effectivePath);
 
-    public static bool StoreSkillPressed() => Instance != null && Instance.HasStoreSkillBinding && ConsumeMenuButton(Instance.storeSkill);
+    public static bool StoreSkillPressed() => Instance != null && Instance.HasStoreSkillBinding && ConsumeButtonPress(Instance.storeSkill, acceptQuickTap: true);
 
-    public static bool MenuConfirmPressed() => Instance != null && ConsumeMenuButton(Instance.menuConfirm);
+    public static bool MenuConfirmPressed() => Instance != null && ConsumeButtonPress(Instance.menuConfirm);
     public static bool MenuCancelPressed()
     {
-        if (Instance == null || !ConsumeMenuButton(Instance.menuCancel)) return false;
+        if (Instance == null || !ConsumeButtonPress(Instance.menuCancel)) return false;
         // Esc로 들어온 메뉴 취소를 처리했으면 같은 입력의 Escape 버튼도 소비한다(UIManager의 Esc 처리가 한 번 더 닫거나 일시정지를 열지 않게).
-        if (Instance.menuCancelFromEscape && Instance.buttonDatas.TryGetValue(Button.Escape, out var escape)) ConsumeMenuButton(escape);
+        if (Instance.menuCancelFromEscape && Instance.buttonDatas.TryGetValue(Button.Escape, out var escape)) ConsumeButtonPress(escape);
         return true;
     }
-    private static bool ConsumeMenuButton(ButtonData data)
+    private static bool ConsumeButtonPress(ButtonData data, bool acceptQuickTap = false)
     {
-        if (data.state != ButtonState.Pressed) return false;
-        data.state = ButtonState.Held;
+        if (data.state == ButtonState.Pressed)
+            data.state = ButtonState.Held;
+        // 한 입력 갱신에서 누르고 뗐다면 누름을 한 번 전달하고 Released 상태를 유지한다.
+        else if (!acceptQuickTap || data.state != ButtonState.Released || !data.pressedThisFrame)
+            return false;
+
+        if (acceptQuickTap) data.pressedThisFrame = false;
         return true;
     }
 
@@ -330,20 +335,12 @@ public class InputManager : MonoBehaviour
 
     public static bool Pressed(Button b)
     {
-        if (Instance == null) return false;
-
-        if (Instance.buttonDatas.TryGetValue(b, out var buttonData))
-        {
-            if (buttonData.state == ButtonState.Pressed)
-            {
-                buttonData.state = ButtonState.Held;
-                // Esc로 처리한 Escape는 같은 입력의 메뉴 취소도 소비한다. 입력 잠금 중에 삼킨 Esc나 일시정지를 연 Esc가
-                // 잠금이 풀린 뒤 맨 위 UI의 OnCancel로 한 번 더 전해지지 않게 한다.
-                if (b == Button.Escape && Instance.menuCancelFromEscape) ConsumeMenuButton(Instance.menuCancel);
-                return true;
-            }
-        }
-        return false;
+        if (Instance == null || !Instance.buttonDatas.TryGetValue(b, out var buttonData)) return false;
+        if (!ConsumeButtonPress(buttonData, acceptQuickTap: b != Button.Escape)) return false;
+        // Esc로 처리한 Escape는 같은 입력의 메뉴 취소도 소비한다. 입력 잠금 중에 삼킨 Esc나 일시정지를 연 Esc가
+        // 잠금이 풀린 뒤 맨 위 UI의 OnCancel로 한 번 더 전해지지 않게 한다.
+        if (b == Button.Escape && Instance.menuCancelFromEscape) ConsumeButtonPress(Instance.menuCancel);
+        return true;
     }
     public static bool PressedAnyButton()
     {

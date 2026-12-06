@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using UnityEngine;
 public class ReadOnlyAttribute : PropertyAttribute { }
+// PlayerController가 이번 프레임의 입력을 등록한 다음 Ability를 갱신한다.
+[DefaultExecutionOrder(1)]
 public class AbilityManager : MonoBehaviour
 {
     public PlayerStateMachine StateMachine { get; private set; }
@@ -74,6 +76,7 @@ public class AbilityManager : MonoBehaviour
 
         // 최종 상태 결정
         UpdateState();
+        moveAbility?.UpdateAnimation();
 
         // 디버그 상태 표시
         debugState = StateMachine.CurrentState;
