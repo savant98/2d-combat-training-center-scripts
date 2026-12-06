@@ -28,6 +28,7 @@ public sealed class LobbyOnboarding : MonoBehaviour
     public const int StepMailRead = 30;         // 메일을 확인했다. 훈련 메뉴로 안내한다
     // 환영 메일이 있는 자리(단말기의 수신함 탭, 맨 위 항목)
     public const int MailTab = 3, MailEntry = 0;
+    internal const string FieldTerminalTutorialEvent = "FieldTerminalTutorial";
 
     [Header("연결")]
     [SerializeField] private InventoryTerminalMenu terminal;
@@ -82,6 +83,13 @@ public sealed class LobbyOnboarding : MonoBehaviour
     private StageHUD stageHud;
     private bool homesCached, subscribed, focusing;
     private UIManager focusOwner;
+    private bool pauseInputWasBlocked;
+    private DungeonFieldTerminal fieldGuide;
+    private GameTimeController fieldPauseOwner;
+    private RectTransform openPromptRect;
+    private TextMeshProUGUI openPromptText;
+    private string lobbyOpenPrompt;
+    private Vector2 openPromptHome;
     private int shownStep = -1;
 
     /// <summary>세이브의 안내 단계. 안내를 걸 수 없는 상태(슬롯 없음·도입부 전)면 끝난 것으로 본다.</summary>
@@ -155,6 +163,7 @@ public sealed class LobbyOnboarding : MonoBehaviour
                 terminal.OpeningHomeIndex -= OpeningHomeIndex;
             }
         }
+        StopFieldGuide();
         SetFocusing(false);
         HideAll();
     }
@@ -224,6 +233,7 @@ public sealed class LobbyOnboarding : MonoBehaviour
             if (focusOwner != null)
             {
                 focusOwner.PushGameplayBlock();
+                pauseInputWasBlocked = focusOwner.PauseInputBlocked;
                 focusOwner.PauseInputBlocked = true;
             }
         }
@@ -232,11 +242,42 @@ public sealed class LobbyOnboarding : MonoBehaviour
             if (focusOwner != null)
             {
                 focusOwner.PopGameplayBlock();
-                focusOwner.PauseInputBlocked = false;
+                focusOwner.PauseInputBlocked = pauseInputWasBlocked;
             }
             focusOwner = null;
             if (focusDim != null) focusDim.Clear();
         }
+    }
+
+    private bool UpdateFieldGuide(DungeonFieldTerminal candidate)
+    {
+        if (fieldGuide != null && fieldGuide == candidate) return true;
+        StopFieldGuide();
+        if (candidate == null || !candidate.CanOpen(out _)) return false;
+
+        fieldGuide = candidate;
+        fieldGuide.GuidedOpen = OpenGuidedFieldTerminal;
+        fieldPauseOwner = GameTimeController.Instance;
+        fieldPauseOwner.PushPause();
+        return true;
+    }
+
+    private bool OpenGuidedFieldTerminal()
+    {
+        var target = fieldGuide;
+        StopFieldGuide();
+        SetFocusing(false);
+        if (target == null || !target.TryOpen()) return false;
+        DataManager.Instance.CompleteEvent(FieldTerminalTutorialEvent);
+        return true;
+    }
+
+    private void StopFieldGuide()
+    {
+        if (fieldGuide != null) fieldGuide.GuidedOpen = null;
+        fieldGuide = null;
+        if (fieldPauseOwner != null) fieldPauseOwner.PopPause();
+        fieldPauseOwner = null;
     }
 
     // ---- 진행과 표시 ----
@@ -273,19 +314,6 @@ public sealed class LobbyOnboarding : MonoBehaviour
         bool guiding = inLobby && alive && !busy && step >= StepMailArrived && step < SaveData.OnboardingDone;
         if (step != shownStep) ApplyMailState(step);
 
-        // 메일이 온 뒤 확인할 때까지: 한 곳만 남기고 나머지 입력을 받지 않는다.
-        // 다시 접속해 이어질 때도 바닥에 선 뒤에 시작한다(이미 시작했으면 그대로 간다).
-        bool wantFocus = guiding && unread && !otherMenu && (focusing || open || player.IsGrounded);
-        SetFocusing(wantFocus);
-        if (focusing && focusDim != null)
-        {
-            RectTransform target = !open ? iconFocus
-                : terminal.IsHomeVisible ? homeMailCard
-                : terminal.SelectedTab == MailTab && !terminal.IsDetailOpen ? mailCard : null;
-            if (target != null) focusDim.Focus(target, focusPadding);
-            else focusDim.Cover();
-        }
-
         // 목표 표시. 단말기든 훈련 메뉴든 화면을 쓰는 메뉴가 열려 있는 동안에는 아이콘과 길잡이를 치운다(그동안은 단말기도 열리지 않는다).
         bool menuOpen = open || otherMenu;
         var waves = WaveManager.ActiveInstance;
@@ -296,8 +324,25 @@ public sealed class LobbyOnboarding : MonoBehaviour
             && DungeonHudGate.IsHudVisible();
         var fieldTerminal = inTraining ? DungeonFieldTerminal.ActiveInput : null;
         bool showIcon = (inLobby || fieldTerminal != null) && alive && !busy && !menuOpen;
+        var tracker = TrainingRunTracker.Instance;
+        var data = DataManager.Instance;
+        bool fieldGuideEligible = showIcon && fieldTerminal != null && tracker != null && tracker.IsRunActive
+            && tracker.TrainingDefinition.trainingId == "CombatBasic" && data != null && data.HasSelectedSlot
+            && !data.HasCompletedEvent(FieldTerminalTutorialEvent);
+        bool guidingField = UpdateFieldGuide(fieldGuideEligible ? fieldTerminal : null);
+        // 로비 메일과 현장 단말기 안내가 같은 입력 잠금과 강조 표시를 사용한다.
+        bool guidingMail = guiding && unread && !otherMenu && (focusing || open || player.IsGrounded);
+        SetFocusing(guidingMail || guidingField);
+        if (focusing && focusDim != null)
+        {
+            RectTransform target = guidingField || !open ? iconFocus
+                : terminal.IsHomeVisible ? homeMailCard
+                : terminal.SelectedTab == MailTab && !terminal.IsDetailOpen ? mailCard : null;
+            if (target != null) focusDim.Focus(target, focusPadding);
+            else focusDim.Cover();
+        }
         bool showBadge = inLobby && showIcon && unread && step >= StepMailArrived;
-        bool showOpen = guiding && unread && !menuOpen;
+        bool showOpen = guidingField || (guiding && unread && !menuOpen);
         bool showRead = guiding && open && step < SaveData.OnboardingDone;
         var entrance = guiding && !unread && !menuOpen ? FindEntrance() : null;
         bool showArrow = entrance != null;
@@ -310,11 +355,11 @@ public sealed class LobbyOnboarding : MonoBehaviour
         toastAlpha = Mathf.MoveTowards(toastAlpha, toastTarget, delta * 4f);
 
         bool canClick = showIcon && iconAlpha > .5f && (inLobby ? step >= StepMailArrived && terminal != null && !terminal.IsTransitioning
-            : fieldTerminal != null && fieldTerminal.CanOpen(out _));
+            : guidingField || (fieldTerminal != null && fieldTerminal.CanOpen(out _)));
         float time = Time.unscaledTime;
         if (iconGroup != null)
         {
-            bool notify = showIcon && fieldTerminal != null && fieldTerminal.HasObjectiveUpdate;
+            bool notify = showIcon && !guidingField && fieldTerminal != null && fieldTerminal.HasObjectiveUpdate;
             float flash = notify ? .5f + .5f * Mathf.Cos(time * Mathf.PI * 2f / .8f) : 1f;
             iconGroup.alpha = iconAlpha * Mathf.Lerp(.28f, 1f, flash);
             iconGroup.interactable = iconGroup.blocksRaycasts = canClick;
@@ -346,6 +391,13 @@ public sealed class LobbyOnboarding : MonoBehaviour
         if (toastRoot != null) toastRoot.anchoredPosition = toastHome + new Vector2((1f - toastAlpha) * 60f, 0f);
         // 안내 글은 늘 또렷하게 두고(뒤 배경이 비치면 읽기 어렵다) 키 그림만 눌러 보라는 듯 커졌다 작아진다.
         if (openPromptGroup != null) openPromptGroup.alpha = openAlpha;
+        if (showOpen && openPromptText != null)
+        {
+            string message = guidingField ? "훈련 단말기를 여십시오" : lobbyOpenPrompt;
+            if (openPromptText.text != message) openPromptText.text = message;
+            openPromptRect.anchoredPosition = guidingField && iconRoot != null
+                ? openPromptHome + Vector2.up * (iconRoot.anchoredPosition.y - iconHome.y) : openPromptHome;
+        }
         if (openPromptKey != null) openPromptKey.localScale = Vector3.one * (1f + .12f * Mathf.Max(0f, Mathf.Sin(time * 5f)));
         if (readPromptGroup != null) readPromptGroup.alpha = readAlpha;
         if (readPromptText != null)
@@ -374,6 +426,13 @@ public sealed class LobbyOnboarding : MonoBehaviour
         if (homesCached) return;
         homesCached = true;
         if (toastRoot != null) toastHome = toastRoot.anchoredPosition;
+        if (openPromptGroup != null)
+        {
+            openPromptRect = (RectTransform)openPromptGroup.transform;
+            openPromptHome = openPromptRect.anchoredPosition;
+            openPromptText = openPromptRect.Find("Message")?.GetComponent<TextMeshProUGUI>();
+            if (openPromptText != null) lobbyOpenPrompt = openPromptText.text;
+        }
         stageHud = FindFirstObjectByType<StageHUD>(FindObjectsInactive.Include);
         if (iconRoot == null) return;
         iconHome = iconRoot.anchoredPosition;

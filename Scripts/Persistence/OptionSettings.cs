@@ -26,7 +26,7 @@ public class OptionSettings
     public string bindingOverrides = "";
     public string mouseBindingOverrides = "";
     public bool mouseAim;
-    public bool rangedAutoAim;
+    public bool rangedAutoAim = true;
 
     public string ActiveBindingOverrides
     {

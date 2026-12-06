@@ -299,6 +299,8 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>Tab 입력이 켜져 있는지 확인한다.</summary>
     public bool IsInputEnabled => actionEnabled;
     public static DungeonFieldTerminal ActiveInput { get; private set; }
+    // 첫 안내를 소유한 쪽이 잠금을 해제한 뒤 같은 열기 경로로 돌아온다.
+    internal System.Func<bool> GuidedOpen { get; set; }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetActiveInput() => ActiveInput = null;
@@ -1405,6 +1407,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     /// <summary>조건을 확인하고 연다(Tab). 열었으면 true.</summary>
     public bool TryOpen()
     {
+        if (GuidedOpen != null) return GuidedOpen();
         if (!CanOpen(out _)) return false;
         Open(true);
         return true;

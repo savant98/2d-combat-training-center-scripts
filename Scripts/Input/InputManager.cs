@@ -28,11 +28,11 @@ public class InputManager : MonoBehaviour
         ("Move", "right", "<Keyboard>/d"),
         ("Jump", null, "<Keyboard>/space"),
         ("Attack", null, "<Mouse>/leftButton"),
-        ("Dash", null, "<Mouse>/rightButton"),
+        ("Dash", null, "<Keyboard>/shift"),
         ("SecondaryWeapon", null, "<Keyboard>/q"),
-        ("Interact", null, "<Keyboard>/e"),
-        ("SwapWeapon", null, "<Keyboard>/f"),
-        ("Gear", null, "<Keyboard>/shift")
+        ("Interact", null, "<Keyboard>/f"),
+        ("SwapWeapon", null, "<Keyboard>/e"),
+        ("Gear", null, "<Mouse>/rightButton")
     };
     readonly private Dictionary<Button, ButtonData> buttonDatas = new();
 
