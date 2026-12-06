@@ -13,8 +13,12 @@ public sealed class TrainingRecordView : MonoBehaviour
 
     private void OnEnable()
     {
-        if (Application.isPlaying) Refresh();
+        if (!Application.isPlaying) return;
+        if (conditionsView == null) DataManager.DifficultyChanged += RefreshLegacyConditions;
+        Refresh();
     }
+
+    private void OnDisable() => DataManager.DifficultyChanged -= RefreshLegacyConditions;
 
     public void Refresh()
     {
@@ -27,16 +31,23 @@ public sealed class TrainingRecordView : MonoBehaviour
         timeText.text = hasRecord ? TrainingScoreFormatHelper.FormatTime(best.bestTimeSeconds) : "-";
         if (hasRecord) TrainingScoreFormatHelper.GradeToText(best.bestGrade, gradeText);
         if (conditionsView != null) conditionsView.SetTraining(training);
-        else if (conditionsText != null) conditionsText.text = FormatConditions(training);
+        else RefreshLegacyConditions();
+    }
+
+    private void RefreshLegacyConditions()
+    {
+        if (conditionsText != null) conditionsText.text = FormatConditions(training);
     }
 
     public static string FormatConditions(TrainingDefinitionSO definition)
     {
         if (definition == null || definition.rules == null) return "-";
         var text = new StringBuilder();
-        foreach (var rule in definition.rules)
+        GameDifficulty difficulty = DataManager.Difficulty;
+        foreach (var configured in definition.rules)
         {
-            if (rule.grade == Grade.Poor) continue;
+            if (configured.grade == Grade.Poor) continue;
+            GradeRule rule = configured.WithDifficulty(difficulty);
             string name, color;
             switch (rule.grade)
             {
@@ -47,10 +58,15 @@ public sealed class TrainingRecordView : MonoBehaviour
             }
             if (text.Length > 0) text.Append('\n');
             text.Append("<color=#").Append(color).Append('>').Append(name).Append("</color>  ");
-            text.Append(rule.maxHits < 0 ? "피격 제한 없음" : $"피격 {rule.maxHits}회 이하");
-            text.Append(" · ");
-            text.Append(rule.maxTimeSeconds < 0 ? "시간 제한 없음" : TrainingScoreFormatHelper.FormatTime(rule.maxTimeSeconds) + " 이내");
+            text.Append(FormatRuleLimits(rule));
         }
         return text.Length > 0 ? text.ToString() : "-";
+    }
+
+    internal static string FormatRuleLimits(GradeRule rule)
+    {
+        string hits = rule.maxHits < 0 ? "피격 제한 없음" : $"피격 {rule.maxHits}회 이하";
+        string time = rule.maxTimeSeconds < 0 ? "시간 제한 없음" : TrainingScoreFormatHelper.FormatTime(rule.maxTimeSeconds) + " 이내";
+        return hits + " · " + time;
     }
 }

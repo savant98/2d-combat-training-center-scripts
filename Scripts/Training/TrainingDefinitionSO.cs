@@ -6,6 +6,13 @@ public struct GradeRule
     public Grade grade;
     public int maxHits;
     public float maxTimeSeconds;
+
+    public GradeRule WithDifficulty(GameDifficulty difficulty) => new GradeRule
+    {
+        grade = grade,
+        maxHits = DifficultyRules.HitLimit(maxHits, grade, difficulty),
+        maxTimeSeconds = DifficultyRules.TimeLimit(maxTimeSeconds, grade, difficulty),
+    };
 }
 
 [CreateAssetMenu(menuName ="Training/TrainingDefinition")]
@@ -18,11 +25,15 @@ public class TrainingDefinitionSO : ScriptableObject
     [Header("Grade Rules")]
     public GradeRule[] rules;
 
-    public Grade Evaluate(int hits, float timeSeconds)
+    public Grade Evaluate(int hits, float timeSeconds) => Evaluate(hits, timeSeconds, GameDifficulty.ActiveDuty);
+
+    public Grade Evaluate(int hits, float timeSeconds, GameDifficulty difficulty)
     {
         // rules는 높은 등급부터 들어온다고 가정
-        foreach (GradeRule rule in rules)
+        if (rules == null) return Grade.Poor;
+        foreach (GradeRule configured in rules)
         {
+            GradeRule rule = configured.WithDifficulty(difficulty);
             bool hitOk = (rule.maxHits < 0) || (hits <= rule.maxHits);
             bool timeOk = (rule.maxTimeSeconds < 0) || (timeSeconds <= rule.maxTimeSeconds);
             if (hitOk && timeOk)

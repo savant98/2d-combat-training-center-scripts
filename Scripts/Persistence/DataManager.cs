@@ -24,6 +24,9 @@ public class SaveData
     // 게임 최초 시작 여부. 새 슬롯은 true로 만들어지고, Nightmare 도입부를 마치고 Lobby에 도착하면 false가 된다.
     public bool isFirstStart = true;
 
+    // 이전 저장 파일은 값이 없어도 현역(0)으로 읽힌다.
+    public GameDifficulty difficulty;
+
     // Lobby 도착 뒤의 안내(단말기 메일 확인 → 훈련 메뉴) 진행 단계.
     public int onboardingStep;
 
@@ -175,6 +178,40 @@ public class DataManager : MonoBehaviour
         }
     }
 
+    internal static GameDifficulty SlotDifficulty =>
+        instance != null && instance.HasSelectedSlot ? instance.CurrentSaveData.difficulty : GameDifficulty.ActiveDuty;
+
+    /// <summary>훈련 중에는 시작할 때 확정한 난이도를, 그 외에는 슬롯에 저장된 난이도를 적용한다.</summary>
+    public static GameDifficulty Difficulty
+    {
+        get
+        {
+            var tracker = TrainingRunTracker.Instance;
+            return tracker != null && tracker.IsRunActive ? tracker.RunDifficulty : SlotDifficulty;
+        }
+    }
+
+    /// <summary>현재 슬롯의 새 난이도가 저장된 뒤 기준표에 알린다.</summary>
+    public static event Action DifficultyChanged;
+
+    public bool SaveDifficulty(GameDifficulty difficulty)
+    {
+        if (!HasSelectedSlot) return false;
+        difficulty = DifficultyRules.Normalize(difficulty);
+        var previous = CurrentSaveData.difficulty;
+        if (difficulty == previous) return true;
+        if (TrainingRunTracker.IsTrainingInProgress) return false;
+
+        CurrentSaveData.difficulty = difficulty;
+        if (!TrySaveGame())
+        {
+            CurrentSaveData.difficulty = previous;
+            return false;
+        }
+        DifficultyChanged?.Invoke();
+        return true;
+    }
+
     public bool SaveOptions(OptionSettings options)
     {
         var previous = Options;
@@ -267,6 +304,7 @@ public class DataManager : MonoBehaviour
         // 슬롯을 고르기 전(타이틀)에는 진행 기록을 쓰지 않는다.
         if (!HasSelectedSlot || string.IsNullOrEmpty(slotFilePath)) return false;
 
+        string previousPlayed = CurrentSaveData.lastPlayedUtc;
         try
         {
             // 저장하기 직전에, 캐시(Dictionary)에 있는 최신 데이터들을 파일 저장용 리스트(List) 동기화
@@ -280,6 +318,7 @@ public class DataManager : MonoBehaviour
         }
         catch (Exception e)
         {
+            CurrentSaveData.lastPlayedUtc = previousPlayed;
             Debug.LogError($"[DataManager] 데이터 저장 실패: {e.Message}");
             return false;
         }
@@ -301,12 +340,19 @@ public class DataManager : MonoBehaviour
     }
 
     // 쓰는 도중 꺼져도 기존 파일이 깨지지 않도록 임시 파일에 쓴 뒤 바꿔 끼운다.
-    private static void WriteAtomic(string path, string json)
+    private static void WriteAtomic(string path, string json, bool replaceExisting = true)
     {
-        string temporaryPath = path + ".tmp";
-        File.WriteAllText(temporaryPath, json);
-        if (File.Exists(path)) File.Replace(temporaryPath, path, null);
-        else File.Move(temporaryPath, path);
+        string temporaryPath = replaceExisting ? path + ".tmp" : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, json);
+            if (replaceExisting && File.Exists(path)) File.Replace(temporaryPath, path, null);
+            else File.Move(temporaryPath, path);
+        }
+        finally
+        {
+            if (!replaceExisting) File.Delete(temporaryPath);
+        }
     }
 
     /// <summary>
@@ -487,19 +533,53 @@ public class DataManager : MonoBehaviour
         return summary;
     }
 
-    /// <summary>
-    /// 슬롯을 골라 현재 진행 기록으로 삼는다. 비어 있는 슬롯이면 새 세이브(최초 시작)를 만들어 바로 파일로 남긴다.
-    /// 읽지 못하는 파일이면 false를 돌려주고 현재 슬롯을 바꾸지 않는다.
-    /// </summary>
+    /// <summary>타이틀을 건너뛸 때 슬롯을 연다. 비어 있으면 현역으로 만든다.</summary>
     public bool SelectSlot(int slot)
     {
         if (!IsValidSlot(slot)) return false;
+        return File.Exists(SlotPath(slot)) ? OpenSlot(slot) : CreateSlot(slot, GameDifficulty.ActiveDuty);
+    }
 
+    /// <summary>저장된 진행 기록을 연다. 읽지 못하면 현재 슬롯을 유지한다.</summary>
+    public bool OpenSlot(int slot)
+    {
+        if (!IsValidSlot(slot)) return false;
         string path = SlotPath(slot);
-        bool exists = File.Exists(path);
-        SaveData data = exists ? ReadSlot(path) : new SaveData();
+        if (!File.Exists(path)) return false;
+        var data = ReadSlot(path);
         if (data == null) return false;
+        ActivateSlot(slot, path, data);
+        return true;
+    }
 
+    /// <summary>빈 슬롯에 선택한 난이도를 저장한 다음 현재 슬롯으로 연다.</summary>
+    public bool CreateSlot(int slot, GameDifficulty difficulty)
+    {
+        if (!IsValidSlot(slot) || slot == CurrentSlot) return false;
+        string path = SlotPath(slot);
+        if (File.Exists(path)) return false;
+
+        var data = new SaveData
+        {
+            difficulty = DifficultyRules.Normalize(difficulty),
+            lastPlayedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+        };
+        try
+        {
+            WriteAtomic(path, JsonUtility.ToJson(data, true), replaceExisting: false);
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[DataManager] 세이브 생성 실패: {e.Message}");
+            return false;
+        }
+
+        ActivateSlot(slot, path, data);
+        return true;
+    }
+
+    private void ActivateSlot(int slot, string path, SaveData data)
+    {
         // 다른 슬롯으로 넘어가기 전에 고르던 슬롯의 변경을 남긴다.
         if (HasSelectedSlot && CurrentSlot != slot) TrySaveGame();
 
@@ -508,18 +588,11 @@ public class DataManager : MonoBehaviour
         CurrentSaveData = data;
         GenerateCache();
 
-        if (!exists && !TrySaveGame())
-        {
-            ReleaseSlot();
-            return false;
-        }
-
         if (global.lastSlot != slot)
         {
             global.lastSlot = slot;
             TrySaveGlobal();
         }
-        return true;
     }
 
     /// <summary>슬롯의 세이브 파일을 지운다. 지금 고른 슬롯이면 선택도 푼다.</summary>
@@ -658,6 +731,7 @@ public class DataManager : MonoBehaviour
             data.certificateUnlockedArmaments ??= new List<string>();
             data.unlockedChecklistItems ??= new List<string>();
             data.checkedChecklistItems ??= new List<string>();
+            data.difficulty = DifficultyRules.Normalize(data.difficulty);
             MigrateArmamentUnlocks(data);
             data.lastPlayedUtc ??= "";
             return data;

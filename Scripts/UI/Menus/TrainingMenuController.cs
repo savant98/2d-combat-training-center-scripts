@@ -151,6 +151,7 @@ public class TrainingMenuController : MonoBehaviour
         CacheProjectorRays();
         CacheScreenLayout();
         isOpen = true;
+        if (gradeConditionsView == null) DataManager.DifficultyChanged += RefreshLegacyConditions;
 
         menu.OnSelected += HandleSelect;
         menu.OnCanceled += HandleCancel;
@@ -197,7 +198,7 @@ public class TrainingMenuController : MonoBehaviour
     {
         if (currentTraining == null) return;
         if (gradeConditionsView != null) gradeConditionsView.SetTraining(currentTraining);
-        else if (gradeConditionsText != null) gradeConditionsText.text = TrainingRecordView.FormatConditions(currentTraining);
+        else RefreshLegacyConditions();
         TrainingRoomSaveData best = DataManager.Instance.GetTrainingRoomRecord(currentTraining.trainingId);
         if (HasList)
         {
@@ -475,8 +476,14 @@ public class TrainingMenuController : MonoBehaviour
         presentation.InsertCallback(TitlePanelMotion.FacilityDuration, FinishCleanup);
     }
 
+    private void RefreshLegacyConditions()
+    {
+        if (gradeConditionsText != null) gradeConditionsText.text = TrainingRecordView.FormatConditions(currentTraining);
+    }
+
     private void FinishCleanup()
     {
+        DataManager.DifficultyChanged -= RefreshLegacyConditions;
         CinemachineCore.GetBlendOverride -= BlendToMenu;
         presentation?.Kill();
         presentation = null;

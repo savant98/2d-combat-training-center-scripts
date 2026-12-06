@@ -74,6 +74,8 @@ public class PlayerHealth : HealthBase
         float before = currentHP;
         var traits = GetComponentInParent<PlayerController>()?.AbilityManager?.AttackAbility?.Traits;
         // 해머 방어막이 방어막 양만큼 먼저 막고 남은 피해만 체력에 들어간다(2026-11-21 4차 사용자 지시). 이 뒤의 damageInfo.damage = 체력 피해.
+        if (damageInfo.damage > 0f)
+            damageInfo.damage *= DifficultyRules.IncomingDamageMultiplier(DataManager.Difficulty);
         float incoming = damageInfo.damage;
         if (traits != null) damageInfo.damage = traits.Absorb(damageInfo.damage, hitPosition);
         float absorbed = Mathf.Max(0f, incoming - damageInfo.damage);

@@ -8,8 +8,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 타이틀의 세이브 파일 선택 화면. 세로 4칸에서 세이브를 고르거나 새로 만들고, 칸 오른쪽의 버튼으로 지울 수 있다.
-/// 칸에는 게임 최초 시작 여부와 훈련 수료 기록을 표시한다. 저장 파일은 DataManager의 요약으로 읽기만 하고,
-/// 실제로 슬롯을 고르는 일(SelectSlot)은 SlotChosen을 받은 쪽이 한다.
+/// 칸에는 게임 최초 시작 여부와 훈련 수료 기록을 표시한다. 빈 칸은 난이도를 먼저 고르고 세이브를 만든다.
+/// 진행할 슬롯이 열리면 SlotChosen으로 타이틀 전환을 요청한다.
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
@@ -40,7 +40,7 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
         public TextMeshProUGUI deleteLabel;
     }
 
-    private enum Mode { Closed, List, Dialog }
+    private enum Mode { Closed, List, DeleteDialog, DifficultyDialog }
 
     [SerializeField] private UIInputLayer inputLayer = UIInputLayer.System;
     [SerializeField] private TitlePanelMotion motion;
@@ -57,6 +57,11 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     [SerializeField] private TrainingHologramGraphic dialogCancelFocus, dialogDeleteFocus;
     [SerializeField] private TextMeshProUGUI dialogCancelLabel, dialogDeleteLabel;
 
+    [Header("난이도 선택")]
+    [SerializeField] private TitlePanelMotion difficultyMotion;
+    [SerializeField] private UnityEngine.UI.Button reserveButton, activeDutyButton;
+    [SerializeField] private TrainingHologramGraphic reserveFocus, activeDutyFocus;
+
     [Header("Feedback")]
     [SerializeField] private FeedbackDataSO openFeedback;
     [SerializeField] private FeedbackDataSO moveFeedback;
@@ -66,7 +71,8 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     [SerializeField] private FeedbackDataSO deleteFeedback;
 
     private const string ListHint = "{MenuVertical} 선택   ·   {Confirm} 시작   ·   {MenuRight} 삭제   ·   {Cancel} 뒤로";
-    private const string EmptyHint = "{MenuVertical} 선택   ·   {Confirm} 새 세이브로 시작   ·   {Cancel} 뒤로";
+    private const string EmptyHint = "{MenuVertical} 선택   ·   {Confirm} 난이도 선택   ·   {Cancel} 뒤로";
+    private const string DifficultyHint = "{MenuHorizontal} 난이도 선택   ·   {Confirm} 세이브 생성   ·   {Cancel} 뒤로";
     private const string DeleteHint = "{Confirm} 이 세이브 삭제   ·   {MenuLeft} 돌아가기   ·   {Cancel} 뒤로";
     private const string DialogHint = "{MenuHorizontal} 선택   ·   {Confirm} 확인   ·   {Cancel} 취소";
 
@@ -75,17 +81,20 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     private int selected, dialogIndex;
     private bool onDelete;
     private float deniedUntil;
+    private string deniedMessage;
 
-    /// <summary>고른 슬롯(0부터). 화면은 이미 닫히기 시작했다.</summary>
-    public event Action<int> SlotChosen;
+    /// <summary>세이브를 열고 선택 화면을 닫은 뒤 알린다.</summary>
+    public event Action SlotChosen;
     /// <summary>고르지 않고 뒤로 갔다. 화면은 이미 닫히기 시작했다.</summary>
     public event Action Canceled;
 
     public bool IsActive { get; private set; }
     public int SelectedSlot => selected;
     public bool IsDeleteFocused => onDelete;
-    public bool IsDialogOpen => mode == Mode.Dialog;
+    public bool IsDialogOpen => mode is Mode.DeleteDialog or Mode.DifficultyDialog;
+    private TitlePanelMotion CurrentDialogMotion => mode == Mode.DifficultyDialog ? difficultyMotion : dialogMotion;
     private bool CanAct => IsActive && motion != null && motion.IsReady
+        && (mode != Mode.List || difficultyMotion == null || !difficultyMotion.IsVisible)
         && UIManager.Instance != null && !UIManager.Instance.IsUIInputBlocked && UIManager.Instance.IsCurrentInputTarget(this);
 
     private void Awake()
@@ -105,16 +114,25 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
                 Hover(view.deleteButton.gameObject, () => HoverSlot(index, true));
             }
         }
-        if (dialogCancel != null)
+        BindDialogButton(dialogCancel, Mode.DeleteDialog, 0);
+        BindDialogButton(dialogDelete, Mode.DeleteDialog, 1);
+        BindDialogButton(reserveButton, Mode.DifficultyDialog, 0);
+        BindDialogButton(activeDutyButton, Mode.DifficultyDialog, 1);
+        if (difficultyMotion != null) InputBindingHint.Bind(difficultyMotion.transform, "Plate/Controls", DifficultyHint);
+    }
+
+    private void BindDialogButton(UnityEngine.UI.Button button, Mode dialog, int index)
+    {
+        if (button == null) return;
+        button.onClick.AddListener(() =>
         {
-            dialogCancel.onClick.AddListener(() => ClickDialog(0));
-            Hover(dialogCancel.gameObject, () => HoverDialog(0));
-        }
-        if (dialogDelete != null)
+            if (!CanAct || mode != dialog || !CurrentDialogMotion.IsReady) return;
+            ConfirmDialog(index);
+        });
+        Hover(button.gameObject, () =>
         {
-            dialogDelete.onClick.AddListener(() => ClickDialog(1));
-            Hover(dialogDelete.gameObject, () => HoverDialog(1));
-        }
+            if (CanAct && mode == dialog && CurrentDialogMotion.IsReady) SetDialogIndex(index);
+        });
     }
 
     private static void Hover(GameObject target, Action action)
@@ -138,6 +156,7 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
         ReadSummaries();
         selected = MostRecentSlot();
         if (dialogMotion != null) dialogMotion.SnapHidden();
+        if (difficultyMotion != null) difficultyMotion.SnapHidden();
         Refresh(true);
         motion.Open();
         UIManager.Instance.PushInputTarget(this, inputLayer);
@@ -158,6 +177,7 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
         mode = Mode.Closed;
         if (UIManager.Instance != null) UIManager.Instance.RemoveInputTarget(this);
         if (dialogMotion != null) dialogMotion.SnapHidden();
+        if (difficultyMotion != null) difficultyMotion.SnapHidden();
     }
 
     private void ReadSummaries()
@@ -188,9 +208,9 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     public void OnMove(Vector2 direction)
     {
         if (!CanAct) return;
-        if (mode == Mode.Dialog)
+        if (IsDialogOpen)
         {
-            if (dialogMotion == null || !dialogMotion.IsReady) return;
+            if (!CurrentDialogMotion.IsReady) return;
             if (Mathf.Abs(direction.x) > .5f) SetDialogIndex(direction.x > 0f ? 1 : 0);
             return;
         }
@@ -213,19 +233,18 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     public void OnConfirm()
     {
         if (!CanAct) return;
-        if (mode == Mode.Dialog)
+        if (IsDialogOpen)
         {
-            if (dialogMotion == null || !dialogMotion.IsReady) return;
-            if (dialogIndex == 1) ConfirmDelete(); else CloseDialog(true);
+            if (CurrentDialogMotion.IsReady) ConfirmDialog(dialogIndex);
         }
-        else if (onDelete) OpenDialog();
+        else if (onDelete) OpenDeleteDialog();
         else Choose();
     }
 
     public void OnCancel()
     {
         if (!CanAct) return;
-        if (mode == Mode.Dialog)
+        if (IsDialogOpen)
         {
             CloseDialog(true);
             return;
@@ -247,7 +266,7 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     {
         if (!CanAct || mode != Mode.List || !summaries[index].exists) return;
         if (index != selected || !onDelete) Select(index, true);
-        OpenDialog();
+        OpenDeleteDialog();
     }
 
     private void HoverSlot(int index, bool delete)
@@ -255,18 +274,6 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
         if (!CanAct || mode != Mode.List) return;
         if (delete && !summaries[index].exists) return;
         if (index != selected || delete != onDelete) Select(index, delete);
-    }
-
-    private void ClickDialog(int index)
-    {
-        if (!CanAct || mode != Mode.Dialog || dialogMotion == null || !dialogMotion.IsReady) return;
-        if (index == 1) ConfirmDelete(); else CloseDialog(true);
-    }
-
-    private void HoverDialog(int index)
-    {
-        if (!CanAct || mode != Mode.Dialog || dialogMotion == null || !dialogMotion.IsReady) return;
-        SetDialogIndex(index);
     }
 
     #endregion
@@ -285,36 +292,82 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
         if (summaries[selected].corrupted)
         {
             // 읽지 못하는 파일로는 시작하지 않는다. 지운 뒤에 그 칸을 다시 쓸 수 있다.
-            deniedUntil = Time.unscaledTime + 2.5f;
-            Play(deniedFeedback != null ? deniedFeedback : cancelFeedback);
-            RefreshHint();
+            Deny("읽을 수 없는 세이브입니다.  {MenuRight}로 삭제 버튼을 골라 지운 뒤 사용하세요.");
             return;
         }
-        Play(confirmFeedback);
-        int slot = selected;
-        Release();
-        motion.Close();
-        SlotChosen?.Invoke(slot);
+        if (!summaries[selected].exists)
+        {
+            if (difficultyMotion != null) OpenDialog(Mode.DifficultyDialog, 1);
+            return;
+        }
+        if (DataManager.Instance.OpenSlot(selected)) FinishChoice();
+        else ReportSlotError("세이브를 열지 못했습니다. 다시 시도해 주세요.");
     }
 
-    private void OpenDialog()
+    private void FinishChoice()
     {
-        mode = Mode.Dialog;
-        dialogIndex = 0;   // 기본 선택은 취소
+        Play(confirmFeedback);
+        Release();
+        motion.Close();
+        SlotChosen?.Invoke();
+    }
+
+    private void OpenDeleteDialog()
+    {
+        if (dialogMotion == null) return;
         if (dialogMessage != null)
             dialogMessage.text = (selected + 1).ToString("00", CultureInfo.InvariantCulture) + "번 세이브를 삭제합니다.\n삭제한 기록은 되돌릴 수 없습니다.";
+        OpenDialog(Mode.DeleteDialog, 0);
+    }
+
+    private void OpenDialog(Mode dialog, int defaultIndex)
+    {
+        mode = dialog;
+        dialogIndex = defaultIndex;
         RefreshDialog(true);
-        if (dialogMotion != null) dialogMotion.Open();
+        CurrentDialogMotion.Open();
         RefreshHint();
         Play(confirmFeedback);
     }
 
     private void CloseDialog(bool sound)
     {
+        CurrentDialogMotion.Close();
         mode = Mode.List;
-        if (dialogMotion != null) dialogMotion.Close();
         RefreshHint();
         if (sound) Play(cancelFeedback);
+    }
+
+    private void ConfirmDialog(int index)
+    {
+        if (mode == Mode.DeleteDialog)
+        {
+            if (index == 1) ConfirmDelete(); else CloseDialog(true);
+            return;
+        }
+
+        GameDifficulty difficulty = index == 0 ? GameDifficulty.Reserve : GameDifficulty.ActiveDuty;
+        if (DataManager.Instance.CreateSlot(selected, difficulty)) FinishChoice();
+        else
+        {
+            CloseDialog(false);
+            ReportSlotError("세이브를 만들지 못했습니다. 다시 시도해 주세요.");
+        }
+    }
+
+    private void ReportSlotError(string message)
+    {
+        ReadSummaries();
+        Refresh(false);
+        Deny(message);
+    }
+
+    private void Deny(string message)
+    {
+        deniedMessage = message;
+        deniedUntil = Time.unscaledTime + 2.5f;
+        Play(deniedFeedback != null ? deniedFeedback : cancelFeedback);
+        RefreshHint();
     }
 
     private void ConfirmDelete()
@@ -452,6 +505,14 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
 
     private void RefreshDialog(bool instant)
     {
+        if (mode == Mode.DifficultyDialog)
+        {
+            reserveFocus.color = new Color(1f, 1f, 1f, dialogIndex == 0 ? 1f : 0f);
+            activeDutyFocus.color = new Color(1f, 1f, 1f, dialogIndex == 1 ? 1f : 0f);
+            Scale(reserveButton, dialogIndex == 0, instant);
+            Scale(activeDutyButton, dialogIndex == 1, instant);
+            return;
+        }
         if (dialogCancelFocus != null) dialogCancelFocus.color = new Color(1f, 1f, 1f, dialogIndex == 0 ? 1f : 0f);
         if (dialogDeleteFocus != null) dialogDeleteFocus.color = new Color(1f, 1f, 1f, dialogIndex == 1 ? 1f : 0f);
         if (dialogCancelLabel != null) dialogCancelLabel.color = dialogIndex == 0 ? Color.white : TrainingBoardStyle.Body;
@@ -473,10 +534,12 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
     private void RefreshHint()
     {
         if (hint == null) return;
+        hint.enabled = mode != Mode.DifficultyDialog;
         bool denied = deniedUntil > 0f;
         hint.color = denied ? TrainingBoardStyle.Warning : TrainingBoardStyle.SecondaryText;
-        string template = denied ? "읽을 수 없는 세이브입니다.  {MenuRight}로 삭제 버튼을 골라 지운 뒤 사용하세요."
-            : mode == Mode.Dialog ? DialogHint : onDelete ? DeleteHint
+        string template = denied ? deniedMessage
+            : mode == Mode.DeleteDialog ? DialogHint
+            : onDelete ? DeleteHint
             : summaries.Length > selected && summaries[selected].exists ? ListHint : EmptyHint;
         InputBindingHint.Bind(hint, template);
     }
@@ -505,6 +568,8 @@ public sealed class TitleSaveSelectUI : MonoBehaviour, IUIInputReceiver
             if (view != null && view.root != null) { view.root.DOKill(); view.root.localScale = Vector3.one; }
         if (dialogCancel != null) { dialogCancel.transform.DOKill(); dialogCancel.transform.localScale = Vector3.one; }
         if (dialogDelete != null) { dialogDelete.transform.DOKill(); dialogDelete.transform.localScale = Vector3.one; }
+        if (reserveButton != null) reserveButton.transform.DOKill();
+        if (activeDutyButton != null) activeDutyButton.transform.DOKill();
         if (IsActive) Release();
     }
 }

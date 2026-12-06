@@ -7,6 +7,24 @@ public class TrainingRunTracker : MonoBehaviour
 {
     public static TrainingRunTracker Instance { get; private set; }
 
+    /// <summary>기록을 남기는 훈련과 기록을 생략한 Wave, 자율훈련의 분석 진행 여부를 함께 확인한다.</summary>
+    public static bool IsTrainingInProgress
+    {
+        get
+        {
+            if (Instance != null && Instance.IsRunActive) return true;
+            var waves = WaveManager.ActiveInstance;
+            if (waves != null && !waves.IsHalted) return true;
+            var room = RoomManager.Instance != null ? RoomManager.Instance.CurrentRoom : null;
+            if (room == null || room.roomType != RoomType.SelfTraining) return false;
+            var practice = room.GetComponentInChildren<SelfTrainingController>();
+            return practice != null && practice.IsAnalysisRunning;
+        }
+    }
+
+    /// <summary>이번 훈련의 피해와 평가에 적용할 시작 시점 난이도.</summary>
+    public GameDifficulty RunDifficulty { get; private set; }
+
     private TrainingDefinitionSO training;
     private TrainingChecklistEffects checklist;
     internal TrainingChecklistEffects ActiveChecklist => IsRunActive ? checklist : null;
@@ -21,15 +39,18 @@ public class TrainingRunTracker : MonoBehaviour
 
     /// <summary>특급 전사 포상으로 이번 훈련에 추가된 제한 시간.</summary>
     public float TimeLimitBonus => ActiveChecklist?.TimeLimitBonus ?? 0f;
-    /// <summary>시간 제한에 포상을 더한다. 제한이 없는 규칙은 기존 값을 유지한다.</summary>
-    public float ExtendTimeLimit(float limit) => limit >= 0f ? limit + TimeLimitBonus : limit;
+    /// <summary>등급 한도에 난이도와 점검표의 시간 포상을 적용한다. 제한이 없으면 음수를 유지한다.</summary>
+    public float ExtendTimeLimit(float limit, Grade grade = Grade.Pass) =>
+        limit >= 0f ? DifficultyRules.TimeLimit(limit, grade, DataManager.Difficulty) + TimeLimitBonus : limit;
 
     /// <summary>무피해 피해 포상으로 이번 훈련에 추가된 피격 허용 횟수.</summary>
     public int HitLimitBonus => ActiveChecklist?.HitLimitBonus ?? 0;
-    /// <summary>유한한 피격 한도에 포상을 더한다.</summary>
-    public int ExtendHitLimit(int limit) => limit >= 0 ? limit + HitLimitBonus : limit;
+    /// <summary>등급 한도에 난이도와 점검표의 피격 포상을 적용한다. 제한이 없으면 음수를 유지한다.</summary>
+    public int ExtendHitLimit(int limit, Grade grade = Grade.Pass) =>
+        limit >= 0 ? (int)Math.Min(int.MaxValue, (long)DifficultyRules.HitLimit(limit, grade, DataManager.Difficulty) + HitLimitBonus) : limit;
 
-    private Grade Evaluate(float elapsed) => training.Evaluate(Mathf.Max(0, hitCount - HitLimitBonus), Mathf.Max(0f, elapsed - TimeLimitBonus));
+    private Grade Evaluate(float elapsed) =>
+        training.Evaluate(Mathf.Max(0, hitCount - HitLimitBonus), Mathf.Max(0f, elapsed - TimeLimitBonus), DataManager.Difficulty);
 
     internal bool TrySpendChecklistRevive(PlayerController player)
     {
@@ -105,6 +126,7 @@ public class TrainingRunTracker : MonoBehaviour
         CleanupSubscriptions();
 
         this.training = trainingDefinition;
+        RunDifficulty = DataManager.SlotDifficulty;
         hitCount = 0;
         ended = false;
         killPending = false;

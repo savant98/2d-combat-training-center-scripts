@@ -36,6 +36,7 @@ public class TrainingScoreboardUI : MonoBehaviour
     private Grade lastGrade;
     private int hitLimit = -1;
     private float timeLimit = -1f;
+    private Grade limitGrade;
     private int waveTotal, waveNumber;
     private Vector2 cornerBase;
     private float bootTime = -1f;
@@ -84,7 +85,7 @@ public class TrainingScoreboardUI : MonoBehaviour
             scoreBoardCanvasGroup.alpha = 0f;
             return;
         }
-        TrainingBoardStyle.GetPassLimits(training, out hitLimit, out timeLimit);
+        limitGrade = TrainingBoardStyle.GetPassLimits(training, out hitLimit, out timeLimit);
         ReadWave();
         cornerView.Configure(training);
 
@@ -222,9 +223,9 @@ public class TrainingScoreboardUI : MonoBehaviour
         return new TrainingStatusSnapshot
         {
             grade = tracker.CurrentPredictedGrade,
-            timeSeconds = timeLimit >= 0f ? Mathf.Max(0f, tracker.ExtendTimeLimit(timeLimit) - elapsed) : elapsed,
+            timeSeconds = timeLimit >= 0f ? Mathf.Max(0f, tracker.ExtendTimeLimit(timeLimit, limitGrade) - elapsed) : elapsed,
             timeLimitBonus = tracker.TimeLimitBonus,
-            hitsLeft = hitLimit >= 0 ? Mathf.Max(0, tracker.ExtendHitLimit(hitLimit) - tracker.CurrentHItCount) : -1,
+            hitsLeft = hitLimit >= 0 ? Mathf.Max(0, tracker.ExtendHitLimit(hitLimit, limitGrade) - tracker.CurrentHItCount) : -1,
             waveNumber = waveNumber,
             waveTotal = waveTotal,
         };

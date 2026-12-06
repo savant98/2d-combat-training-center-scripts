@@ -1776,13 +1776,15 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (waveBriefing == null) return;
         var tracker = TrainingRunTracker.Instance;
         var training = tracker != null ? tracker.TrainingDefinition : null;
-        if (briefingReady && briefingTraining == training) return;
-        briefingReady = true;
-        briefingTraining = training;
-        var entry = training != null ? TrainingCatalogSO.Load()?.Find(training.trainingId) : null;
-        waveTrainingTitle.text = entry?.Title ?? (training != null ? training.displayName : "전투 훈련");
-        waveSummary.text = entry?.summary ?? "";
-        waveGrades.SetTraining(training);
+        if (!briefingReady || briefingTraining != training)
+        {
+            briefingReady = true;
+            briefingTraining = training;
+            var entry = training != null ? TrainingCatalogSO.Load()?.Find(training.trainingId) : null;
+            waveTrainingTitle.text = entry?.Title ?? (training != null ? training.displayName : "전투 훈련");
+            waveSummary.text = entry?.summary ?? "";
+        }
+        waveGrades.SetRun(tracker);
     }
 
     // 7차 V4: 모델 재생성(원본이 바뀔 때만 — BuildFloorModel은 할당한다)과 화면 맞춤(이동·배율·끌기 — 할당 없음)을 나눈다.
@@ -1999,12 +2001,12 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             gradeText.color = TrainingBoardStyle.GradeColor(grade);
         }
         if (trainingText == null) return;
-        TrainingBoardStyle.GetPassLimits(training, out int hitLimit, out float timeLimit);
-        hitLimit = tracker.ExtendHitLimit(hitLimit);
+        Grade limitGrade = TrainingBoardStyle.GetPassLimits(training, out int hitLimit, out float timeLimit);
+        hitLimit = tracker.ExtendHitLimit(hitLimit, limitGrade);
         builder.Clear();
         if (AppendThreatRow()) builder.Append('\n');
         Row("경과 시간").Append("<mspace=0.6em>").AppendClock(seconds).Append("</mspace>");
-        if (timeLimit >= 0f) builder.Append(DungeonUiText.SpaceTag).AppendColorTag(Dim).AppendStatic("/ 제한 ").AppendClock(tracker.ExtendTimeLimit(timeLimit)).Append("</color>");
+        if (timeLimit >= 0f) builder.Append(DungeonUiText.SpaceTag).AppendColorTag(Dim).AppendStatic("/ 제한 ").AppendClock(tracker.ExtendTimeLimit(timeLimit, limitGrade)).Append("</color>");
         builder.Append('\n');
         Row("피격").Append(hits).AppendStatic("회");
         if (hitLimit >= 0) builder.Append(DungeonUiText.SpaceTag).AppendColorTag(Dim).AppendStatic("/ 한도 ").Append(hitLimit).AppendStatic("회").Append("</color>");
@@ -2015,11 +2017,11 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         else
         {
             bool any = false;
-            if (rule.Value.maxHits >= 0) { builder.AppendStatic("피격 ").Append(Mathf.Max(0, tracker.ExtendHitLimit(rule.Value.maxHits) - hits)).AppendStatic("회"); any = true; }
+            if (rule.Value.maxHits >= 0) { builder.AppendStatic("피격 ").Append(Mathf.Max(0, tracker.ExtendHitLimit(rule.Value.maxHits, rule.Value.grade) - hits)).AppendStatic("회"); any = true; }
             if (rule.Value.maxTimeSeconds >= 0f)
             {
                 if (any) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
-                builder.AppendStatic("시간 ").AppendClock(tracker.ExtendTimeLimit(rule.Value.maxTimeSeconds) - seconds);
+                builder.AppendStatic("시간 ").AppendClock(tracker.ExtendTimeLimit(rule.Value.maxTimeSeconds, rule.Value.grade) - seconds);
                 any = true;
             }
             if (any) builder.Append(DungeonUiText.SpaceTag).AppendStatic("남음");
@@ -2031,9 +2033,9 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             {
                 builder.Append('\n').AppendColorTag(r.grade == grade ? TrainingBoardStyle.GradeColor(r.grade) : Dim)
                        .AppendStatic(TrainingBoardStyle.GradeLabel(r.grade)).Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag);
-                if (r.maxHits >= 0) builder.AppendStatic("피격 ").Append(tracker.ExtendHitLimit(r.maxHits)).AppendStatic("회 이하");
+                if (r.maxHits >= 0) builder.AppendStatic("피격 ").Append(tracker.ExtendHitLimit(r.maxHits, r.grade)).AppendStatic("회 이하");
                 else builder.AppendStatic("피격 제한 없음");
-                if (r.maxTimeSeconds >= 0f) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag).AppendClock(tracker.ExtendTimeLimit(r.maxTimeSeconds)).AppendStatic(" 이내");
+                if (r.maxTimeSeconds >= 0f) builder.Append(DungeonUiText.SpaceTag).Append(DungeonUiText.SpaceTag).AppendClock(tracker.ExtendTimeLimit(r.maxTimeSeconds, r.grade)).AppendStatic(" 이내");
                 builder.Append("</color>");
             }
         trainingText.text = builder.ToString();

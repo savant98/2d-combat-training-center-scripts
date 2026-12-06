@@ -19,6 +19,12 @@ public static class TrainingBoardStyle
     public static readonly Color Warning = new Color32(0xff, 0x5a, 0x3c, 0xff);
     public static readonly Color Gold = new Color32(0xff, 0xd1, 0x66, 0xff);
 
+    public static string DifficultyLabel(GameDifficulty difficulty) =>
+        difficulty == GameDifficulty.Reserve ? "예비군" : "현역";
+
+    public static Color DifficultyColor(GameDifficulty difficulty) =>
+        difficulty == GameDifficulty.Reserve ? new Color32(112, 243, 161, 255) : new Color32(255, 121, 223, 255);
+
     public static string GradeLabel(Grade grade) => grade switch
     {
         Grade.Flawless => "무결점",
@@ -62,11 +68,11 @@ public static class TrainingBoardStyle
 
     // 통과(Pass) 등급 조건. 상황판의 "남은 피격"·"남은 시간"은 통과 등급을 잃기까지 남은 양이다(-1은 제한 없음).
     // 옛 상황판은 rules[2]를 직접 읽었다. 순서가 바뀌어도 맞도록 등급으로 찾고, 없으면 통과에 가장 가까운 아래 규칙을 쓴다.
-    public static void GetPassLimits(TrainingDefinitionSO training, out int maxHits, out float maxTimeSeconds)
+    public static Grade GetPassLimits(TrainingDefinitionSO training, out int maxHits, out float maxTimeSeconds)
     {
         maxHits = -1;
         maxTimeSeconds = -1f;
-        if (training == null || training.rules == null) return;
+        if (training == null || training.rules == null) return Grade.Pass;
         int best = -1;
         for (int i = 0; i < training.rules.Length; i++)
         {
@@ -74,8 +80,10 @@ public static class TrainingBoardStyle
             if (g == Grade.Pass) { best = i; break; }
             if (g > Grade.Pass && (best < 0 || g < training.rules[best].grade)) best = i;
         }
-        if (best < 0) return;
-        maxHits = training.rules[best].maxHits;
-        maxTimeSeconds = training.rules[best].maxTimeSeconds;
+        if (best < 0) return Grade.Pass;
+        GradeRule rule = training.rules[best];
+        maxHits = rule.maxHits;
+        maxTimeSeconds = rule.maxTimeSeconds;
+        return rule.grade;
     }
 }

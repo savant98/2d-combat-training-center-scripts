@@ -49,23 +49,37 @@ public class OptionMenu : SelectableMenuUI
     // 자동 조준 켜기·끄기 전환 키(2026-11-26 추가). optionRows 끝(28)에 붙여 기존 행 번호와 저장 구조를 바꾸지 않는다.
     // Prefab 행(KeyScroll 목록 끝의 Setting28)은 tools/Unity/OptionMenuAutoAimToggleSetup.cs가 만든다.
     private const int AutoAimToggleRow = 28;
+    private const int DifficultyRow = 29;
+    private const string DifficultyLockedMessage = "훈련 중에는 난이도를 바꿀 수 없습니다.";
     private static readonly Guid StoreSkillBindingId = new Guid("ed98d38e-dbb6-49ad-a536-196d7492c04c");
     private OptionSettings saved, draft;
+    private int difficultySlot = -1;
+    private GameDifficulty savedDifficulty, draftDifficulty, editDifficulty;
+    private UnityEngine.UI.Button[] difficultyButtons;
+    private TextMeshProUGUI difficultyDescription;
+    private string difficultyDescriptionText;
+    private bool difficultyLocked;
     private bool showingKeys;
     private readonly List<Vector2Int> resolutions = new();
     private static readonly int[] FrameRates = { 60, 120, 144, 165, 240, -1 };
-    private static readonly string[] PageNames = { "화면 · 시각 효과", "사운드", "조작" };
+    private static readonly string[] PageNames = { "게임 · 화면", "사운드", "조작" };
     public enum NavigationStage { Categories, Items, Editing, Footer }
     private NavigationStage navigationStage;
     private static readonly int[][] PageRows =
     {
-        new[] { 20, 21, 0, 1, 22, 2, 3, 4, 5 },
+        new[] { 20, DifficultyRow, 21, 0, 1, 22, 2, 3, 4, 5 },
         new[] { 6, 7, 8 },
         new[] { 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, StoreSkillRow, AutoAimToggleRow }
     };
     private static readonly int[] ControlRows = { ControlModeRow, AutoAimRow, OpenKeysRow };
     private static readonly int[] KeyDetailRows = { BackFromKeysRow, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, StoreSkillRow, AutoAimToggleRow };
-    private int[] CurrentRows => page == 2 ? (showingKeys ? KeyDetailRows : ControlRows) : PageRows[page];
+    private static readonly int[] DisplayRowsWithoutDifficulty = Array.FindAll(PageRows[0], row => row != DifficultyRow);
+    private int[] CurrentRows => page switch
+    {
+        0 when difficultySlot < 0 => DisplayRowsWithoutDifficulty,
+        2 => showingKeys ? KeyDetailRows : ControlRows,
+        _ => PageRows[page],
+    };
     private UnityEngine.UI.ScrollRect CurrentScroll => page == 0 ? displayScroll : page == 2 && showingKeys ? controlsScroll : null;
     private int RowCount => CurrentRows.Length;
     private int SelectedRow => CurrentRows[Mathf.Clamp(selection, 0, RowCount - 1)];
@@ -143,6 +157,10 @@ public class OptionMenu : SelectableMenuUI
         foreach (var trigger in rootObject.GetComponentsInChildren<EventTrigger>(true))
             if (trigger.GetComponentInParent<UnityEngine.UI.ScrollRect>() != null && trigger.GetComponent<MenuScrollRelay>() == null)
                 trigger.gameObject.AddComponent<MenuScrollRelay>();
+        var difficultyRow = optionRows[DifficultyRow].root;
+        difficultyButtons = difficultyRow.GetComponentsInChildren<UnityEngine.UI.Button>(true);
+        difficultyDescription = difficultyRow.Find("Description").GetComponent<TextMeshProUGUI>();
+        difficultyDescriptionText = difficultyDescription.text;
         optionCanvas.ignoreParentGroups = true;
         rootObject.SetActive(false);
     }
@@ -181,7 +199,11 @@ public class OptionMenu : SelectableMenuUI
     public void OpenMenu()
     {
         if (IsActive || closing) return;
-        saved = DataManager.Instance.Options.Copy();
+        var data = DataManager.Instance;
+        saved = data.Options.Copy();
+        difficultySlot = data.CurrentSlot;
+        draftDifficulty = savedDifficulty = DataManager.Difficulty;
+        optionRows[DifficultyRow].root.gameObject.SetActive(difficultySlot >= 0);
         DisplayOptions.NormalizeMonitor(saved);
         // 독점 화면을 바꾸기 전에 0(자동)을 구체적인 원본 크기로 고정해 취소 시 되돌린다.
         int originalWidth = DisplayOptions.Width(saved), originalHeight = DisplayOptions.Height(saved);
@@ -280,6 +302,8 @@ public class OptionMenu : SelectableMenuUI
     {
         if (!IsActive) return;
         Resize();
+        bool locked = difficultySlot >= 0 && TrainingRunTracker.IsTrainingInProgress;
+        if (locked != difficultyLocked) RefreshDifficultyRow(locked);
         if (page == 2 && navigationStage == NavigationStage.Items && SelectedRow == StoreSkillRow
             && CanReceiveMenuInput && !dialog.activeSelf && Keyboard.current?.backspaceKey.wasPressedThisFrame == true)
             ClearStoreSkillBinding();
@@ -492,6 +516,7 @@ public class OptionMenu : SelectableMenuUI
 
     private void BeginEditing()
     {
+        if (SelectedRow == DifficultyRow && !CanEditDifficulty()) return;
         if (SelectedRow == 22 && !DisplayOptions.CanChangeRefresh(draft))
         {
             statusText.text = "주사율 변경은 독점 전체 화면에서 적용됩니다. 창·테두리 없는 모드는 OS 주사율을 사용합니다.";
@@ -509,6 +534,7 @@ public class OptionMenu : SelectableMenuUI
         }
         navigationStage = NavigationStage.Editing;
         editSnapshot = draft.Copy();
+        editDifficulty = draftDifficulty;
         dirtyBeforeEdit = dirty;
         if (!string.IsNullOrEmpty(optionRows[SelectedRow].action)) BeginRebind(SelectedRow);
         RefreshFocus();
@@ -520,6 +546,7 @@ public class OptionMenu : SelectableMenuUI
         if (revert && editSnapshot != null)
         {
             draft = editSnapshot;
+            draftDifficulty = editDifficulty;
             BuildResolutions();
             dirty = dirtyBeforeEdit;
             OptionSettingsService.Instance.ApplyPreview(draft);
@@ -585,6 +612,10 @@ public class OptionMenu : SelectableMenuUI
                 selection = showingKeys ? 1 : Array.IndexOf(ControlRows, OpenKeysRow);
                 Refresh();
                 return;
+            case DifficultyRow:
+                if (!CanEditDifficulty()) return;
+                draftDifficulty = draftDifficulty == GameDifficulty.ActiveDuty ? GameDifficulty.Reserve : GameDifficulty.ActiveDuty;
+                break;
             case 20: draft.language = draft.language == "en" ? "ko" : "en"; break;
             case 0:
                 int mode = draft.windowed ? 0 : DisplayOptions.Mode(draft) == FullScreenMode.ExclusiveFullScreen ? 2 : 1;
@@ -656,6 +687,7 @@ public class OptionMenu : SelectableMenuUI
             optionRows[i].value.text = Mathf.RoundToInt(GetSlider(i) * 100f) + "%";
         }
         optionRows[20].value.text = draft.language == "en" ? "English" : "한국어";
+        RefreshDifficultyRow(difficultySlot >= 0 && TrainingRunTracker.IsTrainingInProgress);
         optionRows[ControlModeRow].value.text = ModeLabel;
         optionRows[AutoAimRow].value.text = draft.rangedAutoAim ? "켜짐" : "꺼짐";
         foreach (int i in PageRows[2])
@@ -677,6 +709,25 @@ public class OptionMenu : SelectableMenuUI
         }
         statusText.text = dirty ? "변경 사항 미저장 · 소리와 시각 효과는 미리 적용 중" : "저장된 설정 · 변경 후 [적용 및 저장]을 눌러 주세요";
         RefreshFocus();
+    }
+
+    private bool CanEditDifficulty()
+    {
+        if (difficultySlot < 0) return false;
+        if (!TrainingRunTracker.IsTrainingInProgress) return true;
+        statusText.text = DifficultyLockedMessage;
+        return false;
+    }
+
+    private void RefreshDifficultyRow(bool locked)
+    {
+        difficultyLocked = locked;
+        var difficulty = locked ? DataManager.Difficulty : draftDifficulty;
+        var label = optionRows[DifficultyRow].value;
+        label.text = TrainingBoardStyle.DifficultyLabel(difficulty) + (locked ? " · 잠김" : "");
+        label.color = locked ? TrainingBoardStyle.SecondaryText : TrainingBoardStyle.DifficultyColor(difficulty);
+        difficultyDescription.text = locked ? DifficultyLockedMessage : difficultyDescriptionText;
+        foreach (var button in difficultyButtons) button.interactable = !locked;
     }
 
     private void RefreshFocus()
@@ -973,17 +1024,29 @@ public class OptionMenu : SelectableMenuUI
     {
         waitingDisplay = false;
         OptionSettingsService.ApplyDisplay(draft);
-        if (!DataManager.Instance.SaveOptions(draft))
+        var data = DataManager.Instance;
+        if (!data.SaveOptions(draft))
         {
             OptionSettingsService.ApplyDisplay(saved);
             statusText.text = "저장하지 못했습니다. 저장 폴더를 확인하고 다시 시도해 주세요.";
             return;
         }
         saved = draft.Copy();
-        dirty = false;
         OptionSettingsService.Instance.ApplyPreview(saved);
+        bool locked = draftDifficulty != savedDifficulty && TrainingRunTracker.IsTrainingInProgress;
+        if (locked) draftDifficulty = savedDifficulty = DataManager.Difficulty;
+        else if (draftDifficulty != savedDifficulty)
+        {
+            if (data.CurrentSlot != difficultySlot || !data.SaveDifficulty(draftDifficulty))
+            {
+                statusText.text = "환경 설정을 저장했습니다. 난이도를 저장하지 못했습니다.";
+                return;
+            }
+            savedDifficulty = draftDifficulty;
+        }
+        dirty = false;
         Refresh();
-        statusText.text = "설정을 저장했습니다.";
+        statusText.text = locked ? "환경 설정을 저장했습니다. " + DifficultyLockedMessage : "설정을 저장했습니다.";
     }
 
     private void RevertDisplay()
@@ -1002,7 +1065,12 @@ public class OptionMenu : SelectableMenuUI
         FinishEditing(false);
         ShowDialog(page == 2 ? "키보드 조작을 기본키로 되돌릴까요?" : "모든 옵션과 키 설정을 기본값으로 되돌릴까요?", "기본값 복원", () =>
         {
-            if (page != 2) draft = new OptionSettings();
+            if (page != 2)
+            {
+                draft = new OptionSettings();
+                if (difficultySlot >= 0 && !TrainingRunTracker.IsTrainingInProgress)
+                    draftDifficulty = GameDifficulty.ActiveDuty;
+            }
             draft.ActiveBindingOverrides = "";
             InputManager.Instance?.LoadControlProfile(draft);
             Changed();

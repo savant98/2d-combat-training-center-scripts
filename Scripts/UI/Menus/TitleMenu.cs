@@ -102,30 +102,15 @@ public class TitleMenu : SelectableMenuUI
     // 게임 시작은 세이브 파일을 고른 뒤에 한다. 메뉴 판을 접고 세이브 선택 화면을 펼친다.
     private void OpenSaveSelect()
     {
-        if (saveSelect == null)
-        {
-            // 세이브 선택 화면이 연결되지 않은 구성에서는 1번 슬롯으로 바로 시작한다.
-            HandleSlotChosen(0);
-            return;
-        }
-
+        if (saveSelect == null) return;
         Close();
         saveSelect.Open();
     }
 
-    private void HandleSlotChosen(int slot)
+    private void HandleSlotChosen()
     {
-        if (isTransitioning)
-            return;
-
-        // 고른 칸의 파일을 읽거나 새로 만들지 못하면 메뉴로 돌아온다.
-        if (!DataManager.Instance.SelectSlot(slot))
-        {
-            if (!IsActive) Open();
-            return;
-        }
-
-        StartGame(DataManager.Instance.CurrentSaveData.isFirstStart);
+        if (!isTransitioning)
+            StartGame(DataManager.Instance.CurrentSaveData.isFirstStart);
     }
 
     private void HandleSaveSelectCanceled()

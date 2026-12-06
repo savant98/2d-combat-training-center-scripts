@@ -72,6 +72,7 @@ public class TrainingStatusView : MonoBehaviour
     private int hitLimit = -1;
     private float timeLimit = -1f;
     private TrainingDefinitionSO trainingDefinition;
+    private GameDifficulty difficulty;
     private bool hasState;
     private TrainingStatusSnapshot shown;
     private int shownTimeValue = int.MinValue;
@@ -161,11 +162,7 @@ public class TrainingStatusView : MonoBehaviour
     public void Configure(TrainingDefinitionSO training)
     {
         trainingDefinition = training;
-        TrainingBoardStyle.GetPassLimits(training, out hitLimit, out timeLimit);
-        if (timeLabel != null) timeLabel.text = timeLimit >= 0f ? "남은 시간" : "경과 시간";
-        if (timeBar != null) timeBar.SetActive(timeLimit > 0f);
-        BuildTimeMarks(0f);
-        BuildCells();
+        ConfigureLimits(DataManager.Difficulty, 0f);
         hasState = false;
         shownTimeValue = int.MinValue;
         punch = -1f;
@@ -178,8 +175,22 @@ public class TrainingStatusView : MonoBehaviour
         if (compactGradeText != null) compactGradeText.rectTransform.localScale = Vector3.one;
     }
 
+    private void ConfigureLimits(GameDifficulty value, float timeLimitBonus)
+    {
+        difficulty = value;
+        Grade limitGrade = TrainingBoardStyle.GetPassLimits(trainingDefinition, out hitLimit, out timeLimit);
+        hitLimit = DifficultyRules.HitLimit(hitLimit, limitGrade, difficulty);
+        timeLimit = DifficultyRules.TimeLimit(timeLimit, limitGrade, difficulty);
+        if (timeLabel != null) timeLabel.text = timeLimit >= 0f ? "남은 시간" : "경과 시간";
+        if (timeBar != null) timeBar.SetActive(timeLimit > 0f);
+        BuildTimeMarks(timeLimitBonus);
+        BuildCells();
+    }
+
     public void Refresh(TrainingStatusSnapshot s)
     {
+        bool limitsChanged = difficulty != DataManager.Difficulty;
+        if (limitsChanged) ConfigureLimits(DataManager.Difficulty, s.timeLimitBonus);
         bool first = !hasState;     // Configure 뒤 첫 갱신은 연출 없이 값을 그대로 그린다
 
         if (first || s.grade != shown.grade)
@@ -196,7 +207,7 @@ public class TrainingStatusView : MonoBehaviour
             if (timeText != null) timeText.text = time;
             if (compactTimeText != null) compactTimeText.text = time;
         }
-        if (s.timeLimitBonus != (first ? 0f : shown.timeLimitBonus)) BuildTimeMarks(s.timeLimitBonus);
+        if (!limitsChanged && s.timeLimitBonus != (first ? 0f : shown.timeLimitBonus)) BuildTimeMarks(s.timeLimitBonus);
         float extendedLimit = timeLimit + s.timeLimitBonus;
         if (timeLimit > 0f && timeFill != null)
         {
@@ -210,12 +221,12 @@ public class TrainingStatusView : MonoBehaviour
             }
         }
 
-        if (first || s.hitsLeft != shown.hitsLeft)
+        if (first || limitsChanged || s.hitsLeft != shown.hitsLeft)
         {
             string hits = hitLimit < 0 ? "-" : MonoOpen + s.hitsLeft;
             if (hitText != null) hitText.text = hits;
             if (compactHitText != null) compactHitText.text = hits;
-            if (!first)
+            if (!first && !limitsChanged)
                 for (int i = Mathf.Max(0, s.hitsLeft); i < Mathf.Min(cells.Length, shown.hitsLeft); i++)
                     cellFlash[i] = 0f;      // 방금 잃은 칸이 붉게 번쩍이고 빈 칸으로 식는다
             PaintCells(s.hitsLeft, s.grade);

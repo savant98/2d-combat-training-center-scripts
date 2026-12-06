@@ -6,7 +6,7 @@ using UnityEngine.UI;
 /// <summary>
 /// 7차 V6: 현장 단말기 정보 판이 그리는 훈련 상태(읽기 전용 값). 실행 중에는 <see cref="FromTracker"/>(TrainingRunTracker.Instance)로 만들고,
 /// 검증은 <see cref="DungeonTerminalStatusPanel.ApplyTraining"/>으로 가짜 값을 넣는다(Edit Mode 회귀는 추적기가 없어 이 경로를 쓴다).
-/// 한도는 '통과' 등급 규칙(TrainingBoardStyle.GetPassLimits — 코너 간략판과 같은 기준), 눈금은 통과보다 높은 등급(우수·무결점) 규칙이다. −1 = 제한 없음.
+/// 통과 한도와 우수·무결점 유지 기준을 담는다. 실행 중 한도에는 난이도와 훈련 중 받은 포상을 반영한다. −1 = 제한 없음.
 /// </summary>
 public struct DungeonTerminalTrainingState
 {
@@ -26,15 +26,19 @@ public struct DungeonTerminalTrainingState
     };
 
     /// <summary>훈련 정의 규칙과 지금 값으로 만든다(정의가 없으면 기록 없음).</summary>
-    public static DungeonTerminalTrainingState From(TrainingDefinitionSO training, int hits, float elapsed, Grade grade, bool active)
+    public static DungeonTerminalTrainingState From(TrainingDefinitionSO training, int hits, float elapsed, Grade grade, bool active) =>
+        From(training, hits, elapsed, grade, active, out _);
+
+    private static DungeonTerminalTrainingState From(TrainingDefinitionSO training, int hits, float elapsed, Grade grade, bool active, out Grade limitGrade)
     {
         var s = None;
+        limitGrade = Grade.Pass;
         if (training == null || !active) return s;
         s.active = true;
         s.grade = grade;
         s.hits = Mathf.Max(0, hits);
         s.elapsed = Mathf.Max(0f, elapsed);
-        TrainingBoardStyle.GetPassLimits(training, out s.passHits, out s.passTime);
+        limitGrade = TrainingBoardStyle.GetPassLimits(training, out s.passHits, out s.passTime);
         if (training.rules != null)
             foreach (var r in training.rules)
             {
@@ -48,13 +52,13 @@ public struct DungeonTerminalTrainingState
     public static DungeonTerminalTrainingState FromTracker(TrainingRunTracker tracker)
     {
         if (tracker == null || tracker.TrainingDefinition == null || !tracker.IsRunActive) return None;
-        var state = From(tracker.TrainingDefinition, tracker.CurrentHItCount, tracker.CurrentTimeSeconds, tracker.CurrentPredictedGrade, true);
-        state.passTime = tracker.ExtendTimeLimit(state.passTime);
-        state.excellentTime = tracker.ExtendTimeLimit(state.excellentTime);
-        state.flawlessTime = tracker.ExtendTimeLimit(state.flawlessTime);
-        state.passHits = tracker.ExtendHitLimit(state.passHits);
-        state.excellentHits = tracker.ExtendHitLimit(state.excellentHits);
-        state.flawlessHits = tracker.ExtendHitLimit(state.flawlessHits);
+        var state = From(tracker.TrainingDefinition, tracker.CurrentHItCount, tracker.CurrentTimeSeconds, tracker.CurrentPredictedGrade, true, out Grade limitGrade);
+        state.passTime = tracker.ExtendTimeLimit(state.passTime, limitGrade);
+        state.excellentTime = tracker.ExtendTimeLimit(state.excellentTime, Grade.Excellent);
+        state.flawlessTime = tracker.ExtendTimeLimit(state.flawlessTime, Grade.Flawless);
+        state.passHits = tracker.ExtendHitLimit(state.passHits, limitGrade);
+        state.excellentHits = tracker.ExtendHitLimit(state.excellentHits, Grade.Excellent);
+        state.flawlessHits = tracker.ExtendHitLimit(state.flawlessHits, Grade.Flawless);
         return state;
     }
 
@@ -76,7 +80,7 @@ public struct DungeonTerminalTrainingState
 /// <summary>
 /// 7차(2026-11-26, DESIGN_V7 §1.6 V6) 현장 단말기 오른쪽 정보 판 '계기판형'(understand7/terminal.md 1안). 글자 나열 대신 위젯 7개로 보인다:
 /// ① 성적 등급 칩(등급 이름 + 4칸 비스듬한 사다리 + 빛) ② 난이도 게이지(공용 세로 5칸 사다리 + ▲ — <see cref="DungeonThreatLadderGraphic"/>, '적 출현 x1.30', 다음 단계까지 점)
-/// ③ 남은 피격 Bar(남은 양 — 코너 간략판 숫자와 같은 값, 등급 눈금이 '등급 기준' 표를 대신) ④ 남은 시간 Bar ⑤ 구역 클리어 칩 띠(상태순, 지금 방 = 흰 꺾쇠 + 마름모,
+/// ③ 남은 피격 수와 현재 등급 유지 구간 ④ 남은 시간 Bar ⑤ 구역 클리어 칩 띠(상태순, 지금 방 = 흰 꺾쇠 + 마름모,
 /// 레버 대기 방 = 앰버 점) ⑥ 레버 배지 줄(지금 방 레버 꺾쇠, 상태 글자) → 버스선 ⑦ 출구 배지(램프 = 레버 수).
 /// - 표시만 한다. 게임 상태를 바꾸지 않고 DungeonManager를 참조하지 않는다 — 단말기가 넘긴 읽기 전용 원본(IDungeonMapSource·IDungeonObjectiveSource·IDungeonThreatSource·
 ///   IDungeonExitSource와 선택 인터페이스 IDungeonObjectiveGate·IDungeonThreatLadder)과 TrainingRunTracker.Instance만 읽는다.
@@ -214,7 +218,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         public bool valid, hasMap, training, threat, objective, exit, exitOpen;
         public int floorKey;
         public Grade grade;
-        public int hits, hitLimit, hitsLeft, markHitA, markHitB;
+        public int hits, hitLimit, hitsLeft, hitGradeLimit, hitBand;
         public float elapsed, timeLimit, remaining, markTimeA, markTimeB;
         public DungeonThreatLevel level;
         public int cleared, nextAt, pipTotal, pipFilled;
@@ -255,8 +259,6 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
     public Grade GradeShown => cur.grade;
     public int HitsLeft => cur.hitsLeft;
     public int HitLimit => cur.hitLimit;
-    public int HitMarkA => cur.markHitA;
-    public int HitMarkB => cur.markHitB;
     public float TimeRemaining => cur.remaining;
     public float TimeLimit => cur.timeLimit;
     public float TimeMarkA => cur.markTimeA;
@@ -437,8 +439,17 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         v.elapsed = training.elapsed;
         v.hitLimit = training.active ? training.passHits : -1;
         v.hitsLeft = v.hitLimit >= 0 ? Mathf.Max(0, v.hitLimit - training.hits) : -1;
-        v.markHitA = MarkCells(v.hitLimit, training.excellentHits);
-        v.markHitB = MarkCells(v.hitLimit, training.flawlessHits);
+        if (v.training && training.RuleFor(v.grade, out v.hitGradeLimit, out _) && v.hitGradeLimit >= 0)
+        {
+            // 오른쪽은 현재 등급 구간의 시작, 왼쪽은 이 등급에서 더 버틸 피격이 없는 경계다.
+            int higherLimit = v.grade switch
+            {
+                Grade.Pass when training.excellentHits >= 0 => training.excellentHits,
+                Grade.Pass or Grade.Excellent => training.flawlessHits,
+                _ => 0,
+            };
+            v.hitBand = Mathf.Max(1, v.hitGradeLimit - Mathf.Max(0, higherLimit));
+        }
         v.timeLimit = training.active ? training.passTime : -1f;
         v.remaining = v.timeLimit > 0f ? Mathf.Max(0f, v.timeLimit - training.elapsed) : -1f;
         v.markTimeA = MarkRatio(v.timeLimit, training.excellentTime);
@@ -538,7 +549,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         cur = v;
     }
 
-    private static int MarkCells(int passHits, int ruleHits) => passHits > 0 && ruleHits >= 0 && ruleHits < passHits ? passHits - ruleHits : -1;
+    private static int HitsInBand(View view, int hits) => Mathf.Clamp(view.hitGradeLimit - hits, 0, view.hitBand);
 
     private static float MarkRatio(float passTime, float ruleTime) => passTime > 0f && ruleTime >= 0f && ruleTime < passTime ? 1f - ruleTime / passTime : -1f;
 
@@ -627,7 +638,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             hitKeep.text = builder.ToString();
             hitKeep.color = keepColor;
         }
-        PlaceMarkLabels(hitMarkLabels, hitBar, cur.training && cur.hitLimit > 0, true);
+        PlaceHitLabels();
 
         if (timeLabel != null) timeLabel.text = DungeonUiText.Static(cur.timeLimit > 0f || !cur.training ? "남은 시간" : "경과 시간");
         if (timeValue != null)
@@ -649,7 +660,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
             timeKeep.text = builder.ToString();
             timeKeep.color = TrainingBoardStyle.GradeColor(cur.grade);
         }
-        PlaceMarkLabels(timeMarkLabels, timeTrack, cur.training && cur.timeLimit > 0f, false);
+        PlaceTimeLabels();
 
         // ⑤ 구역(3x3 섹터 아이콘 + 간결 숫자 n/m)
         if (roomIcon != null && roomIcon.enabled != cur.hasMap) roomIcon.enabled = cur.hasMap;
@@ -736,42 +747,44 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
     private string objectivesTitle = "";
     private Color32 objectiveColor = new Color32(255, 176, 33, 255);
 
-    // 등급 눈금 이름표(우수·무결점): 눈금 x 아래. 가까우면(46px) 뒤 것을 숨긴다. 바가 없으면 모두 숨긴다.
-    private void PlaceMarkLabels(TMP_Text[] labels, DungeonTerminalGaugeGraphic bar, bool visible, bool cells)
+    private void PlaceHitLabels()
     {
-        if (labels == null) return;
-        var r = bar != null ? bar.rectTransform.rect : default;
-        float lastX = float.MinValue;
-        for (int i = 0; i < labels.Length; i++)
+        if (hitMarkLabels == null || hitBar == null) return;
+        var rect = hitBar.rectTransform.rect;
+        for (int i = 0; i < hitMarkLabels.Length; i++)
         {
-            var label = labels[i];
-            if (label == null) continue;
-            Grade g = i == 0 ? Grade.Excellent : Grade.Flawless;
-            float x = float.NaN;
-            if (visible && bar != null)
-            {
-                if (cells)
-                {
-                    int at = i == 0 ? cur.markHitA : cur.markHitB;
-                    if (at > 0) x = DungeonTerminalGaugeGraphic.CellMarkX(r, cur.hitLimit, at);
-                }
-                else
-                {
-                    float at = i == 0 ? cur.markTimeA : cur.markTimeB;
-                    if (at > 0f) x = Mathf.Lerp(r.xMin, r.xMax, at);
-                }
-            }
-            bool show = !float.IsNaN(x) && Mathf.Abs(x - lastX) >= 46f;
-            if (label.enabled != show) label.enabled = show;
-            if (!show) continue;
-            lastX = x;
-            label.text = TrainingBoardStyle.GradeLabel(g);
-            label.color = TrainingBoardStyle.GradeColor(g);
-            // 이름표는 바 그래픽의 자식(anchor 가운데) — 부모 사각형 가운데 기준 자리
-            var p = new Vector2(Mathf.Clamp(x, r.xMin + 18f, r.xMax - 18f), r.yMin - 9f) - r.center;
-            var rt = label.rectTransform;
-            if ((rt.anchoredPosition - p).sqrMagnitude > 1e-4f) rt.anchoredPosition = p;
+            bool lower = i == 0;
+            PlaceGradeLabel(hitMarkLabels[i], rect, lower ? rect.xMin : rect.xMax,
+                lower ? (Grade)((int)cur.grade - 1) : cur.grade, cur.hitBand > 0);
         }
+    }
+
+    // 시간 눈금은 남은 시간 전체에 표시한다. 두 눈금이 가까우면 이름이 겹치지 않게 한다.
+    private void PlaceTimeLabels()
+    {
+        if (timeMarkLabels == null || timeTrack == null) return;
+        var rect = timeTrack.rectTransform.rect;
+        float lastX = float.MinValue;
+        for (int i = 0; i < timeMarkLabels.Length; i++)
+        {
+            float at = i == 0 ? cur.markTimeA : cur.markTimeB;
+            float x = Mathf.Lerp(rect.xMin, rect.xMax, at);
+            bool show = cur.training && cur.timeLimit > 0f && at > 0f && Mathf.Abs(x - lastX) >= 46f;
+            PlaceGradeLabel(timeMarkLabels[i], rect, x, i == 0 ? Grade.Excellent : Grade.Flawless, show);
+            if (show && timeMarkLabels[i] != null) lastX = x;
+        }
+    }
+
+    private static void PlaceGradeLabel(TMP_Text label, Rect bar, float x, Grade grade, bool visible)
+    {
+        if (label == null) return;
+        if (label.enabled != visible) label.enabled = visible;
+        if (!visible) return;
+        label.text = TrainingBoardStyle.GradeLabel(grade);
+        label.color = TrainingBoardStyle.GradeColor(grade);
+        var position = new Vector2(Mathf.Clamp(x, bar.xMin + 18f, bar.xMax - 18f), bar.yMin - 9f) - bar.center;
+        var rect = label.rectTransform;
+        if ((rect.anchoredPosition - position).sqrMagnitude > 1e-4f) rect.anchoredPosition = position;
     }
 
     // ===== 위젯 정적 상태(Refresh 때만) =====
@@ -796,7 +809,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         if (threatPips != null)
             threatPips.SetPips(cur.threat && cur.nextAt >= 0 ? cur.pipTotal : 0, cur.pipFilled, DungeonThreatText.Color(cur.level));
         // ③④ 바 보임
-        if (hitBarGroup != null) hitBarGroup.alpha = cur.training && cur.hitLimit > 0 ? 1f : 0f;
+        if (hitBarGroup != null) hitBarGroup.alpha = cur.hitBand > 0 ? 1f : 0f;
         if (timeBarGroup != null) timeBarGroup.alpha = cur.training && cur.timeLimit > 0f ? 1f : 0f;
         if (timeTrack != null) timeTrack.SetTrack(cur.training ? cur.timeLimit : -1f);
         if (timeMarks != null)
@@ -842,14 +855,15 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         if (leverFlash != null) leverFlash.FlashClear();
         if (hasPrev)
         {
-            // 잃은 피격 칸(남은 양이 줄어든 구간)
-            if (cur.training && prev.training && cur.hitLimit == prev.hitLimit && cur.hitLimit > 0 && cur.hitLimit <= DungeonTerminalGaugeGraphic.MaxSlantCells
-                && prev.hitsLeft > cur.hitsLeft && hitFlash != null && hitBar != null)
+            // 등급이 바뀌면 이전 피격 수도 새 구간에 대입해 해당 구간에서 잃은 칸만 강조한다.
+            if (prev.training && cur.hitBand > 0 && cur.hitBand <= DungeonTerminalGaugeGraphic.MaxSlantCells
+                && prev.hits < cur.hits && hitFlash != null && hitBar != null)
             {
                 var r = hitFlash.rectTransform.rect;   // Flash 층 자기 사각형(대상 바와 같은 크기·자리)
-                for (int i = Mathf.Max(0, cur.hitsLeft); i < prev.hitsLeft && i < cur.hitLimit; i++)
+                int before = HitsInBand(cur, prev.hits);
+                for (int i = HitsInBand(cur, cur.hits); i < before; i++)
                 {
-                    DungeonTerminalGaugeGraphic.CellQuad(r, cur.hitLimit, i, out var a, out var b, out var c, out var d);
+                    DungeonTerminalGaugeGraphic.CellQuad(r, cur.hitBand, i, out var a, out var b, out var c, out var d);
                     hitFlash.FlashAddQuad(a, b, c, d);
                 }
                 hitLost = hitFlash.FlashQuads > 0;
@@ -962,16 +976,16 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         // ③ 남은 피격(채움: 처음 0 → 지금, 지난 값이 더 크면 지금 값으로 떨어지고 잃은 칸이 붉게 식는다)
         if (hitBar != null)
         {
-            int total = cur.training && cur.hitLimit > 0 ? cur.hitLimit : 0;
-            int target = Mathf.Clamp(cur.hitsLeft, 0, total);
-            int from = hasPrev && prev.training && prev.hitLimit == cur.hitLimit ? Mathf.Clamp(prev.hitsLeft, 0, total) : 0;
+            int total = cur.hitBand;
+            int target = HitsInBand(cur, cur.hits);
+            int from = hasPrev && prev.training ? HitsInBand(cur, prev.hits) : 0;
             int shown;
             if (final) shown = target;
             else if (t < HitStart) shown = from;
             else if (from >= target) shown = target;
             else shown = Mathf.RoundToInt(Mathf.Lerp(from, target, TrainingBoardMotion.OutCubic(TrainingBoardMotion.Seg(t, HitStart, HitStart + HitFillDuration))));
             Color32 color = TrainingBoardStyle.GradeColor(cur.grade);
-            hitBar.SetCells(total, shown, total, color, cur.markHitA, TrainingBoardStyle.GradeColor(Grade.Excellent), cur.markHitB, TrainingBoardStyle.GradeColor(Grade.Flawless));
+            hitBar.SetCells(total, shown, total, color, -1, default, -1, default);
         }
         if (hitFlash != null) hitFlash.canvasRenderer.SetAlpha(hitLost ? Fade(t, HitStart, LostFlash) : 0f);
 
@@ -1118,7 +1132,7 @@ public sealed class DungeonTerminalStatusPanel : MonoBehaviour
         if (sweep != null && sweepImage != null)
         {
             float alpha = 0f;
-            if (cur.training && (cur.hitLimit > 0 || cur.timeLimit > 0f) && t >= 1f)
+            if ((cur.hitBand > 0 || cur.timeLimit > 0f) && t >= 1f)
             {
                 float phase = Mathf.Repeat(clock, SweepPeriod);
                 if (phase < SweepTime)

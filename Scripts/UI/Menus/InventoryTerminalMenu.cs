@@ -451,10 +451,12 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
     {
         inventoryAction?.Enable();
         ArmamentUnlocks.Changed += RefreshEquipmentAfterUnlock;
+        DataManager.DifficultyChanged += RefreshGoalConditions;
     }
     private void OnDisable()
     {
         ArmamentUnlocks.Changed -= RefreshEquipmentAfterUnlock;
+        DataManager.DifficultyChanged -= RefreshGoalConditions;
         inventoryAction?.Disable();
         CloseImmediately();
     }
@@ -766,6 +768,25 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
                 goalPendingMarks[index].SetActive(!cleared);
         }
     }
+    private void RefreshGoalConditions()
+    {
+        if (!IsActive || goalTrainings == null || sections[0].inlineDetails == null) return;
+        var details = sections[0].inlineDetails;
+        GameDifficulty difficulty = DataManager.Difficulty;
+        string name = TrainingBoardStyle.DifficultyLabel(difficulty);
+        string color = ColorUtility.ToHtmlStringRGB(TrainingBoardStyle.DifficultyColor(difficulty));
+        for (int index = 0; index < Mathf.Min(goalTrainings.Length, details.Length); index++)
+        {
+            var training = goalTrainings[index];
+            if (training == null || details[index] == null) continue;
+            var caption = details[index].transform.Find("GoalCaption")?.GetComponent<TextMeshProUGUI>();
+            if (caption == null) continue;
+            Grade grade = TrainingBoardStyle.GetPassLimits(training, out int hits, out float time);
+            var rule = new GradeRule { grade = grade, maxHits = hits, maxTimeSeconds = time }.WithDifficulty(difficulty);
+            caption.text = $"훈련 목표  ·  <color=#{color}>{name} {TrainingBoardStyle.GradeLabel(grade)} 기준</color>  ·  {TrainingRecordView.FormatRuleLimits(rule)}";
+        }
+    }
+
     private void UpdateGoalRecord(int index, TrainingRoomSaveData record)
     {
         var grade = GoalLabel(goalGradeLabels, index);
@@ -883,6 +904,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
         pauseOwner.PushPause();
         ownsPause = true;
         RefreshHomeStatistics();
+        RefreshGoalConditions();
         RefreshSelection();
         BeginTransition(1f, OpenDuration);
     }
