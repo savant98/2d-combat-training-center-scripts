@@ -3,8 +3,9 @@ using UnityEngine;
 
 /// <summary>
 /// 파이오니어 2페이즈 상시 랜덤 낙하 스크랩 관리자.
-/// 다른 AI 패턴과 독립적으로 보스가 2페이즈에 진입해 살아 있는 동안 계속 하늘에서 스크랩 플랫폼을 떨어뜨린다.
-/// 보스 사망·비활성·풀 반환 시 남아 있는 스크랩 플랫폼을 모두 정리한다.
+/// 다른 AI 패턴과 독립적으로 보스가 2페이즈에 진입해 살아 있는 동안 계속 하늘에서 고철 덩어리를 떨어뜨린다.
+/// 2026-12-06 사용자 요청: 덩어리는 발판이 아니다. 보스가 어떤 방식으로 움직이든 몸(차체 윤곽·드릴)이 닿으면 보스를 멈추지 않고 부서진다(LateUpdate).
+/// 보스 사망·비활성·풀 반환 시 남아 있는 덩어리를 모두 정리한다.
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class PioneerPhase2ScrapRain : MonoBehaviour
@@ -13,6 +14,10 @@ public sealed class PioneerPhase2ScrapRain : MonoBehaviour
     [SerializeField] private AiPatternDirector director;
     [SerializeField] private PioneerRig rig;
     [SerializeField] private PioneerPhase2ScrapRainDataSO data;
+
+    // 보스 몸과 덩어리가 닿았는지 볼 때: 드릴 굵기(칸, 원뿔 밑동 반지름 정도)와 차체 윤곽을 담을 버퍼
+    private const float DrillContactRadius = .45f;
+    private Vector2[] hullBuffer = new Vector2[0];
 
     private readonly List<PioneerFallingScrapPlatform> ownedPiles = new();
     private readonly List<PioneerFallingRockHazard> ownedRocks = new();
@@ -105,7 +110,7 @@ public sealed class PioneerPhase2ScrapRain : MonoBehaviour
 
         if (controller.Brain != null && controller.Brain.IsPaused) return;
 
-        // 1) 커다란 네모 압착 스크랩 플랫폼 낙하(바닥에 착지 후 유지, 보스 돌진 장애물)
+        // 1) 커다란 고철 덩어리 낙하(바닥에 착지 후 남는다 — 발판·장애물이 아니고, 보스 몸에 닿거나 Player가 부수면 사라진다)
         if (data.pilePrefab != null && ownedPiles.Count < Mathf.Max(1, data.maxActivePiles) && Time.time >= nextSpawnTime)
         {
             if (TrySpawnOne())
@@ -133,6 +138,18 @@ public sealed class PioneerPhase2ScrapRain : MonoBehaviour
                 nextRockTime = Time.time + 0.5f;
             }
         }
+    }
+
+    // 보스 몸이 덩어리에 닿으면 부순다(돌진·후방 돌진·땅속 습격의 비행·회전 등 모든 이동, 덩어리가 떨어지다 보스에 닿는 경우 포함).
+    // 패턴이 움직인 뒤의 자세로 재도록 LateUpdate에서 본다. 땅속에 숨어 피격 판정이 꺼진 동안은 몸이 바닥 아래라 닿지 않는다.
+    private void LateUpdate()
+    {
+        if (PioneerFallingScrapPlatform.ActivePiles.Count == 0 || controller == null || rig == null) return;
+        if (controller.Health == null || controller.Health.currentHP <= 0f || !rig.IsHittable) return;
+        if (hullBuffer.Length < rig.HullPointCount) hullBuffer = new Vector2[rig.HullPointCount];
+        int count = rig.HullWorldNonAlloc(hullBuffer);
+        if (count < 3) return;
+        PioneerFallingScrapPlatform.ShatterTouching(controller, hullBuffer, count, rig.DrillBaseWorld, rig.DrillTipWorld, DrillContactRadius, controller.Velocity);
     }
 
     private bool IsPhase2()
@@ -178,7 +195,7 @@ public sealed class PioneerPhase2ScrapRain : MonoBehaviour
         var floorHit = motor.RaycastFloorBelow(new Vector2(refX, feetY + 1.5f), 0.5f, 16f);
         floorY = floorHit.collider != null ? floorHit.point.y : feetY;
 
-        // 바닥 위 +5.5칸 높이에서 양쪽 벽을 잰다(이미 착지한 2.5칸 높이 스크랩 플랫폼 위로 통과).
+        // 바닥 위 +5.5칸 높이에서 양쪽 벽을 잰다(바닥 가까이의 낮은 지형·장치에 걸리지 않게).
         var probe = new Vector2(refX, floorY + 5.5f);
         var left = motor.RaycastEnvironment(probe, Vector2.left, 180f);
         var right = motor.RaycastEnvironment(probe, Vector2.right, 180f);

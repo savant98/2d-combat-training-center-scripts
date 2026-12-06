@@ -22,12 +22,21 @@ using UnityEngine;
 //   - 솟구칠 자리는 Player 위치가 아니라 포물선 꼭대기가 Player 위가 되는 자리다: 꼭대기까지 가로 거리 = 2 × 꼭대기 높이 ÷ tan(각도).
 //     방이 좁아 그 거리가 안 되면 각도는 그대로 두고 꼭대기를 낮춘다. 날아오르는 순간 Player 위치로 한 번 더 맞춘다(유도는 하지 않는다).
 //   - 준비·실행 때 땅에 닿은 표면만큼 모래가 솟는다: PioneerSandContact가 몸이 바닥선을 지나는 길이를 재 1칸마다 모래를 뿜는다.
+// 2026-12-06 사용자 요청(11차): "최소 도약 높이처럼 최소 이동거리도 있어야 한다 — 차체가 지나치게 솟구치지 않게".
+//   솟구칠 길은 아래 우선순위로 정한다. 앞의 규칙을 지키는 안에서만 뒤의 규칙을 맞추고, 방이 좁으면 ④ → ③ → ② 순서로 양보한다(①은 양보하지 않는다).
+//   ① 차체(서스펜션 흔들림 포함)·드릴 축이 정면 기준 maxBodyAngle(45도) 미만 — 길 각도 상한 = min(maxLaunchAngle, maxBodyAngle − 여유 3.5도).
+//   ② 최소 도약 높이 — 꼭대기(발밑 기준) ≥ Player 키 + minApexAbovePlayer(천장이 더 낮으면 천장 아래).
+//   ③ 최소 이동거리 — 솟구친 자리에서 다시 박히는 자리까지 가로 거리 ≥ minLeapDistance.
+//   ④ 가능한 한 포물선 꼭대기(최고 고도)에 Player가 오게 — 꼭대기 x = Player x, 몸 중심 높이 = Player 몸 중심 높이.
+//   옛 계획은 날아오르는 순간 Player가 가까우면 가로 거리를 1.6칸까지 줄여 최대 68도로 솟구쳤다.
 public sealed class PioneerBreachDiveAbility : AiAbility
 {
     public enum Phase { None, Digging, Travel, Warning, Emerging, Airborne, Diving, Resurfacing, Done }
 
-    // 서스펜션 기울기(착지 급감속 때 최대 약 2.9도)·반동이 더해져도 정면 기준 maxPitch를 넘지 않게 패턴 목표 각도를 이만큼 덜 쓴다.
+    // 서스펜션 기울기(착지 급감속 때 최대 약 2.9도)·반동이 더해져도 정면 기준 maxPitch·maxBodyAngle을 넘지 않게 패턴 목표 각도를 이만큼 덜 쓴다.
     private const float PitchMargin = 3.5f;
+    // 예고·뚫고 나옴 그림이 놓이는 비스듬한 길의 최소 각도(도). 아주 낮은 포물선이어도 땅을 비스듬히 뚫고 나오는 모양을 지킨다.
+    private const float MinPathAngle = 12f;
 
     [SerializeField] private PioneerRig rig;
     [SerializeField] private PioneerSandContact sand;
@@ -50,11 +59,12 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     private bool digStarted;
     private int flightDir = 1;
     private float bodyHalfWidth = 4f;
-    // 솟구칠 자리 계획(땅속 이동 목표) 및 조절된 발사 각도·목표 꼭대기
+    // 솟구칠 자리 계획(땅속 이동 목표) 및 조절된 발사 각도·목표 꼭대기·꼭대기까지 가로 거리
     private bool hasPlan;
     private float planLaunchX;
     private float planAngle;
     private float planApex;
+    private float planHalf;
     // 예고·뚫고 나옴: 그림이 놓인 비스듬한 길의 각도(도)와 그 길을 따라 땅속에 남은 거리(칸)
     private float pathAngle;
     private float activeBodyPitchLimit;
@@ -87,6 +97,11 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     public Vector3[] ApexLog => apexLog.ToArray();
     public float LastLaunchAngle { get; private set; }
     public float LastPlannedApex { get; private set; }
+    // 검증용(11차): 마지막 솟구침의 계획 가로 이동거리(솟구친 자리 → 다시 박힐 자리, 칸)와 습격마다 실제 가로 이동거리
+    public float LastLeapDistance { get; private set; }
+    public float[] LeapLog => leapLog.ToArray();
+    // 검증용(11차): 길 각도 상한(① 차체 각도 규칙에서 나온 값, 도)
+    public float MaxPathAngle => settings != null ? Mathf.Clamp(Mathf.Min(settings.maxLaunchAngle, settings.maxBodyAngle - PitchMargin), 5f, 80f) : 41.5f;
     public bool IsHidden => hidden;
     public float GroundY => groundY;
     public Vector2 LaunchVelocity { get; private set; }
@@ -102,8 +117,18 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     public override bool IsBodyAttackActive => State == AbilityState.Execute && phase == Phase.Airborne
         && rig != null && rig.LowestVisualWorldY() > groundY + .02f;
 
-    private float MaxBodyPitch => Mathf.Max(5f, settings.maxPitch - PitchMargin);
-    private float CurrentBodyPitchLimit => Mathf.Max(MaxBodyPitch, activeBodyPitchLimit);
+    // ① 차체 각도 상한(서스펜션 여유를 뺀 값). 평소 기울기(maxPitch)와 이번 길 각도 중 큰 쪽을 쓰되 이 값을 넘지 않는다.
+    private float BodyAngleCap => Mathf.Max(5f, settings.maxBodyAngle - PitchMargin);
+    private float MaxBodyPitch => Mathf.Clamp(settings.maxPitch - PitchMargin, 5f, BodyAngleCap);
+    private float CurrentBodyPitchLimit => Mathf.Min(BodyAngleCap, Mathf.Max(MaxBodyPitch, activeBodyPitchLimit));
+    private float BasePathAngle => Mathf.Clamp(settings.launchAngle, 5f, MaxPathAngle);
+    // ③ 최소 이동거리의 절반(꼭대기까지 가로 거리 하한)
+    private float MinHalfLeap => Mathf.Max(.5f, settings.minLeapDistance * .5f);
+    private readonly List<float> leapLog = new();
+    private float launchRootX;
+
+    // 꼭대기 높이 apex(발밑 기준)로 angle(도) 길을 그릴 때 꼭대기까지 가로 거리: tan(각도) = 2 × 높이 ÷ 거리
+    private static float HalfFor(float apex, float angle) => 2f * apex / Mathf.Max(.05f, Mathf.Tan(angle * Mathf.Deg2Rad));
 
     private void Awake()
     {
@@ -137,7 +162,9 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         BreachCount = ImpactCount = 0;
         DebrisFired = 0;
         PeakDrillLead = PeakPitchLag = PeakBodyAngle = PeakDrillAxisAngle = 0f;
+        LastLeapDistance = 0f;
         apexLog.Clear();
+        leapLog.Clear();
         struck.Clear();
         windupShift = 0f;
         digStarted = false;
@@ -303,7 +330,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
     }
 
     // 모터 상자 루트가 설 수 있는 가로 범위(양쪽 벽 안). 벽은 모터 질의(RaycastEnvironment)로 잰다.
-    // 2페이즈 낙하 스크랩 플랫폼(높이 2.5칸) 위(+5.5칸)로 쏴서 120칸 결투장 양쪽 벽을 정확히 찾는다.
+    // 바닥 위 +5.5칸으로 쏴서 바닥 가까이의 낮은 지형에 걸리지 않고 120칸 결투장 양쪽 벽을 찾는다.
     private void MeasureRoom(out float minRoot, out float maxRoot)
     {
         float x = transform.position.x;
@@ -339,32 +366,42 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         }
     }
 
-    // 포물선 Y축 최고점이 Player 높이가 되도록 목표 꼭대기(발밑 기준)를 계산한다.
-    // 단, Player가 바닥 등 낮은 곳에 있어도 최소 높이(Player 키 + minApexAbovePlayer = 0.3)까지는 반드시 솟아오른다.
-    private float ComputeTargetApex(float px, float playerCenterAboveFloor, float playerHeight)
+    // 꼭대기 높이(발밑 기준) 범위와 목표: 최소 = Player 키 + 여유(②, 천장이 더 낮으면 천장 아래), 최대 = 천장 아래,
+    // 목표 = 몸 중심이 Player 몸 중심 높이에 오는 높이(④). Player가 바닥에 있으면 목표는 최소 높이가 된다.
+    private void ComputeApexRange(float px, float playerCenterAboveFloor, float playerHeight, out float minApex, out float maxApex, out float targetApex)
     {
-        float maxApex = 14f;
+        maxApex = 14f;
         if (controller.Motor != null)
         {
             var ceiling = controller.Motor.RaycastEnvironment(new Vector2(px, groundY + 0.5f), Vector2.up, 30f);
             if (ceiling.collider != null)
                 maxApex = Mathf.Max(1.2f, ceiling.point.y - groundY - 3.75f);
         }
-        float minApex = Mathf.Min(maxApex, playerHeight + Mathf.Max(0f, settings.minApexAbovePlayer));
+        minApex = Mathf.Min(maxApex, playerHeight + Mathf.Max(0f, settings.minApexAbovePlayer));
         float bodyCenterFromFeet = rig != null ? Mathf.Max(0.5f, -rig.FeetY) : 1.725f;
-        float fromPlayer = playerCenterAboveFloor - bodyCenterFromFeet;
-        return Mathf.Clamp(Mathf.Max(minApex, fromPlayer), minApex, maxApex);
+        targetApex = Mathf.Clamp(playerCenterAboveFloor - bodyCenterFromFeet, minApex, maxApex);
     }
 
-    // 솟구칠 자리·각도 계획: 포물선 꼭대기가 Player(x, y)에 오도록(최소 Player 키 + 0.3) 공격 위치와 발사 각도를 함께 조절한다.
+    // 꼭대기 높이 apex에서 ①(각도 상한)·③(최소 이동거리)를 지키는 가장 짧은 반 거리와, 기본 각도(launchAngle)로 그리는 자연스러운 반 거리.
+    // 가로 속도 상한(maxHorizontalSpeed)은 자연스러운 거리만 줄인다(가장 짧은 반 거리 아래로는 줄이지 않는다).
+    private void LeapHalves(float apex, float g, out float need, out float prefer)
+    {
+        need = Mathf.Max(MinHalfLeap, HalfFor(apex, MaxPathAngle));
+        prefer = Mathf.Max(need, HalfFor(apex, BasePathAngle));
+        if (settings.maxHorizontalSpeed > 0f)
+            prefer = Mathf.Max(need, Mathf.Min(prefer, settings.maxHorizontalSpeed * Mathf.Sqrt(2f * g * apex) / g));
+    }
+
+    // 솟구칠 자리·각도 계획: 우선순위(① 각도 → ② 최소 높이 → ③ 최소 이동거리 → ④ 꼭대기 Player)대로 양쪽 방향을 풀어 Player와 덜 어긋나는 쪽을 고른다.
     private void UpdatePlan()
     {
         float x = transform.position.x;
         ResolvePlayerMetrics(out float px, out float playerCenterAboveFloor, out float playerHeight);
         MeasureRoom(out float minRoot, out float maxRoot);
-        float targetApex = ComputeTargetApex(px, playerCenterAboveFloor, playerHeight);
-        float errorRight = Evaluate(1, px, targetApex, minRoot, maxRoot, out float launchRight, out float angleRight);
-        float errorLeft = Evaluate(-1, px, targetApex, minRoot, maxRoot, out float launchLeft, out float angleLeft);
+        ComputeApexRange(px, playerCenterAboveFloor, playerHeight, out float minApex, out float maxApex, out float targetApex);
+        float errorRight = SolveLeap(1, px, minApex, targetApex, minRoot, maxRoot, out float apexRight, out float halfRight, out float topRight);
+        float errorLeft = SolveLeap(-1, px, minApex, targetApex, minRoot, maxRoot, out float apexLeft, out float halfLeft, out float topLeft);
+        float launchRight = topRight - halfRight, launchLeft = topLeft + halfLeft;
         int best;
         if (Mathf.Abs(errorRight - errorLeft) > .75f) best = errorRight < errorLeft ? 1 : -1;
         else best = Mathf.Abs(launchRight - x) <= Mathf.Abs(launchLeft - x) ? 1 : -1;
@@ -375,46 +412,48 @@ public sealed class PioneerBreachDiveAbility : AiAbility
             if (keep <= change + 1.5f) best = flightDir;
         }
         flightDir = best;
-        planLaunchX = best > 0 ? launchRight : launchLeft;
-        planAngle = best > 0 ? angleRight : angleLeft;
-        planApex = targetApex;
+        planLaunchX = Mathf.Clamp(best > 0 ? launchRight : launchLeft, minRoot, maxRoot);
+        planApex = best > 0 ? apexRight : apexLeft;
+        planHalf = best > 0 ? halfRight : halfLeft;
+        planAngle = Mathf.Atan2(2f * planApex, Mathf.Max(.05f, planHalf)) * Mathf.Rad2Deg;
         hasPlan = true;
     }
 
-    private float Evaluate(int dir, float px, float targetApex, float minRoot, float maxRoot, out float launch, out float angle)
+    // 한 방향(dir)으로 솟구칠 때의 계획: 꼭대기 높이(apex)·꼭대기까지 반 거리(half)·꼭대기 x(top)를 정하고 Player와 어긋난 정도(칸)를 돌려준다.
+    // 솟구칠 자리(top − dir·half)는 방 안, 다시 박힐 자리(top + dir·half)는 landingRoom 여유 안이다.
+    // 꼭대기를 Player 위에 둘 수 없으면 높이를 최소 높이까지 낮춰 보고(④ 양보), 그래도 안 되면 꼭대기를 Player에서 비켜 둔다.
+    // 방 폭이 최소 이동거리보다 좁으면 ③을, 각도 상한으로도 들어가지 않으면 ②를 양보한다(벌점을 더해 다른 방향이 낫다면 그쪽을 고른다).
+    private float SolveLeap(int dir, float px, float minApex, float targetApex, float minRoot, float maxRoot, out float apex, out float half, out float top)
     {
-        float maxAngle = Mathf.Clamp(Mathf.Max(settings.launchAngle, settings.maxLaunchAngle), 15f, 76f);
-        float baseAngle = Mathf.Clamp(settings.launchAngle, 15f, maxAngle);
-        float idealD = Mathf.Max(settings.minLaunchDistance, 2f * targetApex / Mathf.Max(.05f, Mathf.Tan(baseAngle * Mathf.Deg2Rad)));
-        float minAngleD = Mathf.Max(settings.minLaunchDistance * 0.55f, 2f * targetApex / Mathf.Max(.05f, Mathf.Tan(maxAngle * Mathf.Deg2Rad)));
-
-        float backRoom = dir > 0 ? Mathf.Max(0f, px - minRoot) : Mathf.Max(0f, maxRoot - px);
-        float frontRoom = dir > 0 ? Mathf.Max(0f, maxRoot - settings.landingRoom - px) : Mathf.Max(0f, px - (minRoot + settings.landingRoom));
-        float symRoom = Mathf.Min(backRoom, frontRoom);
-
-        float d;
-        if (symRoom >= idealD)
+        float g = Mathf.Max(.01f, -controller.Gravity);
+        float left = dir > 0 ? minRoot : minRoot + settings.landingRoom;
+        float right = dir > 0 ? maxRoot - settings.landingRoom : maxRoot;
+        float width = Mathf.Max(0f, right - left);
+        float sym = Mathf.Min(px - left, right - px);
+        float bestError = float.MaxValue;
+        apex = targetApex; half = MinHalfLeap; top = px;
+        const int Steps = 6;
+        for (int i = 0; i <= Steps; i++)
         {
-            d = idealD;
-            angle = baseAngle;
+            float h = Mathf.Lerp(targetApex, minApex, i / (float)Steps);
+            LeapHalves(h, g, out float need, out float prefer);
+            float candidateHalf, candidateTop;
+            if (sym >= need) { candidateHalf = Mathf.Min(prefer, sym); candidateTop = px; }
+            else if (width >= 2f * need) { candidateHalf = need; candidateTop = Mathf.Clamp(px, left + need, right - need); }
+            else continue;
+            float error = Mathf.Sqrt((candidateTop - px) * (candidateTop - px) + (h - targetApex) * (h - targetApex));
+            if (error < bestError) { bestError = error; apex = h; half = candidateHalf; top = candidateTop; }
+            if (error < .01f) break;
         }
-        else if (symRoom >= minAngleD)
-        {
-            d = symRoom;
-            angle = Mathf.Clamp(Mathf.Atan2(2f * targetApex, Mathf.Max(0.5f, d)) * Mathf.Rad2Deg, baseAngle, maxAngle);
-        }
-        else
-        {
-            d = Mathf.Clamp(backRoom, 1.5f, Mathf.Max(1.5f, minAngleD));
-            angle = Mathf.Clamp(Mathf.Atan2(2f * targetApex, Mathf.Max(0.5f, d)) * Mathf.Rad2Deg, baseAngle, maxAngle);
-        }
-
-        launch = Mathf.Clamp(px - dir * d, minRoot, maxRoot);
-        float actualD = Mathf.Max(0f, (px - launch) * dir);
-        float error = Mathf.Abs(actualD - d);
-        if (frontRoom < minAngleD * 0.7f) error += 50f;
-        if (backRoom < 1.5f) error += 100f;
-        return error;
+        if (bestError < float.MaxValue) return bestError;
+        // ③ 양보: 방이 최소 이동거리보다 좁다 — 각도 상한만 지키는 가장 짧은 거리로 최소 높이에서 솟는다.
+        float tanMax = Mathf.Tan(MaxPathAngle * Mathf.Deg2Rad);
+        apex = minApex;
+        half = HalfFor(apex, MaxPathAngle);
+        // ② 양보: 그것도 들어가지 않으면 방 폭에 맞춰 꼭대기를 낮춘다(각도 상한은 지킨다).
+        if (2f * half > width) { half = Mathf.Max(.25f, width * .5f); apex = Mathf.Max(.3f, half * tanMax * .5f); }
+        top = Mathf.Clamp(px, left + half, Mathf.Max(left + half, right - half));
+        return 60f + Mathf.Abs(top - px) + Mathf.Abs(apex - targetApex);
     }
 
     // ===================== 예고: 비스듬히 누운 드릴 끝만 바닥 위로 내밀고, 바닥이 부풀며 모래가 뿜어진다
@@ -432,8 +471,8 @@ public sealed class PioneerBreachDiveAbility : AiAbility
             if (side * flightDir < 0f && Mathf.Abs(side) > 1f) flightDir = side > 0f ? 1 : -1;
         }
         controller.FacingUpdate(flightDir);
-        float maxAngle = Mathf.Clamp(Mathf.Max(settings.launchAngle, settings.maxLaunchAngle), 15f, 76f);
-        pathAngle = Mathf.Clamp(planAngle, 15f, maxAngle);
+        // ① 길 각도는 차체 각도 상한(MaxPathAngle) 안이다.
+        pathAngle = Mathf.Clamp(planAngle, MinPathAngle, MaxPathAngle);
         activeBodyPitchLimit = Mathf.Max(MaxBodyPitch, pathAngle);
         rig.GroundSnap = false;
         rig.Pivot = PioneerRig.PosePivot.Center;
@@ -541,31 +580,57 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         if (emergeRemain <= 0f) BeginFlight();
     }
 
-    // 포물선의 Y축 최고점이 지금 Player(x, y)에 오도록 발사 속도와 각도를 계산한다(최소 높이: Player 키 + 0.3 보장).
+    // 지금 자리(솟구치는 자리)에서 우선순위대로 발사 속도를 정한다(유도는 하지 않는다).
+    // ① 길 각도 ≤ MaxPathAngle → ② 꼭대기 ≥ 최소 높이 → ③ 가로 이동 ≥ minLeapDistance → ④ 꼭대기가 Player(x, 높이)에 가깝게.
+    // Player가 너무 가까우면 꼭대기를 Player 너머로 보내고(③을 지킨다), 앞쪽이 좁으면 ④ → ③ → ② 순서로 양보한다(①은 양보하지 않는다).
     private void PlanFlight(out Vector2 velocity)
     {
         float g = Mathf.Max(.01f, -controller.Gravity);
         float x = transform.position.x;
         ResolvePlayerMetrics(out float px, out float playerCenterAboveFloor, out float playerHeight);
         MeasureRoom(out float minRoot, out float maxRoot);
+        ComputeApexRange(px, playerCenterAboveFloor, playerHeight, out float minApex, out _, out float targetApex);
         float roomAhead = flightDir > 0 ? maxRoot - settings.landingRoom - x : x - (minRoot + settings.landingRoom);
-        float targetApex = ComputeTargetApex(px, playerCenterAboveFloor, playerHeight);
-
-        float maxAngle = Mathf.Clamp(Mathf.Max(settings.launchAngle, settings.maxLaunchAngle), 15f, 76f);
-        float minAngleD = Mathf.Max(1.6f, 2f * targetApex / Mathf.Max(.05f, Mathf.Tan(maxAngle * Mathf.Deg2Rad)));
+        float halfLimit = Mathf.Max(.25f, roomAhead * .5f);
         float want = (px - x) * flightDir;
-        float maxReach = Mathf.Max(minAngleD, roomAhead * .55f);
-        float distance = Mathf.Clamp(want, Mathf.Min(minAngleD, Mathf.Max(1.6f, want)), maxReach);
 
-        float vy = Mathf.Sqrt(2f * g * targetApex);
-        float vx = distance * g / Mathf.Max(.01f, vy);
-        if (settings.maxHorizontalSpeed > 0f && vx > settings.maxHorizontalSpeed)
-            vx = settings.maxHorizontalSpeed;
+        float apex = -1f, half = 0f, floor = 0f, bestError = float.MaxValue;
+        const int Steps = 6;
+        for (int i = 0; i <= Steps; i++)
+        {
+            float h = Mathf.Lerp(targetApex, minApex, i / (float)Steps);
+            LeapHalves(h, g, out float need, out _);
+            if (need > halfLimit) continue;
+            float candidate = Mathf.Clamp(want, need, halfLimit);
+            float dx = candidate - want, dh = h - targetApex;
+            float error = Mathf.Sqrt(dx * dx + dh * dh);
+            if (error < bestError) { bestError = error; apex = h; half = candidate; floor = need; }
+            if (error < .01f) break;
+        }
+        if (apex < 0f)
+        {
+            // ③ 양보: 앞쪽이 최소 이동거리보다 좁다 — 각도 상한만 지키는 가장 짧은 거리로 최소 높이에서 솟는다.
+            apex = minApex;
+            half = HalfFor(apex, MaxPathAngle);
+            // ② 양보: 그것도 들어가지 않으면 앞쪽 폭에 맞춰 꼭대기를 낮춘다(각도 상한은 지킨다).
+            if (half > halfLimit)
+            {
+                half = halfLimit;
+                apex = Mathf.Max(.3f, half * Mathf.Tan(MaxPathAngle * Mathf.Deg2Rad) * .5f);
+            }
+            floor = half;
+        }
+        float vy = Mathf.Sqrt(2f * g * apex);
+        // 가로 속도 상한(maxHorizontalSpeed)은 ①·③을 깨지 않는 범위에서만 거리를 줄인다.
+        if (settings.maxHorizontalSpeed > 0f)
+            half = Mathf.Max(floor, Mathf.Min(half, settings.maxHorizontalSpeed * vy / g));
+        float vx = half * g / vy;
 
         velocity = new Vector2(flightDir * vx, vy);
-        LastPlannedApex = vy * vy / (2f * g);
+        LastPlannedApex = apex;
         LastLaunchAngle = Mathf.Atan2(vy, Mathf.Max(.01f, vx)) * Mathf.Rad2Deg;
-        pathAngle = Mathf.Clamp(LastLaunchAngle, 12f, maxAngle);
+        LastLeapDistance = 2f * half;
+        pathAngle = Mathf.Clamp(LastLaunchAngle, MinPathAngle, MaxPathAngle);
         activeBodyPitchLimit = Mathf.Max(MaxBodyPitch, pathAngle);
         apexTargetX = px;
     }
@@ -577,6 +642,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         PlanFlight(out var velocity);
         controller.Velocity = velocity;
         LaunchVelocity = velocity;
+        launchRootX = transform.position.x;
         phase = Phase.Airborne;
         phaseStart = Time.time;
         leftGround = false;
@@ -604,7 +670,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
             float x = baseX + flightDir * offsets[i];
             float dir = Mathf.Abs(x - baseX) > .01f ? Mathf.Sign(x - baseX) : flightDir;
             var wall = controller.Motor.RaycastEnvironment(new Vector2(baseX, baseY + .5f), Vector2.right * dir, Mathf.Abs(x - baseX) + .01f);
-            if (wall.collider != null && wall.collider.GetComponentInParent<PioneerFallingScrapPlatform>() == null)
+            if (wall.collider != null)
                 x = wall.point.x - dir * Mathf.Max(.5f, settings.debrisExplosionRadius * .5f);
             var floor = controller.Motor.RaycastFloorBelow(new Vector2(x, baseY + 4f), 0f, 12f);
             var landing = new Vector2(x, floor.collider != null ? floor.point.y : baseY);
@@ -710,6 +776,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
             apexRecorded = true;
             apexLog.Add(new Vector3(transform.position.x, 0f, apexTargetX));
         }
+        leapLog.Add(Mathf.Abs(transform.position.x - launchRootX));
         controller.Velocity = Vector2.zero;
         groundY = rig.FeetWorldY;
         rig.HoldMaskAt(groundY);

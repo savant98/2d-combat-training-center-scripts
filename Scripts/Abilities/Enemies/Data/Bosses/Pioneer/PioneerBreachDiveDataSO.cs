@@ -11,6 +11,9 @@ using UnityEngine;
 //     그림이 그 기울기를 따라 비스듬히 땅을 뚫고 나온다(옛 방식은 숨은 깊이를 수직으로 풀어 거의 수직으로 튀어 올랐다).
 //   - "나타나는 위치는 Player가 아니라 포물선 꼭대기가 Player 위" — 솟구칠 자리 = Player x − 진행 방향 × (꼭대기까지 가로 거리).
 //   - "준비·실행 때 땅에 닿는 표면만큼 모래가 잔뜩" — 몸이 바닥선과 닿은 길이만큼 1칸마다 모래가 솟는다(PioneerSandContact, sand*).
+// 2026-12-06 11차 사용자 요청: "최소 도약 높이처럼 최소 이동거리도 — 차체가 지나치게 솟구치지 않게".
+//   우선순위 ① 차체 각도 < maxBodyAngle(45도) → ② 최소 높이(Player 키 + minApexAbovePlayer) → ③ 최소 이동거리(minLeapDistance) → ④ 꼭대기에 Player.
+//   옛 minLaunchDistance(꼭대기까지 가로 거리 하한 4칸)는 솟구친 자리 → 다시 박히는 자리 전체 거리 하한(minLeapDistance)으로 바꿨다.
 [CreateAssetMenu(menuName = "Enemy/Ability Data/Pioneer Breach Dive")]
 public class PioneerBreachDiveDataSO : EnemyAbilityDataSO
 {
@@ -50,14 +53,16 @@ public class PioneerBreachDiveDataSO : EnemyAbilityDataSO
     [Min(.5f)] public float apexHeight = 3f;
     [Tooltip("포물선 꼭대기 최소 높이 계산 시 Player 키에 더하는 여유 높이(칸)입니다(최소 꼭대기 = Player 키 + 이 값).")]
     [Min(0f)] public float minApexAbovePlayer = .3f;
-    [Tooltip("솟구치는 길의 기본 각도(도, 정면 기준)입니다. 방 폭이나 Player 높이에 따라 maxLaunchAngle까지 자동으로 조절됩니다.")]
+    [Tooltip("솟구치는 길의 기본 각도(도, 정면 기준)입니다. 자리가 넉넉하면 이 각도로 솟구칠 자리를 정하고, Player 위치·방 폭에 따라 길 각도 상한까지 조절됩니다.")]
     [Range(5f, 45f)] public float launchAngle = 30f;
-    [Tooltip("Player가 높게 있거나 벽이 가까워 꼭대기를 Player에 맞춰야 할 때 허용하는 최대 발사 각도(도)입니다.")]
-    [Range(30f, 80f)] public float maxLaunchAngle = 68f;
-    [Tooltip("몸·드릴이 기본 수평 비행에서 정면 기준으로 기울 수 있는 최대 각도(도)입니다(발사 각도가 더 크면 그 각도에 맞춥니다).")]
-    [Range(5f, 75f)] public float maxPitch = 30f;
-    [Tooltip("꼭대기까지 가로 거리가 이보다 짧아지지 않게 합니다(칸). 방이 좁으면 각도는 그대로 두고 꼭대기를 낮춘다.")]
-    [Min(1f)] public float minLaunchDistance = 4f;
+    [Tooltip("솟구치는 길 각도의 상한(도)입니다. 실제 상한은 이 값과 maxBodyAngle − 여유 3.5도 중 작은 쪽입니다.")]
+    [Range(15f, 45f)] public float maxLaunchAngle = 41.5f;
+    [Tooltip("차체(서스펜션 흔들림 포함)와 드릴 축이 정면 기준으로 절대 넘지 않는 각도(도)입니다. 발사 각도·자세는 이 값에서 여유 3.5도를 뺀 안에서만 조절합니다(최우선 규칙).")]
+    [Range(10f, 45f)] public float maxBodyAngle = 45f;
+    [Tooltip("몸·드릴이 기본 수평 비행에서 정면 기준으로 기울 수 있는 각도(도)입니다(발사 각도가 더 크면 그 각도에 맞추되 maxBodyAngle 안).")]
+    [Range(5f, 45f)] public float maxPitch = 30f;
+    [Tooltip("솟구친 자리에서 다시 박히는 자리까지 가로로 최소 이만큼 이동합니다(칸). 우선순위: 차체 각도 → 최소 높이 → 이 거리 → 꼭대기 Player 맞춤.")]
+    [Min(1f)] public float minLeapDistance = 12f;
     [Tooltip("다시 박힐 자리 앞에 남길 여유(칸, 모터 상자 앞으로 나온 드릴 몫)입니다.")]
     [Min(0f)] public float landingRoom = 2f;
     [Tooltip("땅을 뚫고 나오는 동안 그림이 비스듬한 길을 따라 나오는 빠르기(솟구치는 속력 × 이 값)입니다.")]

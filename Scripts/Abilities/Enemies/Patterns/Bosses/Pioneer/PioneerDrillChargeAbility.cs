@@ -17,6 +17,7 @@ using UnityEngine;
 //         튀어 나가자마자 브레이크를 밟아 바퀴가 잠긴 채 미끄러지며 불꽃·떨림·관성 쏠림·'끼이이익' 소리를 낸다.
 //   차체 흔들림(출발·정지·덜컹임)은 PioneerRig 서스펜션이 이동 명령의 변화로 만든다.
 // 이동은 controller.Velocity만 바꾼다. 몸통 피해는 달리는 구간(Charging)에서만 유효하다(브레이크 끝의 느린 미끄러짐은 무피해).
+// 2026-12-06 사용자 요청: 2페이즈 낙하 고철 덩어리는 더 이상 돌진을 멈추는 장애물이 아니다. 몸이 닿으면 멈추지 않고 부서진다(PioneerPhase2ScrapRain).
 public sealed class PioneerDrillChargeAbility : AiAbility
 {
     public enum Phase { None, Charging, Stuck, Pulling, RearStun, Done }
@@ -44,7 +45,6 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     private float startX;
     private bool wallHit, wallSubscribed;
     private bool decelerating;
-    private PioneerFallingScrapPlatform impactedScrap;
     private float nextGrind, nextSkid;
     private float impactExtension;
     // 준비 단계에서 회전대 회전에 쓴 시간(예열 시간표를 그만큼 미룬다)
@@ -81,7 +81,6 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     public float LastRunTime { get; private set; }
     public float PreviewLength { get; private set; }
     public bool IsDecelerating => decelerating;
-    public bool StoppedByScrap { get; private set; }
     public bool UsesBrakeProfile => settings != null && settings.useBrakeProfile && runReverse;
     private float BrakeBodyAttackCutoff => Mathf.Max(settings != null ? settings.bodyAttackMinSpeed : 22f, launchSpeed * 0.45f);
     public override bool IsBodyAttackActive => State == AbilityState.Execute && phase == Phase.Charging
@@ -121,8 +120,6 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         PeakSpeed = 0f;
         drillEmbedded = false;
         decelerating = false;
-        StoppedByScrap = false;
-        impactedScrap = null;
         phase = Phase.None;
         windupShift = 0f;
         var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
@@ -134,7 +131,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     }
 
     // 넓은 결투장(50칸 이상)에서 보스가 좌·우 벽 끝(24칸 이내)에 몰렸을 때 벽 쪽으로 다시 박지 않고 중앙을 향해 돌진하도록 방향을 유도한다.
-    // 바닥 위 +4.2칸(지상 약 5.9칸)에서 벽을 재어 2페이즈 착지 스크랩 플랫폼(높이 2.5칸)에 걸리지 않게 한다.
+    // 바닥 위 +4.2칸(지상 약 5.9칸)에서 벽을 재어 바닥 가까이의 낮은 지형에 걸리지 않게 한다.
     private bool TryResolveCornerEscapeDirection(out int centerDir)
     {
         centerDir = 0;
@@ -203,7 +200,6 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         startX = transform.position.x;
         wallHit = false;
         decelerating = false;
-        impactedScrap = null;
         SetWallSubscription(true);
         ChargeCount++;
         if (reverseRun) ReverseRuns++;
@@ -393,7 +389,6 @@ public sealed class PioneerDrillChargeAbility : AiAbility
                 }
                 if (elapsed >= (relayPending ? settings.relayStuckTime : settings.stuckTime))
                 {
-                    BreakImpactedScrap();
                     if (relayPending) BeginPull();
                     else phase = Phase.Done;
                 }
@@ -434,43 +429,25 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         }
     }
 
-    // 드릴 축 높이에서 루트부터 드릴 끝 + 이번 프레임 이동량까지 벽 또는 착지한 2페이즈 압착 스크랩이 있는지(모터 질의).
-    // 10차: 2페이즈 압착 스크랩 플랫폼은 탄막 없이 파이오니어의 돌진을 막고 멈추게 하는 장애물 역할을 한다.
-    private bool DrillMeetsWall(out float gap, out PioneerFallingScrapPlatform hitScrap)
+    // 드릴 축 높이에서 루트부터 드릴 끝 + 이번 프레임 이동량까지 벽이 있는지(모터 질의).
+    private bool DrillMeetsWall(out float gap)
     {
         gap = 0f;
-        hitScrap = null;
         if (controller.Motor == null) return false;
         float reach = rig.DrillReach;
         float ahead = Mathf.Abs(controller.Velocity.x) * Mathf.Max(Time.deltaTime, Time.fixedDeltaTime) + .05f;
         var origin = (Vector2)transform.position + Vector2.up * rig.DrillAxisHeight;
         var hit = controller.Motor.RaycastEnvironment(origin, Vector2.right * controller.Facing, reach + ahead);
         if (hit.collider == null) return false;
-        hitScrap = hit.collider.GetComponentInParent<PioneerFallingScrapPlatform>();
         gap = Mathf.Max(0f, hit.distance - reach);
         return true;
-    }
-
-    private bool DrillMeetsWall(out float gap) => DrillMeetsWall(out gap, out _);
-
-    private void BreakImpactedScrap()
-    {
-        if (impactedScrap == null) return;
-        var scrap = impactedScrap;
-        impactedScrap = null;
-        if (scrap.IsAlive) scrap.BreakByBoss(controller);
     }
 
     private void Impact()
     {
         wallHit = false;
         SetWallSubscription(false);
-        DrillMeetsWall(out float gap, out var hitScrap);
-        if (hitScrap != null)
-        {
-            impactedScrap = hitScrap;
-            StoppedByScrap = true;
-        }
+        DrillMeetsWall(out float gap);
         LastImpactGap = gap;
         impactExtension = Mathf.Min(Mathf.Min(rig.MaxExtension, settings.maxImpactExtension), gap + settings.impactExtension);
         ImpactCount++;
@@ -497,7 +474,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         phaseStart = Time.time;
         controller.Velocity.x = 0f;
         rig.Thrust = 0f;
-        // 브레이크 중에 꼬리가 벽(또는 2페이즈 압착 스크랩 플랫폼)에 닿으면 잠긴 바퀴·떨림·'끼익' 소리를 멈추고 들이받는다.
+        // 브레이크 중에 꼬리가 벽에 닿으면 잠긴 바퀴·떨림·'끼익' 소리를 멈추고 들이받는다.
         StopBrakeLoop();
         rig.BrakeShake = 0f;
         rig.WheelSpinOverride = float.NaN;
@@ -505,14 +482,6 @@ public sealed class PioneerDrillChargeAbility : AiAbility
         rig.Kick(settings.rearKickDegrees);
         rig.ApplyPose();
         LastImpactPoint = rig.RearEndWorld;
-        // 후방 충돌 지점 바로 뒤에 2페이즈 압착 스크랩이 있으면 충돌 정지 후 탄막 없이 깔끔히 부순다.
-        var rearBounds = new Bounds(new Vector3(LastImpactPoint.x + runDir * 1.1f, rig.FeetWorldY + 1.6f, 0f), new Vector3(2.8f, 3.4f, 2f));
-        var rearScrap = PioneerFallingScrapPlatform.FindIntersecting(controller, rearBounds);
-        if (rearScrap != null)
-        {
-            StoppedByScrap = true;
-            rearScrap.BreakByBoss(controller);
-        }
         Play(settings.rearImpactFeedback, LastImpactPoint, MotionRotation());
     }
 
@@ -684,7 +653,7 @@ public sealed class PioneerDrillChargeAbility : AiAbility
     private float ResolvePreviewSpan(Vector2 origin, Vector2 direction, float maxLength)
     {
         if (controller.Motor == null || maxLength <= 0.05f) return Mathf.Max(0f, maxLength);
-        // 10차: 2페이즈 압착 스크랩 플랫폼에서도 파이오니어 돌진이 멈추므로 예고선도 그 앞까지 정확히 끊어 보여 준다.
+        // 벽이 있으면 예고선도 그 앞까지 끊어 보여 준다(2페이즈 낙하 고철 덩어리는 돌진을 막지 않으므로 끊지 않는다).
         var hit = controller.Motor.RaycastEnvironment(origin, direction, maxLength);
         return hit.collider != null ? Mathf.Max(0.4f, hit.distance) : maxLength;
     }

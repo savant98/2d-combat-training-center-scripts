@@ -235,7 +235,7 @@ public sealed class PioneerDrillThrustAbility : AiAbility
             float nearFace = StructurePoint.x - facing * structure.Size.x * .5f;
             if ((tip.x - nearFace) * facing >= 0f) BeginGrind(tip, nearFace, facing);
         }
-        // 드릴 찌르기 범위 안에 2페이즈 낙하 스크랩 플랫폼이 있으면 함께 파쇄해 파편을 비산시킨다.
+        // 드릴 찌르기 범위 안에 2페이즈 낙하 고철 덩어리가 있으면 함께 부순다(추가 탄막 없음).
         if (PioneerFallingScrapPlatform.ActivePiles.Count > 0)
         {
             Vector2 hinge = rig.HingeWorld;
@@ -345,7 +345,7 @@ public sealed class PioneerDrillThrustAbility : AiAbility
                 x = rootX + (Mathf.Abs(away) > .01f ? Mathf.Sign(away) : facing) * settings.fragmentMinDistanceFromBody;
             float dir = Mathf.Abs(x - center.x) > 0.01f ? Mathf.Sign(x - center.x) : facing;
             var wall = controller.Motor.RaycastEnvironment(new Vector2(center.x, feetY + .5f), Vector2.right * dir, Mathf.Abs(x - center.x) + .01f);
-            if (wall.collider != null && wall.collider.GetComponentInParent<PioneerFallingScrapPlatform>() == null)
+            if (wall.collider != null)
                 x = wall.point.x - dir * Mathf.Max(.5f, settings.fragmentExplosionRadius * .5f);
             var floor = controller.Motor.RaycastFloorBelow(new Vector2(x, feetY + 4f), 0f, 12f);
             var landing = new Vector2(x, floor.collider != null ? floor.point.y : feetY);

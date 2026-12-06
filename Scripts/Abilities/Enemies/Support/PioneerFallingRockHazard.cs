@@ -13,8 +13,35 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
 
     [Header("참조")]
     [SerializeField] private Transform visualRoot;
-    [SerializeField] private SpriteRenderer warningLineRenderer;
-    [SerializeField] private SpriteRenderer warningRingRenderer;
+    [SerializeField] private Transform spinRoot;
+
+    [Header("바닥 경고(Admin 낙하 큐브 양식)")]
+    [SerializeField] private Transform warning;
+    [Tooltip("떨어질 자리 위로 이어지는 낙하 경로 기둥(경고의 자식, 나타날 때 위로 자라난다)")]
+    [SerializeField] private Transform warningColumn;
+    [SerializeField] private SpriteRenderer[] warningRenderers;
+    [Tooltip("생성 직후 경고 크기(착지 순간 1)")]
+    [SerializeField, Range(0.1f, 1f)] private float warningMinScale = 0.85f;
+    [Tooltip("생성 직후 경고 밝기(착지 순간 1)")]
+    [SerializeField, Range(0f, 1f)] private float warningMinIntensity = 0.6f;
+    [Tooltip("나타날 때 이 배율로 크게 시작해 warningAppearDuration 동안 줄어든다")]
+    [SerializeField, Min(1f)] private float warningAppearScale = 1.3f;
+    [SerializeField, Min(0.01f)] private float warningAppearDuration = 0.12f;
+    [Tooltip("낙하 경로 기둥이 위로 자라나는 시간(초)")]
+    [SerializeField, Min(0.01f)] private float warningColumnGrowDuration = 0.25f;
+    [Tooltip("맥동 횟수(Hz): 생성 직후(x) → 착지 직전(y). 착지가 가까울수록 빨라진다")]
+    [SerializeField] private Vector2 warningPulseRate = new(3f, 12f);
+    [Tooltip("맥동으로 어두워지는 깊이(0이면 맥동 없음)")]
+    [SerializeField, Range(0f, 1f)] private float warningPulseDepth = 0.45f;
+    [Tooltip("착지 이 시간(초) 전부터 흰빛으로 번쩍인다")]
+    [SerializeField, Min(0f)] private float warningFlashTime = 0.15f;
+    [SerializeField] private Color warningFlashColor = Color.white;
+    [Tooltip("번쩍일 때 흰빛으로 바뀌는 정도")]
+    [SerializeField, Range(0f, 1f)] private float warningFlashAmount = 0.7f;
+
+    private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
+    private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+    private const float InitialFallSpeed = 2.5f;
 
     private readonly Collider2D[] hits = new Collider2D[6];
     private EnemyController owner;
@@ -26,18 +53,72 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
     private float spawnY;
     private float fallSpeed;
     private float spinRate;
+    private float warningDurationCache = 0.72f;
+    private float fallDurationFromTop = 0.9f;
+    private float warningAge;
+    private float warningPhase;
     private Vector2 size = new(1.25f, 1.35f);
+    private Vector3 warningBaseScale = Vector3.one;
+    private Vector3 columnBaseScale = Vector3.one;
+    private bool baseScalesCached;
+    private MaterialPropertyBlock warningBlock;
+    private float[] warningBaseIntensity;
+    private Color[] warningBaseColor;
     private LayerMask playerLayer;
     private bool hitPlayer;
 
     public State CurrentState => state;
     public bool IsAlive => state != State.Shattered && isActiveAndEnabled;
     public Vector2 Size => size;
+    public Transform WarningTransform => warning;
+    public Transform WarningColumnTransform => warningColumn;
+    public float RemainingFallTime { get; private set; }
+    public float TotalFallTime { get; private set; }
+    public float WarningIntensity { get; private set; }
+    public float WarningPulseHz { get; private set; }
+    public float WarningFlash { get; private set; }
+
+    private void Awake()
+    {
+        ResolveReferences();
+    }
+
+    private void ResolveReferences()
+    {
+        if (visualRoot == null) visualRoot = transform.Find("Visual");
+        if (spinRoot == null && visualRoot != null) spinRoot = visualRoot.Find("SpinBody");
+        if (warning == null) warning = transform.Find("Warning");
+        if (warningColumn == null && warning != null) warningColumn = warning.Find("Column");
+        if ((warningRenderers == null || warningRenderers.Length == 0) && warning != null)
+            warningRenderers = warning.GetComponentsInChildren<SpriteRenderer>(true);
+        if (!baseScalesCached)
+        {
+            if (warning != null) warningBaseScale = warning.localScale;
+            if (warningColumn != null) columnBaseScale = warningColumn.localScale;
+            baseScalesCached = true;
+        }
+        CacheWarningMaterials();
+    }
+
+    private void CacheWarningMaterials()
+    {
+        if (warningBlock == null) warningBlock = new MaterialPropertyBlock();
+        int count = warningRenderers != null ? warningRenderers.Length : 0;
+        if (warningBaseIntensity != null && warningBaseIntensity.Length == count) return;
+        warningBaseIntensity = new float[count];
+        warningBaseColor = new Color[count];
+        for (int i = 0; i < count; i++)
+        {
+            var mat = warningRenderers[i] != null ? warningRenderers[i].sharedMaterial : null;
+            warningBaseIntensity[i] = mat != null && mat.HasProperty(IntensityId) ? mat.GetFloat(IntensityId) : 1f;
+            warningBaseColor[i] = mat != null && mat.HasProperty(EmissionColorId) ? mat.GetColor(EmissionColorId) : Color.white;
+        }
+    }
 
     public void Initialize(EnemyController boss, PioneerPhase2ScrapRainDataSO data,
         Vector2 landingPoint, float startHeight, Action<PioneerFallingRockHazard> shatteredCallback)
     {
-        if (visualRoot == null) visualRoot = transform.Find("Visual");
+        ResolveReferences();
         owner = boss;
         settings = data;
         onShattered = shatteredCallback;
@@ -58,39 +139,107 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
             visualRoot.localPosition = new Vector3(0f, spawnY - floorY, 0f);
             visualRoot.localRotation = Quaternion.identity;
         }
-        SetWarningVisible(true, 0f);
+        if (spinRoot != null) spinRoot.localRotation = Quaternion.identity;
+
+        warningDurationCache = settings != null ? Mathf.Max(0.15f, settings.rockWarningDuration) : 0.72f;
+        float g = settings != null ? settings.rockFallGravity : 30f;
+        float maxV = settings != null ? settings.rockMaxFallSpeed : 26f;
+        fallDurationFromTop = FallTime(Mathf.Max(0f, spawnY - floorY), InitialFallSpeed, g, maxV);
+        TotalFallTime = warningDurationCache + fallDurationFromTop;
+        RemainingFallTime = TotalFallTime;
+        warningAge = 0f;
+        warningPhase = 0f;
 
         state = State.Warning;
         stateStart = Time.time;
+        SetWarningVisible(true);
+        UpdateWarningPresentation(0f);
     }
 
-    private void SetWarningVisible(bool visible, float pulse)
+    private void OnDisable()
     {
-        if (warningLineRenderer != null)
+        SetWarningVisible(false);
+    }
+
+    private void SetWarningVisible(bool visible)
+    {
+        if (warningRenderers == null) return;
+        for (int i = 0; i < warningRenderers.Length; i++)
+            if (warningRenderers[i] != null) warningRenderers[i].enabled = visible;
+    }
+
+    private void UpdateWarningPresentation(float dt)
+    {
+        if (warning == null) return;
+        warningAge += dt;
+
+        float g = settings != null ? settings.rockFallGravity : 30f;
+        float maxV = settings != null ? settings.rockMaxFallSpeed : 26f;
+        if (state == State.Warning)
         {
-            warningLineRenderer.enabled = visible;
-            if (visible)
-            {
-                float h = Mathf.Max(3f, spawnY - floorY);
-                warningLineRenderer.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
-                warningLineRenderer.transform.localScale = new Vector3(0.09f + 0.06f * pulse, h, 1f);
-                var c = warningLineRenderer.color;
-                c.a = Mathf.Lerp(0.22f, 0.78f, pulse);
-                warningLineRenderer.color = c;
-            }
+            float remainWarn = Mathf.Max(0f, warningDurationCache - (Time.time - stateStart));
+            RemainingFallTime = remainWarn + fallDurationFromTop;
         }
-        if (warningRingRenderer != null)
+        else if (state == State.Falling)
         {
-            warningRingRenderer.enabled = visible;
-            if (visible)
-            {
-                warningRingRenderer.transform.localPosition = new Vector3(0f, 0.06f, 0f);
-                warningRingRenderer.transform.localScale = new Vector3(size.x * Mathf.Lerp(1.2f, 0.9f, pulse), 0.24f, 1f);
-                var c = warningRingRenderer.color;
-                c.a = Mathf.Lerp(0.32f, 0.90f, pulse);
-                warningRingRenderer.color = c;
-            }
+            float h = visualRoot != null ? Mathf.Max(0f, visualRoot.localPosition.y) : 0f;
+            RemainingFallTime = FallTime(h, fallSpeed, g, maxV);
         }
+        else
+        {
+            RemainingFallTime = 0f;
+        }
+
+        float progress = TotalFallTime > 0.0001f ? 1f - Mathf.Clamp01(RemainingFallTime / TotalFallTime) : 1f;
+
+        float pop = Mathf.Lerp(warningAppearScale, 1f, EaseOut(Mathf.Clamp01(warningAge / warningAppearDuration)));
+        warning.localPosition = Vector3.zero;
+        warning.localRotation = Quaternion.identity;
+        warning.localScale = warningBaseScale * (Mathf.Lerp(warningMinScale, 1f, progress) * pop);
+
+        if (warningColumn != null)
+        {
+            float grow = EaseOut(Mathf.Clamp01(warningAge / warningColumnGrowDuration));
+            warningColumn.localScale = new Vector3(columnBaseScale.x, columnBaseScale.y * Mathf.Lerp(0.2f, 1f, grow), columnBaseScale.z);
+        }
+
+        WarningPulseHz = Mathf.Lerp(warningPulseRate.x, warningPulseRate.y, progress * progress);
+        warningPhase = Mathf.Repeat(warningPhase + WarningPulseHz * dt, 1f);
+        float pulse = 1f - warningPulseDepth * (0.5f - 0.5f * Mathf.Cos(warningPhase * 2f * Mathf.PI));
+        WarningFlash = warningFlashTime > 0f ? Mathf.Clamp01(1f - RemainingFallTime / warningFlashTime) : 0f;
+        WarningIntensity = Mathf.Lerp(warningMinIntensity, 1f, progress) * Mathf.Lerp(pulse, 1f, WarningFlash);
+
+        if (warningRenderers == null || warningBaseIntensity == null) return;
+        for (int i = 0; i < warningBaseIntensity.Length; i++)
+        {
+            var r = warningRenderers[i];
+            if (r == null) continue;
+            r.GetPropertyBlock(warningBlock);
+            warningBlock.SetFloat(IntensityId, warningBaseIntensity[i] * WarningIntensity);
+            warningBlock.SetColor(EmissionColorId, Color.Lerp(warningBaseColor[i], warningFlashColor, WarningFlash * warningFlashAmount));
+            r.SetPropertyBlock(warningBlock);
+        }
+    }
+
+    private static float FallTime(float h, float v, float gravity, float maxSpeed)
+    {
+        if (h <= 0f) return 0f;
+        float g = Mathf.Max(0.1f, gravity);
+        float vMax = Mathf.Max(0.1f, maxSpeed);
+        v = Mathf.Clamp(v, 0f, vMax);
+        float accelTime = (vMax - v) / g;
+        float accelDistance = v * accelTime + 0.5f * g * accelTime * accelTime;
+        if (h <= accelDistance)
+            return (Mathf.Sqrt(v * v + 2f * g * h) - v) / g;
+        return accelTime + (h - accelDistance) / vMax;
+    }
+
+    private static float EaseOut(float t) => 1f - (1f - t) * (1f - t);
+
+    private void LateUpdate()
+    {
+        if (state == State.Warning || state == State.Falling)
+            UpdateWarningPresentation(Time.deltaTime);
     }
 
     private void FixedUpdate()
@@ -100,14 +249,12 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
 
         if (state == State.Warning)
         {
-            float warnDur = settings != null ? Mathf.Max(0.15f, settings.rockWarningDuration) : 0.72f;
-            float k = Mathf.Clamp01(elapsed / warnDur);
-            SetWarningVisible(true, 0.5f + 0.5f * Mathf.Sin(k * Mathf.PI * 6f));
-            if (k >= 1f)
+            float warnDur = warningDurationCache;
+            if (elapsed >= warnDur)
             {
                 state = State.Falling;
                 stateStart = Time.time;
-                fallSpeed = 2.5f;
+                fallSpeed = InitialFallSpeed;
                 if (visualRoot != null)
                 {
                     visualRoot.gameObject.SetActive(true);
@@ -131,14 +278,11 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
             {
                 ShatterOnFloor();
             }
-            else
+            else if (visualRoot != null)
             {
-                if (visualRoot != null)
-                {
-                    visualRoot.localPosition = new Vector3(0f, nextLocalY, 0f);
-                    visualRoot.Rotate(0f, 0f, spinRate * Time.fixedDeltaTime);
-                }
-                SetWarningVisible(true, 0.85f);
+                visualRoot.localPosition = new Vector3(0f, nextLocalY, 0f);
+                var rotator = spinRoot != null ? spinRoot : visualRoot;
+                rotator.Rotate(0f, 0f, spinRate * Time.fixedDeltaTime);
             }
         }
     }
@@ -170,7 +314,7 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
     {
         if (state == State.Shattered) return;
         state = State.Shattered;
-        SetWarningVisible(false, 0f);
+        SetWarningVisible(false);
         if (visualRoot != null) visualRoot.gameObject.SetActive(false);
 
         var fb = settings != null ? (settings.rockBreakFeedback != null ? settings.rockBreakFeedback : settings.playerBreakFeedback) : null;
@@ -185,7 +329,7 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
     {
         if (state == State.Shattered) return;
         state = State.Shattered;
-        SetWarningVisible(false, 0f);
+        SetWarningVisible(false);
         Destroy(gameObject);
     }
 }

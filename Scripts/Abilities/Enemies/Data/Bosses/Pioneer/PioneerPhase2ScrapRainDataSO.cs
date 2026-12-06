@@ -2,14 +2,14 @@ using UnityEngine;
 
 /// <summary>
 /// 파이오니어 2페이즈 상시 랜덤 환경 낙하 설정 SO.
-/// 1) 압착기로 압축한 커다란 네모 스크랩 뭉치(PioneerFallingScrapPlatform): 착지 시 깨지지 않고 Layer 6 Platform으로 남아
-///    Player가 올라서거나 파괴할 수 있고, 파이오니어의 돌진·후방돌진이 부딪히면 멈추는 장애물 역할을 한다(추가 스크랩 탄막 없음).
+/// 1) 고철을 뭉친 커다란 스크랩 덩어리(PioneerFallingScrapPlatform): 착지 뒤에도 남지만 발판이 아니다(2026-12-06 11차 사용자 요청).
+///    서거나 막히는 충돌 없이 Player 공격으로 부술 수 있고, 파이오니어가 어떤 이동으로든 몸·드릴로 닿으면 보스를 멈추지 않고 부서진다(추가 스크랩 탄막 없음).
 /// 2) Player 크기만한 낙석(PioneerFallingRockHazard): 주기적으로 계속 떨어지며 바닥에 닿는 즉시 부서진다.
 /// </summary>
 [CreateAssetMenu(menuName = "Enemy/Pioneer/Phase 2 Scrap Rain Data")]
 public sealed class PioneerPhase2ScrapRainDataSO : ScriptableObject
 {
-    [Header("2페이즈 커다란 압착 스크랩 플랫폼 주기")]
+    [Header("2페이즈 커다란 스크랩 덩어리 낙하 주기")]
     public bool enabled = true;
     [Min(0.2f)] public float initialDelay = 1.4f;
     [Min(0.8f)] public float spawnInterval = 4.6f;
