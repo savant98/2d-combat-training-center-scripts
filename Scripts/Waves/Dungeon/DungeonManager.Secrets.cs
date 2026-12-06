@@ -9,7 +9,6 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
     private const float AlarmLoudSeconds = 1.6f;
     private const float AlarmFadeSeconds = 1.2f;
     private const float AlarmQuietMultiplier = 0.50f;
-    private const float FencerStageGap = 5.0f;
 
     private DungeonSecretRoom insideSecret;
     private DestructibleProp secretWall;
@@ -284,7 +283,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
     {
         // 1단계: 기존 전투훈련의 실시간 난이도 적 테이블(DungeonEncounterComposer) 구성
         var baseItems = ComposeSecretBaseEncounter(secret, out var basePacing);
-        // 2단계: 진입 순서(1~4번째)별 펜서 추가 구성 (난이도 적 스폰 완료 후 출현)
+        // 2단계: 진입 순서(1~4번째)별 펜서 추가 구성 (난이도 적 전멸 후 출현)
         BuildSecretFencerWaves(secret, order, out var fencerWaveA, out var finalBigWave);
 
         secretBaseCount = CountRequired(baseItems);
@@ -298,7 +297,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
 
         bool Aborted() => serial != floorSerial || WaveHalted() || insideSecret != secret;
 
-        // ---- Stage 0: 전투훈련 난이도별 일반 적 스폰 (모두 나올 때까지 대기) ----
+        // ---- Stage 0: 전투훈련 난이도별 일반 적 스폰 및 처치 대기 ----
         secretAmbushStage = 0;
         DungeonEncounter baseEncounter = null;
         if (baseItems.Length > 0)
@@ -312,9 +311,12 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         }
         secretBaseSpawningDone = true;
 
-        // 난이도 적이 모두 스폰된 뒤 짧은 숨 고르기 후 펜서 파도 투입
-        if (FencerStageGap > 0f && (fencerWaveA.Length > 0 || finalBigWave.Length > 0))
-            yield return new WaitForSeconds(FencerStageGap);
+        // 난이도 적의 마지막 스폰과 처치가 끝나면 펜서 파도를 시작한다.
+        while (baseEncounter != null && !baseEncounter.IsCleared)
+        {
+            if (Aborted()) { AbortSecretAmbush(); yield break; }
+            yield return null;
+        }
         if (Aborted()) { AbortSecretAmbush(); yield break; }
 
         // ---- Stage 1: 방 순서별 펜서 파도 스폰 ----
@@ -507,7 +509,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         switch (order)
         {
             case 0:
-                // 1번째 방: 난이도 적 스폰 완료 후 Fencer 2 + SkyFencer 1
+                // 1번째 방: 난이도 적 전멸 후 Fencer 2 + SkyFencer 1
                 if (asset.fencer != null)
                 {
                     waveA.Add(Spawn(asset.fencer, leftX, groundY));
@@ -518,7 +520,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
                 break;
 
             case 1:
-                // 2번째 방: 난이도 적 스폰 완료 후 Fencer 3 + SkyFencer 2
+                // 2번째 방: 난이도 적 전멸 후 Fencer 3 + SkyFencer 2
                 if (asset.fencer != null)
                 {
                     waveA.Add(Spawn(asset.fencer, leftX, groundY));
@@ -550,7 +552,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
                 break;
 
             default:
-                // 4번째 방: 난이도 적 스폰 완료 후 Fencer 2 + SkyFencer 2 + BigFencer 1 동시 출현
+                // 4번째 방: 난이도 적 전멸 후 Fencer 2 + SkyFencer 2 + BigFencer 1 동시 출현
                 if (asset.fencer != null)
                 {
                     waveA.Add(Spawn(asset.fencer, leftX, groundY));
