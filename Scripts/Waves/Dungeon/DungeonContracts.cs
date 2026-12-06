@@ -501,6 +501,7 @@ public readonly struct DungeonObjectiveTarget
 
 /// <summary>
 /// 지금 방의 목표 대상 실물 위치를 UI 마커(DungeonObjectiveMarkers)에 내주는 읽기 전용 접점. DungeonManager가 구현한다(선택 인터페이스).
+/// Pioneer 보스방에서는 CombatSecretArena가 처치 뒤의 승강기 자리를 같은 방식으로 내준다.
 /// 방을 옮기거나 대상 상태가 바뀌면 TargetsChanged를 올린다. 위치만 바뀌는 대상은 없다(레버·출구는 움직이지 않는다).
 /// </summary>
 public interface IDungeonObjectiveTargets

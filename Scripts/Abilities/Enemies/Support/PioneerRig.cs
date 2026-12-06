@@ -10,6 +10,7 @@ using UnityEngine.Rendering;
 //   연결봉 두 개는 크랭크 핀을 따라 원을 그리며 평행 이동한다(회전하지 않는다).
 // - 드릴: 경첩에서 꺾이고(DrillAngle) 유압 램이 뻗으며(Extension) 나선 홈 8장을 위상에 맞춰 바꿔 돈다.
 //   램은 2단이다. 안쪽 램(드릴과 함께 이동)이 1.9칸, 더 뻗으면 바깥 단(drillSleeve, 같은 램 그림)이 경첩에서 나와 사이를 잇는다(찌르기 3.4칸).
+//   2026-12-06 13차: 셋째 단(drillOuterSleeve)을 더해 3단 램이 됐다(최대 3 × sleeveLength). Extension이 음수면 드릴이 경첩 안쪽으로 당겨 들어간다(찌르기 전 당김).
 // - 방향 전환(TurnTo): 실제 회전대 차량처럼 몸 가운데 아래 유압 잭이 내려와 몸을 들고, 수직축으로 180도 돌아 내려놓는다.
 //   회전 모습은 3D 모델을 0~90도(7.5도 간격) 돌려 렌더링한 13장이고, 90~180도는 좌우가 대칭인 모델이라 같은 장을 거울로 되짚는다
 //   (회전 각 180-θ의 모습 = θ의 거울). 90도(드릴이 화면 쪽)에서 Facing을 뒤집는다.
@@ -46,6 +47,14 @@ public sealed class PioneerRig : MonoBehaviour, IBossCameraSubject
     [SerializeField] private SpriteRenderer drillSleeve;
     [Tooltip("안쪽 램이 덮는 길이(칸). 이보다 더 뻗으면 바깥 단이 나온다.")]
     [SerializeField, Min(.1f)] private float sleeveLength = 1.75f;
+    // 2026-12-06 13차(사용자 "드릴을 안쪽으로 넣었다가 더 길게 뻗도록, 기계니까 Scale 조정 금지"): 3단 유압 램.
+    // 가운데 단(drillSleeve)이 sleeveLength의 2배까지 나가고, 그보다 더 뻗으면 셋째 단이 경첩에서 나와 사이를 잇는다(최대 3 × sleeveLength).
+    [Tooltip("가운데 단보다 더 뻗을 때 경첩에서 나오는 셋째 단(같은 램 그림, 경첩 아래). 비우면 2단 램으로 동작한다.")]
+    [SerializeField] private SpriteRenderer drillOuterSleeve;
+    [Tooltip("안쪽 램·가운데 단·셋째 단의 피격 깜빡임 실루엣입니다. 해당 단이 몸체 밖으로 드러날 때만 켠다.")]
+    [SerializeField] private SpriteRenderer drillRamOverlay;
+    [SerializeField] private SpriteRenderer drillSleeveOverlay;
+    [SerializeField] private SpriteRenderer drillOuterSleeveOverlay;
     [SerializeField, Min(1)] private int drillFlutes = 4;
 
     [Tooltip("뒤에서 앞 순서의 바퀴입니다.")]
@@ -106,6 +115,8 @@ public sealed class PioneerRig : MonoBehaviour, IBossCameraSubject
     [SerializeField, Min(0f)] private float crankVerticalScale = .985f;
     [SerializeField, Min(0f)] private float wallMargin = .04f;
     [SerializeField, Min(0f)] private float maxExtension = 3.6f;
+    [Tooltip("드릴을 몸 쪽(경첩 안)으로 당겨 넣을 수 있는 길이(칸, 0 이하). 찌르기 전에 피스톤을 당기는 자세에 쓴다(13차).")]
+    [SerializeField] private float minExtension = -.6f;
 
     [Header("Spin")]
     [SerializeField, Min(.1f)] private float spinResponse = 6f;
@@ -546,16 +557,43 @@ public sealed class PioneerRig : MonoBehaviour, IBossCameraSubject
     {
         // 경첩이 차체 부품이면 회전은 ApplySuspension이 차체 기울기와 합쳐서 쓴다.
         if (drillHinge != null && !hingeInHull) drillHinge.localRotation = Quaternion.Euler(0f, 0f, DrillAngle);
-        float extension = Mathf.Clamp(Extension, 0f, maxExtension);
+        // 음수 = 드릴 전체(원뿔·콜러·안쪽 램)가 경첩 안쪽으로 미끄러져 들어간 자세(13차 — 찌르기 전 당김). 크기는 바꾸지 않는다.
+        float extension = Mathf.Clamp(Extension, Mathf.Min(0f, minExtension), maxExtension);
         if (drill != null) drill.localPosition = new Vector3(extension, 0f, drill.localPosition.z);
-        // 바깥 단: 안쪽 램이 덮지 못하는 만큼만 경첩에서 나온다(앞 끝 = 뻗은 길이 - 안쪽 램 길이, 경첩 안쪽에 남은 부분은 몸통이 가린 자리).
+        // 안쪽 램 실루엣: 몸체(GlowMultiply)가 Additive라 쉬는·브레이크 자세에서 켜 두면 몸체 앞쪽에 네모가 이중 중첩된다.
+        // 램이 몸체 밖으로 실제로 뻗을 때만 켜고 회전 중에는 숨긴다.
+        if (drillRamOverlay != null)
+        {
+            bool showRam = extension > .05f && turnStage != TurnStage.Yaw && (drillCone == null || drillCone.enabled);
+            if (drillRamOverlay.enabled != showRam) drillRamOverlay.enabled = showRam;
+        }
+        // 가운데 단: 안쪽 램이 덮지 못하는 만큼만 경첩에서 나온다(앞 끝 = 뻗은 길이 - 안쪽 램 길이, 경첩 안쪽에 남은 부분은 몸통이 가린 자리).
+        // 셋째 단이 있으면 가운데 단이 2단 길이까지 더 나가고, 셋째 단이 경첩과 가운데 단 사이를 잇는다.
         if (drillSleeve != null)
         {
-            float front = Mathf.Clamp(extension - sleeveLength, 0f, sleeveLength);
+            float limit = drillOuterSleeve != null ? sleeveLength * 2f : sleeveLength;
+            float front = Mathf.Clamp(extension - sleeveLength, 0f, limit);
             bool show = extension > sleeveLength - .1f;
             if (drillSleeve.enabled != show) drillSleeve.enabled = show;
             drillSleeve.transform.localPosition = new Vector3(front, 0f, drillSleeve.transform.localPosition.z);
+            MirrorOverlay(drillSleeveOverlay, drillSleeve);
         }
+        if (drillOuterSleeve != null)
+        {
+            float front = Mathf.Clamp(extension - sleeveLength * 2f, 0f, sleeveLength);
+            bool show = extension > sleeveLength * 2f - .1f;
+            if (drillOuterSleeve.enabled != show) drillOuterSleeve.enabled = show;
+            drillOuterSleeve.transform.localPosition = new Vector3(front, 0f, drillOuterSleeve.transform.localPosition.z);
+            MirrorOverlay(drillOuterSleeveOverlay, drillOuterSleeve);
+        }
+    }
+
+    // 램 단의 피격 실루엣은 그 단이 보일 때만 켠다(회전 동안 단이 숨으면 같이 숨는다).
+    private static void MirrorOverlay(SpriteRenderer overlay, SpriteRenderer part)
+    {
+        if (overlay == null) return;
+        bool on = part.enabled && part.gameObject.activeInHierarchy;
+        if (overlay.enabled != on) overlay.enabled = on;
     }
 
     // 불꽃 원뿔은 효과 Sprite라 길이(localScale.x)를 바꾼다. 같은 값으로 깜빡이지 않게 시간 기반 흔들림만 더한다.
@@ -909,6 +947,12 @@ public sealed class PioneerRig : MonoBehaviour, IBossCameraSubject
     public float DrillReach => (hasHingeRest ? hingeRest.x : drillHinge != null ? drillHinge.localPosition.x : 0f) + drillLength;
     public float DrillAxisHeight => hasHingeRest ? hingeRest.y : drillHinge != null ? drillHinge.localPosition.y : 0f;
     public float MaxExtension => maxExtension;
+    public float MinExtension => Mathf.Min(0f, minExtension);
+    // 검증용(13차): 셋째 램 단과 램 단 실루엣
+    public SpriteRenderer OuterSleeve => drillOuterSleeve;
+    public SpriteRenderer RamOverlay => drillRamOverlay;
+    public SpriteRenderer SleeveOverlay => drillSleeveOverlay;
+    public SpriteRenderer OuterSleeveOverlay => drillOuterSleeveOverlay;
     public Vector2 StackPortWorld => stackPort != null ? (Vector2)stackPort.position : (Vector2)transform.position + Vector2.up * 3f;
     public Vector2 StackDirectionWorld => stackPort != null ? ((Vector2)stackPort.TransformDirection(Vector3.up)).normalized : Vector2.up;
     public int ThrusterCount => thrusterPorts != null ? thrusterPorts.Length : 0;

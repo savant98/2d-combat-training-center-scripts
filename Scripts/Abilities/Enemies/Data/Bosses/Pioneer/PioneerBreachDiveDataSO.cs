@@ -106,6 +106,9 @@ public class PioneerBreachDiveDataSO : EnemyAbilityDataSO
     public WeaponBaseSO.DamageInfo debrisDamageInfo = new() { damage = 15f };
     [Tooltip("파편이 떨어져 터질 때 재생합니다.")]
     public FeedbackDataSO debrisExplosionFeedback;
+    // 2026-12-06 13차(사용자 "파편 중 2개는 맵의 Crane 위치까지, 그중 하나는 Player를 향해 — 3단 돌진 파편도 마찬가지"):
+    // 땅으로 파고들 때마다 위 파편과 따로 크레인 높이까지 솟는 파편을 더 쏜다(첫 발 Player, 다음 발 가장 가까운 크레인 자리).
+    public PioneerCraneVolleySettings craneVolley = new();
 
     [Header("Lively Motion (생동감, 2026-11-30)")]
     [Tooltip("비행 자세가 비행 방향을 따라가는 스프링(진동수 Hz·감쇠비). 목표 각도를 살짝 지나쳤다 돌아와 무게가 느껴진다(maxPitch 안).")]

@@ -8,7 +8,7 @@ using UnityEngine.Tilemaps;
 /// 그림·재질·색·정렬은 시작 방 벽이 쓰는 셀 스타일과 셀 Prefab을 그대로 쓰고, 연결 그림이면 같은 이웃 조합·2×2 강판 변형 규칙으로 골라 방 벽과 이어진다.
 /// 테두리에서 멀어질수록 투명해져 검은 배경(암흑)으로 이어진다. 테두리 음영(WaveRoomFloorShade)이 있는 던전 방은 음영이 불투명하게 덮는
 /// 위·왼쪽·오른쪽 변 바깥은 0이고, 바닥 아래는 음영의 가로 성분과 같은 밝기(실내 폭 아래 1, 벽 기둥 아래에서 0으로 줄어듦)에서 시작해 경계가 끊기지 않는다.
-/// 케이지가 올라오는 갱도 자리는 비우고 그 둘레를 조금 어둡게 한다.
+/// 케이지가 올라오는 갱도 자리는 비우고 그 둘레를 조금 어둡게 한다. 갱도 자리를 통로 그림이 덮는 이동(CombatSecretShaft)은 비우지 않고 채운다(sealShaft).
 /// 충돌체 없이 Mesh 하나(텍스처마다 하위 Mesh)로 그리고 물리 질의를 하지 않는다. FieldElevatorRide가 차폐 중에 만들고, 도착을 마쳐
 /// 교장 카메라로 넘길 때(Phase.Releasing) 지운다.
 /// </summary>
@@ -83,7 +83,8 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     private Vector2 entry;
     private RectInt frame, inner, hidden;
     private float shaftMin, shaftMax;
-    private bool shaftAbove;
+    private bool shaftAbove, shaftSealed;
+    private float halfSpan;
     private bool shaded, armed, retiring;
     private float opacity = 1f;
     // 그리는 그림(시작 방 벽의 셀 스타일·셀 Prefab에서 고른다)
@@ -126,8 +127,10 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     /// <summary>
     /// 지금 지형(시작 방)의 바깥을 채운다. entryWorld는 케이지가 올라오는 축(입장 지점, 월드)이다. 그린 칸이 있으면 true.
     /// 이후 지형의 테두리·음영·켜진 칸이 바뀌면 LateUpdate가 다시 그린다(Retire·Clear 전까지).
+    /// sealShaft: 통로 그림이 갱도 자리를 따로 덮을 때 쓴다. 구멍과 둘레 그림자 없이 통로가 지나는 변만 채우고, 방 지형의 맨 끝 줄도 안쪽 그림으로 덮어
+    /// 지형이 끊긴 자국(가장자리 그림·외곽선)을 없앤다. span은 축에서 좌우로 그릴 거리(칸, 0이면 테두리 전체)이다.
     /// </summary>
-    public bool Build(WaveCellTerrain target, Vector2 entryWorld, bool shaftAboveCeiling = false)
+    public bool Build(WaveCellTerrain target, Vector2 entryWorld, bool shaftAboveCeiling = false, bool sealShaft = false, float span = 0f)
     {
         Ensure();
         RemovedFrame = -1;
@@ -136,6 +139,8 @@ public sealed class FieldElevatorSurround : MonoBehaviour
         terrain = target;
         entry = entryWorld;
         shaftAbove = shaftAboveCeiling;
+        shaftSealed = sealShaft;
+        halfSpan = Mathf.Max(0f, span);
         armed = terrain != null;
         return Redraw();
     }
@@ -277,14 +282,28 @@ public sealed class FieldElevatorSurround : MonoBehaviour
         float depth = look == Look.Connected ? WaveTerrainCellView.ConnectedDepth : 0f;
         int reach = Mathf.CeilToInt(FadeCells) + 1;
         if (shapes.Count > ShapeCacheLimit) shapes.Clear();
-        for (int y = frame.yMin - reach; y < frame.yMax + reach; y++)
-            for (int x = frame.xMin - reach; x < frame.xMax + reach; x++)
+        int xFrom = frame.xMin - reach, xTo = frame.xMax + reach, yFrom = frame.yMin - reach, yTo = frame.yMax + reach;
+        if (halfSpan > 0f)
+        {
+            xFrom = Mathf.Max(xFrom, Mathf.FloorToInt(axis.x - halfSpan));
+            xTo = Mathf.Min(xTo, Mathf.CeilToInt(axis.x + halfSpan));
+        }
+        if (shaftSealed)
+        {
+            // 통로가 지나는 변의 바깥과 그 변에 닿은 방 지형 한 줄만 그린다.
+            if (shaftAbove) yFrom = frame.yMax - 1; else yTo = frame.yMin + 1;
+        }
+        for (int y = yFrom; y < yTo; y++)
+            for (int x = xFrom; x < xTo; x++)
             {
                 var cell = new Vector2Int(x, y);
-                if (hidden.Contains(cell) || occupied.Contains(cell) || IsShaft(cell) || CornerBrightness(cell) <= VisibleThreshold) continue;
+                bool seam = shaftSealed && frame.Contains(cell);
+                if (seam ? !solids.Contains(cell) : hidden.Contains(cell) || occupied.Contains(cell) || IsShaft(cell) || CornerBrightness(cell) <= VisibleThreshold) continue;
                 var sprite = SpriteFor(cell);
-                if (sprite != null) AddCell(cell, sprite, toNode, depth);
+                if (sprite != null) AddCell(cell, sprite, toNode, depth, seam);
             }
+        // 방 지형의 맨 끝 줄과 그 외곽선 위에 그려야 이음매가 가려진다.
+        if (shaftSealed) sortingOrder++;
         return cells.Count > 0;
     }
 
@@ -350,7 +369,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     // 그래서 채움은 방 벽과 이음매 없이 이어지는 안쪽 강판으로 그려지고, 갱도 쪽만 가장자리 그림이 된다.
     private bool IsConnected(Vector2Int cell) => !IsShaft(cell) && (!frame.Contains(cell) || solids.Contains(cell));
 
-    private bool IsShaft(Vector2Int cell) => (shaftAbove ? cell.y >= frame.yMax : cell.y < frame.yMin) && cell.x >= shaftMin && cell.x < shaftMax;
+    private bool IsShaft(Vector2Int cell) => !shaftSealed && (shaftAbove ? cell.y >= frame.yMax : cell.y < frame.yMin) && cell.x >= shaftMin && cell.x < shaftMax;
 
     private float CornerBrightness(Vector2Int cell)
         => Mathf.Max(Mathf.Max(BrightnessAt(new Vector2(cell.x, cell.y)), BrightnessAt(new Vector2(cell.x + 1, cell.y))),
@@ -387,6 +406,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
     // 갱도 구멍(테두리 아래, 케이지 축 ±ShaftHalfWidth)에 가까울수록 어둡다.
     private float ShaftFactor(Vector2 point)
     {
+        if (shaftSealed) return 1f;
         float dx = Mathf.Max(0f, Mathf.Max(shaftMin - point.x, point.x - shaftMax));
         float dy = shaftAbove ? Mathf.Max(0f, frame.yMax - point.y) : Mathf.Max(0f, point.y - frame.yMin);
         return Mathf.Lerp(ShaftShadow, 1f, Smooth(Mathf.Sqrt(dx * dx + dy * dy) / ShaftShadowCells));
@@ -400,7 +420,8 @@ public sealed class FieldElevatorSurround : MonoBehaviour
 
     // ===================== Mesh =====================
 
-    private void AddCell(Vector2Int cell, Sprite sprite, Matrix4x4 toNode, float depth)
+    // seam: 방 지형의 맨 끝 줄을 덮는 칸(테두리 안쪽이라 거리 밝기 대신 원래 밝기로 그린다).
+    private void AddCell(Vector2Int cell, Sprite sprite, Matrix4x4 toNode, float depth, bool seam)
     {
         var texture = sprite.texture;
         int sub = textures.IndexOf(texture);
@@ -420,7 +441,7 @@ public sealed class FieldElevatorSurround : MonoBehaviour
             vertices.Add(toNode.MultiplyPoint3x4(point));
             uvs.Add(shape.uv[i]);
             var color = baseColor;
-            color.a *= BrightnessAt(point);
+            if (!seam) color.a *= BrightnessAt(point);
             colors.Add(color);
         }
         var list = indices[sub];

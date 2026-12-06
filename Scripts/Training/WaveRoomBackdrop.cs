@@ -106,6 +106,9 @@ public sealed class WaveRoomBackdrop : MonoBehaviour
         staging.SetActive(false);
         template = Instantiate(art, staging.transform, false);
         template.gameObject.SetActive(false);
+        // 깊이 합성(LobbyBackdropDepth)은 원본 배경의 것 하나만 돈다. 복제 모듈마다 붙어 있으면 켤 때마다 캡처 카메라를 따로 만들므로 복제 원본에서 뗀다.
+        // 모듈은 원본과 같은 캡처 층(Prefab에 고정)을 물려받아 원본의 밴드 카메라가 함께 흐리게 그린다.
+        foreach (var depth in template.GetComponentsInChildren<LobbyBackdropDepth>(true)) DestroyImmediate(depth);
         window = content.Find("Furniture/TrainingObservationWindow");
         if (window == null) return;
         foreach (var filter in window.GetComponentsInChildren<MeshFilter>(true))

@@ -315,7 +315,7 @@ public sealed class CombatSecretGate : MonoBehaviour, IFacilityInteractTarget, I
         // 씬 루트에 독립된 자유낙하 갱도 리그를 생성해 방 내용 교체 시에도 파괴되지 않도록 한다.
         var fallShaft = Instantiate(settings.shaft);
         var effect = ScriptableObject.CreateInstance<CombatSecretTransitSO>();
-        effect.ConfigureFreeFall(settings, fallShaft, transform.position, initialFallSpeed);
+        effect.ConfigureFreeFall(settings, fallShaft, transform.position, initialFallSpeed, openPitVisual);
 
         RoomTransitionManager.Instance.RequestTransition(new RoomTransitionRequest
         {

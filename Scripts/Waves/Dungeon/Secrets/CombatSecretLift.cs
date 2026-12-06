@@ -6,12 +6,19 @@ using UnityEngine;
 /// Lobby의 승강기 원형(FieldElevatorCar + 정상 정박대 프레임·완충기·외문 애니메이션·효과음)과 동일한 연출로
 /// Pioneer 결투장 우측 확장 방 ↔ Lobby 사이를 왕복한다.
 /// - Pioneer 처치 후 우측 방 천장 승강로에서 모터음·경고등·케이블 회전·착지 완충기·먼지·외문 개방음과 함께 하강한다.
-/// - 탑승 시 CombatSecretShaft.RunElevatorRide로 전투훈련 승강기(FieldElevatorRide)와 동일한 실시간 승강 연출을 수행한다.
+/// - 탑승 시 CombatSecretShaft.RunElevatorRide가 케이지를 넘겨받아 파란 통로를 따라 옮긴다. 승강기 위(홀)·아래(Lobby)에는 같은 통로를 남겨 둔다.
 /// </summary>
 public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
 {
     private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
     private static readonly int ScrollId = Shader.PropertyToID("_ScrollOffset");
+
+    // 통로 정렬(Player 층): 승강기 틀의 승강로 어둠과 안내 레일 앞, 케이지 뒤.
+    internal const int RideChuteOrder = -44;
+    // 홀 통로는 천장 칼라(13.78~14.42칸) 뒤에서 시작한다.
+    private const float HallMouthHeight = 14.2f;
+    private const float IdleShaftGlow = 0.35f;
+    private const float ShaftGlowSeconds = 0.6f;
 
     [SerializeField] private CombatSecretEventSO settings;
     [SerializeField] private Transform leftDoor;
@@ -48,6 +55,9 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
     private bool inArena, ready, opened, riding;
     private bool closeAfterExit;
     private bool lobbyUnlockedApplied;
+    private bool awaitingCar;
+    private CombatSecretChute shaftChute;
+    private float shaftEdgeY;
 
     public bool Ready => ready && !riding;
     public bool DoorsOpen => opened;
@@ -56,6 +66,13 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
     public Transform BoardingStand => boardingStand;
     public FieldElevatorCar Car => car;
     public float CableHeight => inArena ? arenaCableHeight : lobbyCableHeight;
+    public CombatSecretChute ShaftChute => shaftChute;
+    /// <summary>이동 중이 아닐 때 통로 불빛 밝기. 이동 연출이 이 밝기에서 이어받는다.</summary>
+    internal float ShaftGlow => shaftChute != null ? shaftChute.Glow : IdleShaftGlow;
+    /// <summary>이 승강기 통로의 입구. 홀은 천장 위로, Lobby는 바닥 아래로 이어진다.</summary>
+    internal CombatSecretPort ShaftPort => inArena
+        ? CombatSecretPort.Above(transform.position.x, transform.position.y + HallMouthHeight, shaftEdgeY)
+        : CombatSecretPort.LobbyFloor(transform.position, LobbyBottomY());
 
     private bool LobbyUnlocked => DataManager.Instance != null && DataManager.Instance.HasCompletedEvent(CombatSecretEventSO.PioneerClearedEvent);
 
@@ -76,7 +93,7 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
 
     private void Start()
     {
-        if (!inArena) UpdateLobbyState(true);
+        if (!inArena && !awaitingCar) UpdateLobbyState(true);
     }
 
     private void OnDisable()
@@ -87,7 +104,9 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
 
     private void Update()
     {
-        if (!inArena && !riding) UpdateLobbyState(false);
+        if (!inArena && !riding && !awaitingCar) UpdateLobbyState(false);
+        if (shaftChute != null && shaftChute.IsVisible && shaftChute.Glow > IdleShaftGlow)
+            shaftChute.SetGlow(Mathf.MoveTowards(shaftChute.Glow, IdleShaftGlow, Time.deltaTime / ShaftGlowSeconds));
 
         // 10차: Lobby 전투훈련 엘리베이터(FieldElevatorTrigger)와 동일하게 문이 열려 있을 때 Player가 멀어지거나
         // 탑승 후 하차해 승강기를 벗어나면 내문·외문을 자동으로 다시 닫는다.
@@ -162,25 +181,30 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
             car.SetCableTop(transform.position + Vector3.up * lobbyCableHeight);
         }
         if (car != null) car.gameObject.SetActive(active);
-        // 해금되어 정상 승강기가 도킹되면 로비의 고장 스파크·고장음·덜컥거림·출입금지 표지를 해제한다.
-        if (faultVisualRoot != null) faultVisualRoot.SetActive(!active);
-        if (lobbyAmbience != null) lobbyAmbience.enabled = !active;
-        if (lobbyAnimator != null) lobbyAnimator.enabled = !active;
-        if (notice != null) notice.SetActive(!active);
-        if (barrier != null) barrier.SetActive(!active);
+        ApplyRepairedLook(active);
+        if (active) EnsureShaft();
         SetOpen(false, true, false);
         if (boarding != null) boarding.gameObject.SetActive(active && !riding);
     }
 
-    internal void ConfigureArena(CombatSecretEventSO asset, bool docked, bool suppressCarSpawn = false)
+    // 해금되어 정상 승강기가 도킹되면 로비의 고장 스파크·고장음·덜컥거림·출입금지 표지를 해제한다.
+    private void ApplyRepairedLook(bool repaired)
+    {
+        if (faultVisualRoot != null) faultVisualRoot.SetActive(!repaired);
+        if (lobbyAmbience != null) lobbyAmbience.enabled = !repaired;
+        if (lobbyAnimator != null) lobbyAnimator.enabled = !repaired;
+        if (notice != null) notice.SetActive(!repaired);
+        if (barrier != null) barrier.SetActive(!repaired);
+    }
+
+    /// <summary>rockTopY: 승강로가 지나는 홀 지붕 지형의 윗면(월드).</summary>
+    internal void ConfigureArena(CombatSecretEventSO asset, float rockTopY, bool docked, bool suppressCarSpawn = false)
     {
         settings = asset;
         inArena = true;
-        if (faultVisualRoot != null) faultVisualRoot.SetActive(false);
-        if (lobbyAmbience != null) lobbyAmbience.enabled = false;
-        if (lobbyAnimator != null) lobbyAnimator.enabled = false;
-        if (notice != null) notice.SetActive(false);
-        if (barrier != null) barrier.SetActive(false);
+        shaftEdgeY = rockTopY;
+        ApplyRepairedLook(true);
+        EnsureShaft();
 
         if (!suppressCarSpawn && asset != null && asset.returnCar != null)
         {
@@ -207,6 +231,77 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
     }
 
     internal void MarkCloseAfterExit() => closeAfterExit = true;
+
+    // ===================== 통로 =====================
+
+    // Lobby 화면이 내려갈 수 있는 아래 끝. 바닥 지형도 이 높이에서 끝난다.
+    private float LobbyBottomY()
+    {
+        var lobby = GameManager.Instance != null ? GameManager.Instance.LobbyRoom : null;
+        return CombatSecretShaft.TryGetCameraBox(lobby, out var box) ? box.yMin : transform.position.y - 3f;
+    }
+
+    // 방에 남는 통로. 홀은 지붕 지형 위 끝까지, Lobby는 화면 아래 끝까지 그려 두어 케이지가 지나는 길이 늘 이어져 보인다.
+    private void EnsureShaft()
+    {
+        if (shaftChute != null || settings == null || settings.chute == null) return;
+        var port = ShaftPort;
+        shaftChute = Instantiate(settings.chute, transform);
+        shaftChute.name = "ShaftChute";
+        // Lobby 통로는 바닥 지형(0)과 바닥 음영(1) 바로 위에 그린다.
+        if (inArena) shaftChute.SetSorting("Player", RideChuteOrder);
+        else shaftChute.SetSorting("Default", 2);
+        float far = inArena ? port.edgeY + 1f : port.edgeY - 0.3f;
+        shaftChute.Draw(port.Section(Mathf.Min(port.mouthY, far), Mathf.Max(port.mouthY, far), port.patternY, inArena));
+        shaftChute.SetGlow(IdleShaftGlow);
+    }
+
+    /// <summary>이동 연출이 통로를 대신 그리는 동안 남겨 둔 통로를 숨긴다.</summary>
+    internal void HideShaft()
+    {
+        if (shaftChute != null) shaftChute.SetVisible(false);
+    }
+
+    /// <summary>이동 연출이 끝나 통로를 돌려받는다. glow에서 시작해 대기 밝기로 낮아진다.</summary>
+    internal void ShowShaft(float glow)
+    {
+        if (shaftChute == null) return;
+        shaftChute.SetGlow(glow);
+        shaftChute.SetVisible(true);
+    }
+
+    /// <summary>이동 중 케이블 위 끝의 높이. Lobby에서는 승강기 틀 꼭대기에 매여 있어 케이지가 멀어져도 그대로다.</summary>
+    internal float RideCableTopY(float carY) => inArena ? carY + arenaCableHeight : transform.position.y + lobbyCableHeight;
+
+    /// <summary>케이지가 이 승강기로 오는 동안 정박대를 비우고 문을 닫아 둔다.</summary>
+    internal void ExpectArrival()
+    {
+        awaitingCar = true;
+        riding = false;
+        ready = false;
+        if (car != null) Destroy(car.gameObject);
+        car = null;
+        ApplyRepairedLook(true);
+        EnsureShaft();
+        SetOpen(false, true, false);
+    }
+
+    /// <summary>이동이 끊겨 케이지가 오지 못했다. 평소 상태로 되돌린다.</summary>
+    internal void CancelArrival()
+    {
+        if (!awaitingCar) return;
+        awaitingCar = false;
+        lobbyUnlockedApplied = false;
+    }
+
+    /// <summary>케이지를 떠나보낸 뒤 이 승강기를 다시 쓸 수 있게 한다(Lobby로 다른 길로 돌아와도 승강기가 준비된다).</summary>
+    internal void CompleteDeparture()
+    {
+        riding = false;
+        alarmActive = false;
+        lobbyUnlockedApplied = false;
+        ShowShaft(IdleShaftGlow);
+    }
 
     private void CloseDoorsAnimated()
     {
@@ -237,6 +332,8 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
     internal void DockArrivedCar(FieldElevatorCar arrivedCar)
     {
         riding = false;
+        awaitingCar = false;
+        alarmActive = false;
         if (car != null && car != arrivedCar) Destroy(car.gameObject);
         car = arrivedCar;
         if (car != null)
@@ -250,12 +347,9 @@ public sealed class CombatSecretLift : MonoBehaviour, IFacilityInteractTarget
             car.SetCableTop(transform.position + Vector3.up * CableHeight);
             car.gameObject.SetActive(true);
         }
-        if (faultVisualRoot != null) faultVisualRoot.SetActive(false);
-        if (lobbyAmbience != null) lobbyAmbience.enabled = false;
-        if (lobbyAnimator != null) lobbyAnimator.enabled = false;
-        if (notice != null) notice.SetActive(false);
-        if (barrier != null) barrier.SetActive(false);
+        ApplyRepairedLook(true);
         ready = true;
+        lobbyUnlockedApplied = true;
         if (boarding != null) boarding.gameObject.SetActive(true);
     }
 

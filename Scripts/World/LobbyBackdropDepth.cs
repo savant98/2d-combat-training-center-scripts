@@ -20,6 +20,10 @@ public class LobbyBackdropDepth : MonoBehaviour
         public Color Tint = Color.white;
         public Color FogColor = Color.clear;
         [Range(0f, 1f)] public float FogAmount;
+        // 후경 층 사이에 깊이 안개(ScreenReadability) 같은 다른 Renderer가 끼는 배경은 합성 면 순서를 밴드마다 원본 Renderer 범위에 맞춘다.
+        // 끄면 기존처럼 모든 밴드를 −5에 그리고 깊이(z) 순으로 겹친다.
+        public bool OverrideSortingOrder;
+        public int SortingOrder = -5;
     }
 
     [SerializeField] private Shader depthShader;
@@ -102,7 +106,7 @@ public class LobbyBackdropDepth : MonoBehaviour
             surface.AddComponent<MeshFilter>().sharedMesh = surfaceMesh;
             resource.Surface = surface.AddComponent<MeshRenderer>();
             resource.Surface.sharedMaterial = resource.Material;
-            resource.Surface.sortingOrder = -5;
+            resource.Surface.sortingOrder = settings.OverrideSortingOrder ? settings.SortingOrder : -5;
             resource.Surface.shadowCastingMode = ShadowCastingMode.Off;
             resource.Surface.receiveShadows = false;
             resource.Surface.lightProbeUsage = LightProbeUsage.Off;

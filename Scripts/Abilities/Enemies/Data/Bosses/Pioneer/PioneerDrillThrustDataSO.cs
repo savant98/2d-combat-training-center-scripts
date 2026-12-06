@@ -31,8 +31,17 @@ public class PioneerDrillThrustDataSO : EnemyAbilityDataSO
     [Min(0f)] public float aimSpin = 22f;
     [Tooltip("준비 동안 피스톤을 당기며 차체가 뒤로 버티는 각도(도)입니다.")]
     public float anticipationPitch = 1.6f;
-    [Tooltip("드릴을 찌르는 길이(칸)입니다. 2단 램이 덮습니다.")]
+    [Tooltip("드릴을 찌르는 길이(칸)입니다. 3단 램이 덮습니다(최대 PioneerRig.MaxExtension).")]
     [Min(0f)] public float thrustExtension = 3.4f;
+    // 2026-12-06 13차(사용자 "드릴을 안쪽으로 살짝 넣었다가 더 길게 찌르도록, 기계니까 Scale 조정 금지, 길어진 만큼 패턴 속도를 느리게"):
+    // 준비 끝에 드릴 전체를 경첩 안으로 당겨 넣고(cock) 잠깐 멈췄다가, 실행에서 당긴 자리부터 thrustExtension까지 찌른다.
+    [Tooltip("찌르기 직전 드릴을 몸 쪽으로 당겨 넣는 길이(칸, 음수)입니다. 0이면 당기지 않는다.")]
+    public float cockExtension = -.55f;
+    [Tooltip("드릴을 당겨 넣는 시간(초)과 다 당긴 채 멈추는 시간(초)입니다. 준비 시간 안에서 끝에 붙는다.")]
+    [Min(0f)] public float cockTime = .3f;
+    [Min(0f)] public float cockHold = .14f;
+    [Tooltip("드릴을 당기기 시작할 때 드릴 밑동에서 재생합니다(유압이 빠지는 소리).")]
+    public FeedbackDataSO cockFeedback;
     [Min(.02f)] public float thrustTime = .08f;
     [Min(0f)] public float holdTime = .28f;
     [Min(.05f)] public float retractTime = .32f;
@@ -65,6 +74,9 @@ public class PioneerDrillThrustDataSO : EnemyAbilityDataSO
     [Tooltip("보스 몸 위에는 떨어지지 않게 루트에서 이만큼(칸) 뗀다.")]
     [Min(0f)] public float fragmentMinDistanceFromBody = 5f;
     public WeaponBaseSO.DamageInfo fragmentDamageInfo = new() { damage = 15f };
+    // 2026-12-06 13차(사용자 "파편이 맵의 Crane 위치까지 튀는 파편이 2개는 있도록, 그중 하나는 Player를 향해 — Crane 위에 있어도 안심하지 못하게"):
+    // 위 파편과 따로, 크레인 높이까지 솟는 파편을 더 쏜다. 첫 발은 쏘는 순간 Player 자리, 다음 발은 Player에게서 가장 가까운(Player가 매달린 것 제외) 크레인 자리.
+    public PioneerCraneVolleySettings craneVolley = new();
 
     [Header("Feedback")]
     [Tooltip("스크랩 덩어리가 높은 곳에 나타날 때 재생합니다.")]

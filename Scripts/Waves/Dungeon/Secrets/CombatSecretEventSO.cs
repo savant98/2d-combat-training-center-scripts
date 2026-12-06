@@ -16,6 +16,9 @@ public sealed class CombatSecretEventSO : ScriptableObject
     public CombatSecretGate gate;
     public CombatSecretKeypad keypad;
     public CombatSecretShaft shaft;
+    [Tooltip("해치 낙하와 승강기가 지나는 파란 통로")] public CombatSecretChute chute;
+    [Tooltip("Pioneer 보스방 천장의 도착 해치")] public CombatSecretArrivalHatch arrivalHatch;
+    [Tooltip("승강기 홀로 들어오면 무너지는 보스방 쪽 입구")] public CombatSecretCollapse entranceCollapse;
     public FieldElevatorCar wornCar;
     public FieldElevatorCar returnCar;
     public GameObject lobbyLiftModel;

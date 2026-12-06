@@ -9,6 +9,9 @@ using UnityEngine;
 //       찌르는 동안 드릴(밑동 ~ 끝)에 닿은 Player도 한 번 맞는다. 잠깐 버틴 뒤 드릴을 거둬들인다.
 // 판정·자리는 모두 모터 질의(RaycastEnvironment·RaycastFloorBelow·OverlapAttackBox)를 쓰고, 이동은 하지 않는다.
 // 2026-11-30 5차 사용자 요청: 덩어리는 높은 곳에서 생겨 떨어질 때 진동·큰 소리, 부술 때는 드릴로 박살 내는 느낌, 파편은 영상처럼 높이(약 13칸) 휘날린다.
+// 2026-12-06 13차 사용자 요청: "드릴이 가만히 있다가 바로 찌르지 말고, 기계적으로 안쪽으로 살짝 들어갔다가 더 길게 찌르도록(Scale 조정 금지),
+//   길어진 만큼 패턴 속도는 느리게" — 준비 끝에 드릴을 경첩 안으로 당겨(cock) 멈췄다가, 실행에서 당긴 자리부터 더 긴 3단 램으로 찌른다.
+//   "파편 중 2개는 맵의 Crane 위치까지, 그중 하나는 Player를 향해" — 덩어리가 부서질 때 크레인 높이 파편(PioneerCraneVolley)을 더 쏜다.
 public sealed class PioneerDrillThrustAbility : AiAbility
 {
     public enum Phase { None, Thrusting, Grinding, Holding, Retracting, Done }
@@ -29,8 +32,16 @@ public sealed class PioneerDrillThrustAbility : AiAbility
     private float grindFrom, nextGrindFx;
     private Vector2[] lastTargets = new Vector2[0];
     private readonly List<PioneerSlagShell> fired = new();
+    private readonly List<PioneerCraneVolley.Shot> craneShots = new();
+    // 찌르기 전 당김(13차): 시작 시각(-1 = 아직), 실행이 시작될 때의 드릴 자리(당긴 자리)
+    private float cockStart = -1f;
+    private float thrustFrom, retractFrom;
 
     public Phase CurrentPhase => phase;
+    // 검증용(13차): 당김을 시작했는지·가장 깊이 당긴 길이(음수)·크레인 높이 파편 계획
+    public bool Cocked => cockStart >= 0f;
+    public float DeepestCock { get; private set; }
+    public IReadOnlyList<PioneerCraneVolley.Shot> CraneShots => craneShots;
     public bool HasStructure => hasStructure;
     public bool StructureLanded => landed;
     public bool StructureShattered => shattered;
@@ -83,6 +94,9 @@ public sealed class PioneerDrillThrustAbility : AiAbility
         PeakExtension = 0f;
         LastGrindDuration = 0f;
         prepStart = -1f;
+        cockStart = -1f;
+        DeepestCock = 0f;
+        craneShots.Clear();
         phase = Phase.None;
         var target = GameManager.Instance != null ? GameManager.Instance.Player : null;
         windupTurning = target != null && rig.TurnToward(target.transform.position.x);
@@ -123,13 +137,17 @@ public sealed class PioneerDrillThrustAbility : AiAbility
         Play(settings.structureWarningFeedback, StructurePoint + Vector2.up * (dropTop + structure.Size.y * .5f));
     }
 
+    // 준비 = 덩어리 낙하(있으면) → 드릴 당김(cockTime) → 당긴 채 멈춤(cockHold). 당김은 준비 시간 끝에 붙고, 덩어리가 떨어진 뒤에 시작한다.
     protected override bool CanFinishWindup(float elapsed)
     {
-        if (windupTurning || prepStart < 0f) return false;
+        if (windupTurning || prepStart < 0f || cockStart < 0f) return false;
         float t = Time.time - prepStart;
-        float need = hasStructure ? settings.ghostTime + settings.dropTime + .12f : 0f;
-        return t >= Mathf.Max(data.windupTime, need);
+        return t >= Mathf.Max(data.windupTime, StructureReadyTime + CockDuration) && Time.time - cockStart >= CockDuration;
     }
+
+    private float StructureReadyTime => hasStructure ? settings.ghostTime + settings.dropTime + .12f : 0f;
+    private float CockDuration => settings.cockTime + settings.cockHold;
+    private float CockDepth => Mathf.Max(Mathf.Min(0f, settings.cockExtension), rig != null ? rig.MinExtension : 0f);
 
     protected override void OnWindup(float t)
     {
@@ -147,14 +165,36 @@ public sealed class PioneerDrillThrustAbility : AiAbility
         rig.Pitch = settings.anticipationPitch * Smooth(heat) + .4f * heat * Mathf.Sin(p * 52f);
         rig.Thrust = .25f * heat;
         rig.SmokeBoost = .3f + .5f * heat;
-        if (!hasStructure || landed) return;
-        if (p < settings.ghostTime) structure.TickAppear(Time.deltaTime, settings.ghostTime);
-        else
+        if (hasStructure && !landed)
         {
-            float k = (p - settings.ghostTime) / Mathf.Max(.02f, settings.dropTime);
-            structure.SetFall(k, dropTop);
-            if (k >= 1f) LandStructure();
+            if (p < settings.ghostTime) structure.TickAppear(Time.deltaTime, settings.ghostTime);
+            else
+            {
+                float k = (p - settings.ghostTime) / Mathf.Max(.02f, settings.dropTime);
+                structure.SetFall(k, dropTop);
+                if (k >= 1f) LandStructure();
+            }
         }
+        UpdateCock(p);
+    }
+
+    // 드릴 당김: 덩어리가 자리 잡은 뒤, 준비가 끝나기 CockDuration 전부터 드릴 전체를 경첩 안으로 미끄러뜨려 넣고(감속) 멈춘다.
+    // 피스톤이 빠지며 차체가 살짝 숙여지는 반동만 주고 크기는 바꾸지 않는다.
+    private void UpdateCock(float p)
+    {
+        if (cockStart < 0f)
+        {
+            bool structureReady = !hasStructure || landed;
+            if (!structureReady || p < Mathf.Max(StructureReadyTime, data.windupTime - CockDuration)) return;
+            cockStart = Time.time;
+            Play(settings.cockFeedback, rig.DrillBaseWorld);
+        }
+        float k = settings.cockTime > 0f ? Mathf.Clamp01((Time.time - cockStart) / settings.cockTime) : 1f;
+        // 처음엔 빠르게 빠지고 끝에서 멈칫한다(유압이 빠지는 느낌).
+        float pull = 1f - (1f - k) * (1f - k) * (1f - k);
+        rig.Extension = CockDepth * pull;
+        rig.Pitch += -.35f * Mathf.Sin(pull * Mathf.PI);
+        DeepestCock = Mathf.Min(DeepestCock, rig.Extension);
     }
 
     // 스크랩 덩어리는 피해가 없는 소환물이다(2026-11-30 사용자 요청) — 떨어져 꽂히는 연출만 한다(큰 진동·쿵 소리 두 겹).
@@ -173,6 +213,8 @@ public sealed class PioneerDrillThrustAbility : AiAbility
         phase = Phase.Thrusting;
         phaseStart = Time.time;
         struck.Clear();
+        // 당긴 자리에서 출발한다(당기지 못했으면 0).
+        thrustFrom = Mathf.Min(0f, rig.Extension);
         rig.Pitch = 0f;
         rig.Thrust = .7f;
         rig.DrillSpinTarget = settings.thrustSpin;
@@ -191,7 +233,7 @@ public sealed class PioneerDrillThrustAbility : AiAbility
             {
                 float k = Mathf.Clamp01(elapsed / settings.thrustTime);
                 k = 1f - (1f - k) * (1f - k);
-                rig.Extension = settings.thrustExtension * k;
+                rig.Extension = Mathf.LerpUnclamped(thrustFrom, settings.thrustExtension, k);
                 CheckThrust();
                 if (phase == Phase.Thrusting && k >= 1f) { phase = Phase.Holding; phaseStart = Time.time; rig.Thrust = .2f; }
                 break;
@@ -208,6 +250,7 @@ public sealed class PioneerDrillThrustAbility : AiAbility
                 {
                     phase = Phase.Retracting;
                     phaseStart = Time.time;
+                    retractFrom = rig.Extension;
                     rig.ApplyPose();
                     Play(settings.retractFeedback, rig.DrillBaseWorld);
                 }
@@ -215,8 +258,9 @@ public sealed class PioneerDrillThrustAbility : AiAbility
             }
             case Phase.Retracting:
             {
+                // 지금 뻗은 자리(갈다 멈춘 자리일 수 있다)에서 접는다.
                 float k = Mathf.Clamp01(elapsed / settings.retractTime);
-                rig.Extension = settings.thrustExtension * (1f - Smooth(k));
+                rig.Extension = retractFrom * (1f - Smooth(k));
                 if (k >= 1f) phase = Phase.Done;
                 break;
             }
@@ -366,6 +410,10 @@ public sealed class PioneerDrillThrustAbility : AiAbility
             fired.Add(shell);
             FragmentsFired++;
         }
+        // 13차: 크레인 높이까지 솟는 파편(첫 발 = Player, 다음 = 가장 가까운 크레인 자리). 덩어리 위쪽 가운데에서 나온다.
+        craneShots.Clear();
+        FragmentsFired += PioneerCraneVolley.Fire(settings.craneVolley, controller, center + Vector2.up * size.y * .2f, StructurePoint.y,
+            prefabs, offsets.Length, g, settings.fragmentDamageInfo, settings.fragmentExplosionRadius, settings.fragmentExplosionFeedback, fired, craneShots);
     }
 
     protected override bool CanFinishExecute(float elapsed) => phase == Phase.Done || elapsed >= 3.5f;

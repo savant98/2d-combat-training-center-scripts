@@ -15,14 +15,17 @@ public sealed class CombatSecretTransitSO : RoomTransitionEffectSO
     private CombatSecretLift sourceLift;
     private Vector3 hatchFloor;
     private float initialFallSpeed;
+    private GameObject pitVisual;
 
-    internal void ConfigureFreeFall(CombatSecretEventSO asset, CombatSecretShaft shaft, Vector3 floor, float fallSpeed = 0f)
+    /// <summary>pit: 해치가 그려 둔 구덩이 통로. 이동 연출이 같은 자리에서 통로를 이어 그리면서 대신한다.</summary>
+    internal void ConfigureFreeFall(CombatSecretEventSO asset, CombatSecretShaft shaft, Vector3 floor, float fallSpeed, GameObject pit)
     {
         settings = asset;
         destination = Destination.PioneerFreeFall;
         activeShaft = shaft;
         hatchFloor = floor;
         initialFallSpeed = Mathf.Max(0f, fallSpeed);
+        pitVisual = pit;
     }
 
     internal void ConfigureLiftRide(CombatSecretEventSO asset, Destination target, CombatSecretShaft shaft, CombatSecretLift fromLift)
@@ -42,7 +45,7 @@ public sealed class CombatSecretTransitSO : RoomTransitionEffectSO
         {
             try
             {
-                yield return activeShaft.RunFreeFallDescent(context, settings, room, player, hatchFloor, initialFallSpeed);
+                yield return activeShaft.RunFreeFallDescent(context, settings, room, player, hatchFloor, initialFallSpeed, pitVisual);
             }
             finally
             {

@@ -87,6 +87,9 @@ public sealed class PioneerBreachDiveAbility : AiAbility
 
     public Phase CurrentPhase => phase;
     public int DebrisFired { get; private set; }
+    // 검증용(13차): 이번 습격 동안 쏜 크레인 높이 파편 계획(파고들 때마다 더한다)
+    private readonly List<PioneerCraneVolley.Shot> craneShots = new();
+    public IReadOnlyList<PioneerCraneVolley.Shot> CraneShots => craneShots;
     // 검증용: 비행 중 가장 크게 앞질러 꺾인 드릴 각도(도)와 스프링 자세가 비행 방향과 벌어진 최대 각도(도 — 굳은 회전이면 0에 가깝다)
     public float PeakDrillLead { get; private set; }
     public float PeakPitchLag { get; private set; }
@@ -161,6 +164,7 @@ public sealed class PioneerBreachDiveAbility : AiAbility
         ImpactDealt = false;
         BreachCount = ImpactCount = 0;
         DebrisFired = 0;
+        craneShots.Clear();
         PeakDrillLead = PeakPitchLag = PeakBodyAngle = PeakDrillAxisAngle = 0f;
         LastLeapDistance = 0f;
         apexLog.Clear();
@@ -687,6 +691,10 @@ public sealed class PioneerBreachDiveAbility : AiAbility
             shell.Launch(velocity, g, landing, time, settings.debrisExplosionRadius, settings.debrisExplosionFeedback);
             DebrisFired++;
         }
+        // 13차: 박힌 자리에서 크레인 높이까지 솟는 파편(첫 발 Player, 다음 발 가장 가까운 크레인 자리).
+        DebrisFired += PioneerCraneVolley.Fire(settings.craneVolley, controller, new Vector2(baseX + flightDir * .4f, baseY + .5f), baseY,
+            prefabs, offsets.Length, settings.debrisGravity, settings.debrisDamageInfo, settings.debrisExplosionRadius, settings.debrisExplosionFeedback,
+            null, craneShots);
     }
 
     private void ShatterOverlappingScraps()
