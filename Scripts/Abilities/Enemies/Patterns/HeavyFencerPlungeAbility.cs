@@ -30,7 +30,7 @@ public sealed class HeavyFencerPlungeAbility : AiAbility
     private HeavyFencerPlungeDataSO settings;
     private FencerComboRunner combo;
     private BoxCollider2D body;
-    private readonly HashSet<PlayerHealth> struck = new();
+    private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LaserPreviewLine preview;
     private readonly EnemyHeldRumble rumble = new();
@@ -138,7 +138,7 @@ public sealed class HeavyFencerPlungeAbility : AiAbility
             StopAbility();
             return;
         }
-        player =GameManager.Instance != null && GameManager.Instance.Player != null ? GameManager.Instance.Player.transform : null;
+        player = EnemyTargeting.TargetOf(controller);   // 노리는 대상(기본 Player, 습격 적은 서버 코어·광차 조준점)
         face = FencerMotion.FacePlayer(controller);
         savedGravityOn = controller.GravityOn;
         savedIgnoreExternalForces = controller.IgnoreExternalForces;
@@ -471,9 +471,9 @@ public sealed class HeavyFencerPlungeAbility : AiAbility
         int dealt = 0;
         for (int h = 0; h < count; h++)
         {
-            var health = hits[h] != null ? hits[h].GetComponentInParent<PlayerHealth>() : null;
+            var health = EnemyAttackTargets.Of(hits[h]);
             if (health == null || !struck.Add(health)) continue;
-            controller.RequestTouchDamage(health, damage, false);
+            EnemyAttackTargets.Strike(controller, health, damage);
             dealt++;
         }
         return dealt;

@@ -63,7 +63,7 @@ public sealed class PropHazard : MonoBehaviour, IDungeonPropPart, IDungeonPropSe
     [SerializeField] private FeedbackDataSO ventFeedback;
 
     private readonly WaveTrapDamage trapDamage = new WaveTrapDamage();
-    private readonly HashSet<PlayerHealth> damagedPlayers = new HashSet<PlayerHealth>();
+    private readonly HashSet<HealthBase> damagedTargets = new HashSet<HealthBase>();
     private readonly HazardHalt halt = new HazardHalt();
     private Collider2D[] hits = new Collider2D[8];
     private RaycastMotor2D motor;
@@ -271,16 +271,17 @@ public sealed class PropHazard : MonoBehaviour, IDungeonPropPart, IDungeonPropSe
             System.Array.Resize(ref hits, hits.Length * 2);
         } while (true);
 
-        damagedPlayers.Clear();
+        damagedTargets.Clear();
         var info = new WeaponBaseSO.DamageInfo { damage = trapDamage.Damage, damageType = DamageType.Normal };
         for (int i = 0; i < count; i++)
         {
             var hit = hits[i];
             hits[i] = null;
             if (hit == null) continue;
-            var player = hit.GetComponentInParent<PlayerHealth>();
-            if (player == null || !damagedPlayers.Add(player)) continue;
-            if (trapDamage.TryDamage(this, player, info, hit.ClosestPoint(center))) PlayerHits++;
+            // Player와 함정 피해를 받는 광차(WaveTrapDamage.TargetOf). PlayerHits는 Player만 센다.
+            var target = WaveTrapDamage.TargetOf(hit);
+            if (target == null || !damagedTargets.Add(target)) continue;
+            if (trapDamage.TryDamage(this, target, info, hit.ClosestPoint(center)) && target is PlayerHealth) PlayerHits++;
         }
     }
 

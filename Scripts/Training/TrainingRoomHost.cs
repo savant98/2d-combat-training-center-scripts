@@ -169,6 +169,8 @@ public sealed class TrainingRoomHost : MonoBehaviour, ILoadingSource
             ChasingGrinder.WarmWave(spawns);
             // 6차 T15: 던전 분쇄 투입구가 빌려 쓰는 추격 분쇄기 몸체도 폭별로 미리 만든다(방 입장 때 Mesh를 새로 그리지 않게).
             PropShredder.WarmWave(spawns);
+            // 폐광 2차 R2: 분쇄기 바닥(폭 4~48칸)도 같은 추격 분쇄기 몸체를 폭별로 미리 만든다.
+            PropMineGrinderFloor.WarmWave(spawns);
         }
         int total = entities.Count, done = 0;
         foreach (var row in enemies) total += row.Value;

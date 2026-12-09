@@ -117,8 +117,7 @@ public sealed class RoomBgmPlayer : MonoBehaviour
         if (IsCurrentRoom) { Play(); return; }
         if (!HasMusic && bossBgmClip == null && lastRoomClip == null && lastBossClip == null) return;
         var current = RoomManager.Instance != null ? RoomManager.Instance.CurrentRoom : null;
-        var next = current != null ? current.GetComponentInChildren<RoomBgmPlayer>(true) : null;
-        if (next != null && next.HasMusic) return;
+        if (NextRoomHasMusic(current)) return;
         var sound = SoundManager.Instance;
         if (sound == null) return;
         if (lastRoomClip != null) sound.FadeOutBGM(lastRoomClip, fadeDuration);
@@ -126,6 +125,17 @@ public sealed class RoomBgmPlayer : MonoBehaviour
         if (bossBgmClip != null) sound.FadeOutBGM(bossBgmClip, fadeDuration);
         // WaveData가 정한 보스 곡으로 맞서던 중에 떠났으면 그 곡도 줄인다.
         if (lastBossClip != null && lastBossClip != bossBgmClip) sound.FadeOutBGM(lastBossClip, fadeDuration);
+    }
+
+    // 새 방에 곡을 맡을 플레이어가 하나라도 있으면 그 플레이어가 교차 전환을 맡는다.
+    // 훈련 방은 WaveData가 바뀌면 내용을 새로 만들고 옛 내용은 그 프레임 끝에 지우므로, 첫 플레이어만 보면 곧 지워질 옛 내용을 보고
+    // '곡 없음'으로 판단해, 같은 곡을 이어 가야 하는 경우(구 로비 → SECTOR 02 복도, 2026-12-09)에도 곡을 줄여 멈춘다.
+    private static bool NextRoomHasMusic(Room current)
+    {
+        if (current == null) return false;
+        foreach (var next in current.GetComponentsInChildren<RoomBgmPlayer>(true))
+            if (next.HasMusic) return true;
+        return false;
     }
 
     // WaveManager가 보스 표시를 정한 직후에 알린다. 전용 BGM이 있는 보스는 자기 곡을 재생하므로 건너뛴다.

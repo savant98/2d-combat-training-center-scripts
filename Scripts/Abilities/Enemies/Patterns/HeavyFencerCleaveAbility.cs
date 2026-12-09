@@ -23,7 +23,7 @@ public sealed class HeavyFencerCleaveAbility : AiAbility
 
     private HeavyFencerCleaveDataSO settings;
     private FencerComboRunner combo;
-    private readonly HashSet<PlayerHealth> struck1 = new(), struck2 = new();
+    private readonly HashSet<HealthBase> struck1 = new(), struck2 = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
     private int face;
@@ -353,9 +353,9 @@ public sealed class HeavyFencerCleaveAbility : AiAbility
             int count = controller.Motor.OverlapAttackBox(center, size, boxAngle, hits, playerLayer);
             for (int h = 0; h < count; h++)
             {
-                var health = hits[h] != null ? hits[h].GetComponentInParent<PlayerHealth>() : null;
+                var health = EnemyAttackTargets.Of(hits[h]);
                 if (health == null || !struck.Add(health)) continue;
-                controller.RequestTouchDamage(health, damage, false);
+                EnemyAttackTargets.Strike(controller, health, damage);
                 struckNow = true;
             }
         }

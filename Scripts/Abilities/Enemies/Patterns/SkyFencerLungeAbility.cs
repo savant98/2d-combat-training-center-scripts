@@ -17,7 +17,7 @@ public sealed class SkyFencerLungeAbility : AiAbility
     private SkyFencerLungeDataSO settings;
     private FencerComboRunner combo;
     private LaserPreviewLine preview;
-    private readonly HashSet<PlayerHealth> struck = new();
+    private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
     private int face;
@@ -89,7 +89,7 @@ public sealed class SkyFencerLungeAbility : AiAbility
         Vector2 hand = rig.HandRestWorld;
         float distance = float.PositiveInfinity;
         Vector2 aim = new(face, 0f);
-        if (SkyFencerFlight.TryGetPlayer(out Vector2 player))
+        if (SkyFencerFlight.TryGetPlayer(controller, out Vector2 player))
         {
             Vector2 target = player + Vector2.up * settings.aimHeight;
             for (int pass = 0; pass < 2; pass++)
@@ -284,8 +284,8 @@ public sealed class SkyFencerLungeAbility : AiAbility
             int count = controller.Motor.OverlapAttackBox((rear + tip) * .5f, new Vector2(length, settings.hitThickness), angle, hits, playerLayer);
             for (int i = 0; i < count; i++)
             {
-                var health = hits[i] != null ? hits[i].GetComponentInParent<PlayerHealth>() : null;
-                if (health != null && struck.Add(health)) controller.RequestTouchDamage(health, damage, false);
+                var health = EnemyAttackTargets.Of(hits[i]);
+                if (health != null && struck.Add(health)) EnemyAttackTargets.Strike(controller, health, damage);
             }
         }
         lastTip = tip;

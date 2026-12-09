@@ -327,8 +327,19 @@ public class LaserBeam : WorldEntityBase
             }
             else if (ownerFaction == Faction.Enemy && health is ServerHealth server)
             {
+                // 폐광 광차(함정 피해를 받는 ServerHealth)는 피격 무적이 없어 판정 틱마다 맞으면 곧바로 부서진다
+                // (환경 빔은 판정이 거의 매 물리 틱 — 1초에 약 100번). 그래서 같은 출처 기준 접촉 간격마다 한 번만 받는다.
+                // 환경 함정 빔(주인 없음)은 함정 공통 경로(피해 × 함정 배율, 함정 장치 기준 — 장치가 바뀌었으면 빔 기준), 적 레이저는 원래 피해량(빔 기준).
+                if (server.TrapDamageScale > 0f)
+                {
+                    bool current = trapSource != null && trapSource.isActiveAndEnabled && trapSource.SpawnVersion == trapSourceVersion;
+                    bool applied = owner == null
+                        ? WaveTrapDamage.TryDamageTrapTarget(current ? (UnityEngine.Object)trapSource : this, server, damageInfo, hitPoint, damageInfo.damage)
+                        : server.TakeContactDamage(this, damageInfo, hitPoint);
+                    if (!applied) continue;
+                }
                 // 서버 코어(연구소 서버 방어): 적 레이저가 돔에 닿으면 빔 하나당 한 번 피해(damagedTargets).
-                server.TakeDamage(damageInfo, hitPoint);
+                else server.TakeDamage(damageInfo, hitPoint);
                 PlayHitFeedback(hitPoint);
             }
         }

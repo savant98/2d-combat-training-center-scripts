@@ -92,6 +92,8 @@ public static partial class DungeonTemplateValidation
         public RectInt Area;
         /// <summary>회전한 기본 점유 칸(늘어나지 않은 칸).</summary>
         public RectInt Base;
+        /// <summary>칸을 차지하지 않고 다른 Prop 뒤로 지나가는 항목(폐광 레일 — 시작점이 도크 완충기·출입구 앞에 놓인다).</summary>
+        public bool Overlay;
         public HashSet<Vector2Int> Cells;
         public bool Marker, Objective;
         public string Name => Prefab != null ? Prefab.name : "참조 없음";
@@ -163,10 +165,12 @@ public static partial class DungeonTemplateValidation
                 Label = $"맵 층 #{i + 1} {prefab.name}",
                 Marker = entry != null ? entry.kind == DungeonPropCatalogSO.Kind.Marker : WavePrefabVisuals.IsDungeonSpawnZone(prefab),
                 Objective = entry != null ? entry.kind == DungeonPropCatalogSO.Kind.Objective : slot,
+                Overlay = prefab.GetComponent<PropMineRail>() != null,
             };
             item.Cells = new HashSet<Vector2Int>(CellsOf(area));
             model.Items.Add(item);
             if (item.Marker) continue;   // 표식은 칸을 차지하지 않는다(놓는 칸만 따로 본다)
+            if (item.Overlay) continue;  // 폐광 레일도 칸을 차지하지 않는다(충돌 None·발판 높이 없음)
             foreach (var c in item.Cells) model.Owner.TryAdd(c, item);
             if (entry != null)
             {
@@ -264,16 +268,19 @@ public static partial class DungeonTemplateValidation
     {
         var sink = new Sink(issues, options != null && options.Strict);
         var model = BuildModel(template, solids, region, doors);
-        MetaRules(template, sink);
+        MetaRules(template, sink, IsMineTheme(options));
         ThemeRules(template, options?.Theme, sink);
         EncounterRules(template, model, sink);
-        PlacementRules(template, model, sink, IsLabTheme(options));
+        PlacementRules(template, model, sink, IsLabTheme(options), IsMineTheme(options));
         var cranes = CraneRoutes(model);
         var traps = model.Items.Where(i => i.Entry != null && i.Entry.kind == DungeonPropCatalogSO.Kind.Trap).ToList();
         Func<Vector2Int, bool> inside = model.HasRegion ? (Func<Vector2Int, bool>)model.Interior.Contains : c => !model.Blocked(c);
         var dangers = traps.ToDictionary(t => t, t => TrapDanger(t.Spawn, t.Area, model.Blocked, inside, (Func<Vector2Int, bool>)model.Solids.Contains));
-        BundleRules(template, model, traps, dangers, cranes, sink);
-        HaltRules(template, traps, sink);
+        // 폐광(Mine 테마 — 2차 재설계 R5): 분쇄기 바닥은 늘 도는 지형(방 클리어에 멈추지 않음 — R2)이라 함정 묶음 수·외톨이·T9 정지 규칙에서 뺀다.
+        // 함정 자리(금지 구역)·간격(T10)·크레인 길(T10)은 그대로 보고, 떨어진 Player의 구조 수단은 RulesMine(M5)이 따로 본다.
+        bool mine = IsMineTheme(options);
+        BundleRules(template, model, traps, dangers, cranes, sink, mine);
+        HaltRules(template, mine ? traps.Where(t => !IsMineGrinderFloor(t)).ToList() : traps, sink);
         RockfallRules(model, traps, sink);   // 7차 V1 낙석(Rules7)
         if (model.HasRegion)
         {
@@ -282,18 +289,20 @@ public static partial class DungeonTemplateValidation
         }
         BreakableRules(template, model, sink);
         if (IsLabTheme(options)) LabRules(template, model, cranes, traps, sink);   // 연구소(Lab 테마 — RulesLab)
+        if (IsMineTheme(options)) MineRules(template, model, cranes, sink);   // 폐광(Mine 테마 — RulesMine: 레일 연결·경로·공간·분쇄기 구조·조명)
         var stands = model.HasRegion ? ClearanceRule(model, sink) : new List<StandCell>();
         if (model.HasRegion) ReachRules(model, cranes, stands, sink);
     }
 
     // ── 메타(빌더 Inspect 메타 규칙) ──
-    static void MetaRules(DungeonRoomTemplateSO template, Sink sink)
+    // 폐광(Mine 테마 — 2차 재설계 R5): 작은 방도 가로 60~128칸 거대 맵이고 폐광 벽면 키트가 없어 모든 템플릿이 시차 배경이다 — 작은 방 정적 벽면 권장을 건너뛴다.
+    static void MetaRules(DungeonRoomTemplateSO template, Sink sink, bool mine = false)
     {
         sink.Rule = "v4-12 메타";
         if (string.IsNullOrWhiteSpace(template.concept)) sink.Firm("컨셉 한 줄이 비었습니다(규칙 v4-12 — 격자 Tool·문서 표시용).");
         var resolved = template.ResolvedBackdrop;
         if (resolved == DungeonBackdropMode.Parallax && template.wallKit != DungeonWallKit.None) sink.Warn($"시차 배경 방인데 벽면 키트 {template.wallKit}가 있습니다(쓰이지 않음).");
-        if (template.sizeClass == DungeonRoomSize.Small && resolved != DungeonBackdropMode.Wall) sink.Warn("작은 방인데 배경이 정적 벽면이 아닙니다(좁은 맵 = 정적 벽면 권장).");
+        if (!mine && template.sizeClass == DungeonRoomSize.Small && resolved != DungeonBackdropMode.Wall) sink.Warn("작은 방인데 배경이 정적 벽면이 아닙니다(좁은 맵 = 정적 벽면 권장).");
         if (template.sizeClass == DungeonRoomSize.Large && resolved != DungeonBackdropMode.Parallax) sink.Warn("큰 방인데 배경이 시차 배경이 아닙니다(큰 맵 = 시차 배경 권장).");
         if (template.HasTag(DungeonRoomTags.Rest) && template.maxPerFloor != 1) sink.Warn("휴식 방은 던전당 최대 수 1을 권장합니다(수리대 던전당 1회).");
     }
@@ -359,20 +368,22 @@ public static partial class DungeonTemplateValidation
     }
 
     // ── 배치(빌더 Inspect Prop 규칙 — 카탈로그 Prop) ──
-    static void PlacementRules(DungeonRoomTemplateSO template, Model model, Sink sink, bool lab = false)
+    // 폐광(Mine 테마 — 2차 재설계 R5): 레일·분쇄기 바닥은 다른 테마의 지형에 해당하는 선로·바닥이라 Prop 수(v4-11)에 세지 않는다
+    // (가로 3~4배 거대 맵이라 선로 조각·참호 수가 방 크기에 비례한다 — 어수선함을 보는 규칙의 대상이 아님).
+    static void PlacementRules(DungeonRoomTemplateSO template, Model model, Sink sink, bool lab = false, bool mine = false)
     {
         int counted = 0;
         var baseOwner = new Dictionary<Vector2Int, Placed>();
         foreach (var item in model.Items)
         {
-            if (item.Marker) continue;
+            if (item.Marker || item.Overlay) continue;
             foreach (var c in CellsOf(item.Base)) baseOwner.TryAdd(c, item);
         }
         var reportedPairs = new HashSet<(int, int)>();
         foreach (var item in model.Items)
         {
             var entry = item.Entry;
-            if (!item.Marker && !item.Objective) counted++;
+            if (!item.Marker && !item.Objective && !(mine && IsMineTrackProp(item))) counted++;
             sink.Rule = "v4 배치";
             if (entry == null)
             {
@@ -411,15 +422,15 @@ public static partial class DungeonTemplateValidation
             }
             var oneWay = item.Cells.Where(model.OneWay.Contains).Take(1).ToArray();
             if (oneWay.Length > 0) sink.Firm($"{item.Label}: 지형 OneWay 칸 ({oneWay[0].x}, {oneWay[0].y})과 겹칩니다.", 0, item.Index, oneWay[0]);
-            var front = item.Cells.Where(model.DoorZone.Contains).Take(1).ToArray();
+            var front = item.Cells.Where(c => !item.Overlay && model.DoorZone.Contains(c)).Take(1).ToArray();
             if (front.Length > 0) sink.Firm($"{item.Label}: 출입구 앞 공간 ({front[0].x}, {front[0].y})과 겹칩니다(관에서 나온 Player가 서는 자리).", 0, item.Index, front[0]);
-            var start = item.Cells.Where(model.StartBody.Contains).Take(1).ToArray();
+            var start = item.Cells.Where(c => !item.Overlay && model.StartBody.Contains(c)).Take(1).ToArray();
             if (start.Length > 0) sink.Firm($"{item.Label}: 시작 위치(몸 2×2) 칸 ({start[0].x}, {start[0].y})과 겹칩니다.", 0, item.Index, start[0]);
             // 다른 Prop과 겹침: 기본 점유 칸끼리(격자 Tool이 막지만 JSON·수동 편집 데이터를 본다), 늘어난 칸(분쇄 투입구·파괴 격자 — 컨베이어·레일은 '늘어난 칸' 검사가 본다).
             bool stretchedFacility = WavePrefabVisuals.DungeonFacilityName(item.Prefab) is string facility && (facility == Conveyor || facility == Rail);
             foreach (var c in item.Cells)
             {
-                if (!baseOwner.TryGetValue(c, out var other) || other == item) continue;
+                if (item.Overlay || !baseOwner.TryGetValue(c, out var other) || other == item) continue;
                 bool stretched = !item.Base.Contains(c);
                 if (stretched && stretchedFacility) continue;
                 if (!reportedPairs.Add((Mathf.Min(item.Index, other.Index), Mathf.Max(item.Index, other.Index)))) continue;
@@ -435,7 +446,7 @@ public static partial class DungeonTemplateValidation
         }
         sink.Rule = "v4-11 Prop 수";
         int low = template.sizeClass == DungeonRoomSize.Small ? 2 : 5;
-        if (counted < low || counted > PropLimit) sink.Advice($"Prop {counted}개(표식 제외, 권장 {low}~{PropLimit} — 규칙 v4-11).");
+        if (counted < low || counted > PropLimit) sink.Advice($"Prop {counted}개({(mine ? "표식·레일·분쇄기 바닥" : "표식")} 제외, 권장 {low}~{PropLimit} — 규칙 v4-11).");
         // 목표 자리 수(규칙 v4-7): 전투 후보 템플릿(일반 · 휴식 아님 · 시작 전용 아님)은 1~2개.
         // 연구소 2차(lab): W1 목표가 방 제압(RoomClearObjectiveSO)이라 목표 자리를 쓰지 않는다 — 수는 보지 않고, 표식이 있으면 Lab 테마 금지(T6)가 알린다.
         sink.Rule = "v4-7 목표 자리";
@@ -446,12 +457,14 @@ public static partial class DungeonTemplateValidation
     }
 
     // ── 함정 묶음(규칙 v4-5)·레이저 예고·함정 칸 금지 구역 ──
-    static void BundleRules(DungeonRoomTemplateSO template, Model model, List<Placed> traps, Dictionary<Placed, HashSet<Vector2Int>> dangers, List<CraneRoute> cranes, Sink sink)
+    static void BundleRules(DungeonRoomTemplateSO template, Model model, List<Placed> traps, Dictionary<Placed, HashSet<Vector2Int>> dangers, List<CraneRoute> cranes, Sink sink, bool mine = false)
     {
         sink.Rule = "v4-5 함정 묶음";
         var bundles = new List<(bool row, int spacing, List<Placed> chain)>();
         var loners = new List<Placed>();
-        foreach (var group in traps.GroupBy(t => (t.Name, t.Rotation)))
+        // 폐광: 분쇄기 바닥은 묶음 수·외톨이에서 뺀다(지형 — CheckRules6 주석). 아래 함정 자리 금지 구역은 모든 함정을 본다.
+        var counted = mine ? traps.Where(t => !IsMineGrinderFloor(t)).ToList() : traps;
+        foreach (var group in counted.GroupBy(t => (t.Name, t.Rotation)))
         {
             var left = group.ToList();
             foreach (bool row in new[] { true, false })
@@ -491,7 +504,7 @@ public static partial class DungeonTemplateValidation
         int lowB = heavy ? 2 : 1, highB = heavy ? 3 : 2;
         if (heavy && (bundles.Count < lowB || bundles.Count > highB)) sink.Firm($"함정 위주 방(꼬리표 '함정 위주')인데 함정 묶음 {bundles.Count}개입니다({lowB}~{highB} — 규칙 v4-5).");
         else if (!heavy && bundles.Count > highB) sink.Firm($"함정 묶음 {bundles.Count}개(일반 방 {lowB}~{highB} — 많으면 꼬리표 '함정 위주').");
-        else if (!heavy && bundles.Count == 0 && DungeonTemplateMeta.IsFightTemplate(template)) sink.Advice("함정 묶음이 없습니다(일반 방 1~2 권장 — 규칙 v4-5).");
+        else if (!heavy && bundles.Count == 0 && counted.Count == traps.Count && DungeonTemplateMeta.IsFightTemplate(template)) sink.Advice("함정 묶음이 없습니다(일반 방 1~2 권장 — 규칙 v4-5).");
         foreach (var t in loners) sink.Advice($"{t.Label}: 외톨이 함정입니다(같은 장치 2~5개를 한 줄 등간격으로 묶으세요 — 규칙 v4-5).", 0, t.Index, t.Area.position);
         sink.Rule = "v4-5 레이저 예고";
         foreach (var t in traps)

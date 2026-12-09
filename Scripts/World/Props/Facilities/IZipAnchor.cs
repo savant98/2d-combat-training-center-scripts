@@ -42,3 +42,13 @@ public interface IZipCallTarget
     /// <summary>이 호출 지점을 가진 크레인(생성 뒤 붙는 대상·가족 판정).</summary>
     IZipAnchor Owner { get; }
 }
+
+/// <summary>
+/// 탑승 중 붙기 연쇄를 막는 대상(2026-12-08 광차 — 탑승 중 ↑/↓는 갈림길 노선 선택). Player가 매달린 대상이 이것이고 BlocksChainZip이면
+/// FacilityZip은 ↑를 붙기로 받지 않고 후보도 보이지 않는다(다른 대상으로 옮겨 타려면 먼저 점프로 내린다).
+/// </summary>
+public interface IZipRideLock
+{
+    /// <summary>지금 붙기 연쇄를 막는지.</summary>
+    bool BlocksChainZip { get; }
+}

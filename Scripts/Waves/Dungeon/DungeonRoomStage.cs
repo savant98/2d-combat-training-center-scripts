@@ -186,6 +186,26 @@ public sealed class DungeonRoomStage
         }
     }
 
+    // 폐광 2차 재설계 R3(IDungeonPropMemory): 지금 세운 Prop 중 방 기록 값을 쓰는 부품에 그 방 기록(props 번호 기준)과 기록 함수를 넘긴다.
+    // 방을 세울 때 한 번만 돈다(목록을 따로 들고 있지 않는다 — 미리보기 방도 자기 방 기록으로 묶인다).
+    private void BindPropMemory(DungeonRoomState state)
+    {
+        foreach (var placed in props)
+        {
+            if (placed.index < 0) continue;
+            GameObject go = placed.entity != null ? placed.entity.gameObject : placed.loose;
+            if (go == null) continue;
+            int index = placed.index;
+            foreach (var part in go.GetComponentsInChildren<IDungeonPropMemory>(true))
+            {
+                if (part == null) continue;
+                bool has = state.propMemory.TryGetValue(index, out float value);
+                try { part.BindMemory(has, value, v => state.propMemory[index] = v); }
+                catch (Exception e) { Debug.LogException(e); }
+            }
+        }
+    }
+
     /// <summary>T 컴포넌트를 가진 세운 Prop의 방 데이터 props 번호(없으면 -1).</summary>
     public int PropIndexOf(Component component)
     {
@@ -275,6 +295,8 @@ public sealed class DungeonRoomStage
                     try { spent.MarkSpent(); }
                     catch (Exception e) { Debug.LogException(e); }
                 }
+        // 폐광 2차 재설계 R3: 방 기록에 값을 남기는 Prop(전등 켬·조명탄 재충전)을 이 방 기록으로 바로 맞춘다.
+        if (state != null) BindPropMemory(state);
         // 목표 실물: 이 방에서 이미 완료한 슬롯은 완료 모습, 아니면 미완료 모습으로 바로 맞춘다(풀에서 다시 꺼낸 개체에 이전 상태가 남지 않게).
         foreach (var part in objectives)
         {
@@ -717,7 +739,10 @@ public sealed class DungeonRoomStage
         try { prefab = objective.PrefabFor(placement.index); }
         catch (Exception e) { Debug.LogException(e); return; }
         if (prefab == null) return;
-        var position = at + (Vector3)placement.info.spawnPosition;
+        Vector2 offset;
+        try { offset = objective.SpawnOffsetFor(placement.index); }
+        catch (Exception e) { Debug.LogException(e); offset = Vector2.zero; }
+        var position = at + (Vector3)(placement.info.spawnPosition + offset);
         var part = new ObjectivePart();
         GameObject target;
         if (prefab.TryGetComponent(out WorldEntityBase pooled) && WorldEntityPool.Instance != null)

@@ -27,7 +27,7 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
 
     private HeavyFencerChargedSlamDataSO settings;
     private FencerComboRunner combo;
-    private readonly HashSet<PlayerHealth> struck = new();
+    private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private readonly List<Collider2D> blastHits = new(8);
     private readonly HeavyFencerShockwave wave = new();
@@ -333,9 +333,9 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         controller.Motor.OverlapAttackCircle(point + Vector2.up * settings.explosionCenterHeight, settings.explosionRadius, playerFilter, blastHits);
         foreach (var hit in blastHits)
         {
-            var health = hit != null ? hit.GetComponentInParent<PlayerHealth>() : null;
+            var health = EnemyAttackTargets.Of(hit);
             if (health == null || !struck.Add(health)) continue;
-            controller.RequestTouchDamage(health, damage, false);
+            EnemyAttackTargets.Strike(controller, health, damage);
             ExplosionHits++;
         }
     }
@@ -359,9 +359,9 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
             int count = controller.Motor.OverlapAttackBox(center, size, angle, hits, playerLayer);
             for (int h = 0; h < count; h++)
             {
-                var health = hits[h] != null ? hits[h].GetComponentInParent<PlayerHealth>() : null;
+                var health = EnemyAttackTargets.Of(hits[h]);
                 if (health == null || !struck.Add(health)) continue;
-                controller.RequestTouchDamage(health, damage, false);
+                EnemyAttackTargets.Strike(controller, health, damage);
                 BladeHits++;
             }
         }

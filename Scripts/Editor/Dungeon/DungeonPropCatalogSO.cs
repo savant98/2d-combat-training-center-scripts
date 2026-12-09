@@ -30,6 +30,8 @@ using UnityEngine;
 ///   7차(같은 날 — 사용자: '수류탄 방어시설은 이제 삭제하고, 그 자리를 게틀링건이나 레이져포로'): 전격 수류탄 발사기 LabDefenseEmp 시드를 지우고 <see cref="LabRetiredPrefabs"/>에 넣었다
 ///   (생성 도구가 Prefab이 지워진 항목을 에셋에서 정리하고, 빌더·검사기는 남은 배치를 게틀링·레이저포로 바꾸라고 알린다). 원격 콘솔 안내에서 전격 원격(consoleKind 2)을 빼고
 ///   W1 분포를 게틀링 11·레이저포 10·방어막 1·회복 1로, 레이저포 안내의 서버 홀 수를 2기로 바꿨다.
+/// - 폐광(Mine 테마, 2026-12-09 폐광 2차 재설계 R5): 폐광 템플릿은 폐광 Variant(경로·고정 크레인·갱도 출입구)를 쓰므로 원본 크레인·관 출입구와 연구소 Prop을 금지한다
+///   (<see cref="MineForbiddenPrefabs"/> — 템플릿 편집기 팔레트에서도 숨는다). 폐광 Prop은 Lab 금지 목록(기본 테마 시드 전부)에 이미 든다.
 /// </summary>
 public sealed class DungeonPropCatalogSO : ScriptableObject
 {
@@ -341,6 +343,12 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             forbiddenPrefabs = LabForbiddenPrefabs(),
             reason = LabThemeReason,
         },
+        new ThemeRule
+        {
+            theme = MineTheme,
+            forbiddenPrefabs = MineForbiddenPrefabs(),
+            reason = MineThemeReason,
+        },
     };
     /// <summary>Lab 테마 규칙 이유(3차 시드 — DungeonPropCatalogSetup이 2차 시드 문구 그대로인 규칙을 이 값으로 바꾼다).</summary>
     public const string LabThemeReason = "연구소(Lab 테마) 템플릿에는 연구소 Prop과 공용 던전 항목(출입구·출구/도착 자리·생성 구역·수리대·점프대)만 둡니다 — 경로 크레인은 LabPathCrane(방마다 1개), "
@@ -359,6 +367,16 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
     public static string[] LabForbiddenPrefabs() => DefaultEntries().Select(e => e.prefabName)
         .Where(name => !name.StartsWith(LabPrefix, StringComparison.Ordinal) && Array.IndexOf(LabNeutralPrefabs, name) < 0)
         .Append("LaserEmitterCell").Distinct().ToArray();
+    /// <summary>폐광 테마 폴더 이름(<see cref="DungeonTemplateValidation.MineTheme"/>와 같다).</summary>
+    public const string MineTheme = DungeonTemplateValidation.MineTheme;
+    /// <summary>폐광에서 Variant로 바꿔 쓰는 원본(경로 크레인·고정 크레인·관 출입구).</summary>
+    public static readonly string[] MineReplacedPrefabs = { "DungeonPropCraneHook", "DungeonPropCraneAnchor", "DungeonPipeDoor" };
+    /// <summary>Mine 테마 규칙 이유(2차 재설계 R5 시드).</summary>
+    public const string MineThemeReason = "폐광(Mine 테마) 템플릿은 폐광 Variant를 씁니다 — 경로 크레인은 DungeonPropMinePathCrane, 고정 크레인은 DungeonPropMineFixedCrane, "
+        + "출입구는 DungeonPropMineTunnelDoor(템플릿 빌더·편집기가 자동으로 고름). 원본 크레인·관 출입구와 연구소(Lab) Prop은 두지 않습니다(2차 재설계 R5).";
+    /// <summary>폐광(Mine 테마) 금지 목록: Variant로 바꿔 쓰는 원본(<see cref="MineReplacedPrefabs"/>) + 연구소 Prop 시드 전부(이름 머리 Lab).</summary>
+    public static string[] MineForbiddenPrefabs() => MineReplacedPrefabs
+        .Concat(DefaultEntries().Select(e => e.prefabName).Where(name => name.StartsWith(LabPrefix, StringComparison.Ordinal))).Distinct().ToArray();
     static Entry E(string name, string display, Kind kind, Mount mount, Collision collision, int w, int h, int rotations, char letter)
         => new Entry { prefabName = name, displayName = display, kind = kind, mount = mount, collision = collision, size = new Vector2Int(w, h), allowedRotations = rotations, letter = letter.ToString() };
     public static List<Entry> DefaultEntries()
@@ -464,6 +482,61 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         Of("DungeonPropLaserEmitter").note = "6차 T6: 1칸 소형 Prop 레이저(회전 0 위 · 1 왼쪽 · 2 아래 · 3 오른쪽으로 쏨 — 붙는 면은 반대쪽). 전투 훈련 테마에서는 금지.";
         Of("DungeonPipeDoor").note = "좌우 바깥 벽 3칸 중 안쪽 2칸(회전 0 = 오른쪽 벽, 180° = 왼쪽 벽).";
         list.AddRange(LabEntries());
+        list.AddRange(MineEntries());
+        return list;
+    }
+
+    /// <summary>
+    /// 폐광 광차 장치(2026-12-08 광차 P2 — 구 로비 첫 훈련 '폐광 던전'). 레일은 배치 설정 다각선(railPointCount·railPoint{i}X·Y — 크레인 키와 다름)이라 차지 칸은 시작 칸 1칸이고
+    /// 칸을 차지하지 않는다(갈림길에서 다른 레일 시작점과 같은 칸에 놓을 수 있다). 도크·하역 단말기는 레일 막다른 끝을 완충기 자리(0.75칸 안)에 맞춘다.
+    /// 광차 실물은 도크가 풀에서 내므로 템플릿에 직접 두지 않는다. 기본·연구소 테마에서는 Lab 금지 목록(시드 이름 전부)에 든다.
+    /// </summary>
+    public static List<Entry> MineEntries()
+    {
+        const int R0 = Rotation0, R02 = Rotation0And180;
+        var list = new List<Entry>
+        {
+            E("DungeonPropMineRail", "폐광 레일", Kind.Mobility, Mount.Any, Collision.None, 1, 1, R0, 'v'),
+            E("DungeonPropMineCartDock", "광차 도크", Kind.Interactive, Mount.Any, Collision.None, 4, 3, R0, ')'),
+            E("DungeonPropMineCartTerminal", "광차 하역 단말기", Kind.Interactive, Mount.Any, Collision.None, 4, 4, R0, '?'),
+            E("DungeonPropMineCartHopper", "적재 호퍼", Kind.Interactive, Mount.Any, Collision.None, 4, 3, R0, ']'),
+            E("DungeonPropMineCart", "광차(실물)", Kind.Mobility, Mount.Any, Collision.None, 3, 2, R0, '`'),
+            E("DungeonPropMineGrinderFloor", "분쇄기 바닥", Kind.Trap, Mount.Floor, Collision.None, 2, 2, R0, 's'),   // 2차 재설계 R2(12-09)
+            E("DungeonPropMineLamp", "폐광 전등", Kind.Interactive, Mount.Floor, Collision.None, 2, 4, R0, 'B'),           // 2차 재설계 R3(12-09)
+            E("DungeonPropMineFlareBeacon", "조명탄 발사대", Kind.Interactive, Mount.Floor, Collision.None, 2, 3, R0, 'W'),  // 2차 재설계 R3(12-09)
+            // 2차 재설계 R4d(12-09): 폐광 외형 Prefab Variant(기능·배치 설정 키·판정은 기준 그대로 — 지도 글자도 기준 장치와 같게 둔다)
+            E("DungeonPropMinePathCrane", "폐광 경로 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'h'),
+            E("DungeonPropMineFixedCrane", "폐광 고정 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'N'),
+            E("DungeonPropMineTunnelDoor", "갱도 출입구", Kind.Door, Mount.Any, Collision.None, 2, 3, R02, 'D'),
+        };
+        Entry Of(string name) => list.First(e => e.prefabName == name);
+        Of("DungeonPropMineRail").note = "점 0 = 놓은 칸의 바닥선(레일 윗면). 레일 끝이 다른 레일 위(0.3칸 안)에 닿으면 갈림길·합류(탑승자 ↑/↓로 선택), 장치 없는 끝은 끊긴 레일(광차가 튀어 나감). "
+            + "레일 위 3칸은 비운다 — 광차가 지형·고체 Prop에 닿으면 즉시 폭발한다. 위로 쏘는 점프대 위를 지나면 광차도 튀어 오른다.";
+        Of("DungeonPropMineCartDock").note = "레일 막다른 끝을 완충기 자리(파란 고리)에 맞춘다. 방이 세워지면 광차를 세우고, 부서지면 상호작용 키로 다시 조립한다. 방향(dockSide)·적재물(dockCargo)·재출고(dockRespawn) 설정 "
+            + "— 재출고 = 하역장 출발대: 빈 광차가 하역 뒤 승강기로 거둬지면 잠시 뒤 새 빈 광차를 스스로 조립한다(부서지면 상호작용으로 다시 조립, 화물 목표를 다 채우면 멈춤).";
+        Of("DungeonPropMineCartHopper").note = "화물 목표 슬롯에 서는 적재 호퍼(목표 SO가 세움 — 시험 Wave에는 직접 둬도 된다). 빈 광차가 완충기 앞에 서면 화물을 싣고, "
+            + "화물을 실은 광차가 부서지면 화물이 호퍼로 돌아온다. 레일 막다른 끝을 완충기 자리에 맞추고 슈트 위 2칸은 비운다. 배치 설정 없음(방향은 레일 쪽을 스스로 찾음).";
+        Of("DungeonPropMineCartTerminal").note = "던전 시작 방(하역장)에 둔다. 화물 광차가 완충기 앞에 서면 화물을 내린다. 방향(terminalSide) 설정.";
+        Of("DungeonPropMineCart").templateAllowed = false;
+        // 2차 재설계 R2(사용자 결정 2026-12-09 '피해 + 위로 튕김'): 금고 갱도 바닥을 채우는 분쇄 띠(폭 4~48 — 왼쪽 변 고정·오른쪽으로 늘어남, 윗줄이 위험).
+        var grinder = Of("DungeonPropMineGrinderFloor");
+        grinder.lengthKey = "grinderWidth";
+        grinder.danger = Danger.TopRow;
+        grinder.note = "2차 재설계 R2: 금고 갱도 바닥을 채우는 분쇄 띠(폭 grinderWidth 4~48칸, 높이 2칸 — 바닥을 2칸 파고 그 안에 둔다). 닿은 Player는 피해(0.9초 간격 재시도)와 함께 약 9칸 튕겨 오르고 "
+            + "1.4초 동안 붙기 반경 ×1.8(크레인·광차). 적은 갈리고, 공중 광차는 폭발한다. 방 클리어에 멈추지 않는다 — 튕김 정점에서 닿는 크레인·발판을 둔다. 레일은 띠 위에.";
+        Of("DungeonPropMineCart").note = "광차 실물은 광차 도크(DungeonPropMineCartDock)가 풀에서 낸다 — 템플릿에는 도크를 놓으세요.";
+        // 2차 재설계 R3(사용자 요청 '일정 시간 밝혀 주거나 영구적으로 켜는 전등 같은 오브젝트'): 어둠 조명 장치 2종.
+        Of("DungeonPropMineLamp").note = "2차 재설계 R3: 역(발판 섬)마다 둔다. 꺼져 있으면 붉은 대기 점이 깜박이고, 상호작용 키로 켜면 반경 11칸을 밝힌다. "
+            + "한 번 켜면 끄지 않고 방 기록에 남는다(다시 들어와도 켜짐). 처음 상태(lampLit) 설정 — 하역장·시작 역은 켜짐. 큰 방은 2개 이상.";
+        Of("DungeonPropMineFlareBeacon").note = "2차 재설계 R3: 상호작용 키로 조명탄을 쏘아 Player 시야를 20초 동안 2배로 넓힌다(재충전 45초 — 방 기록에 남는다). "
+            + "조명탄 높이(flareHeight 4~16칸)는 천장 아래에서 터지게 맞춘다(조명탄 자체도 반경 7칸을 비춘다). 큰 방마다 1개 이상.";
+        // 2차 재설계 R4d(사용자 요청 '모든 배경과 platform을 컨셉에 맞게 — 검은색에 흰 테두리 발광·속 빔·붉은 발광 점'): 크레인 2종·출입구의 폐광 외형 Variant.
+        Of("DungeonPropMinePathCrane").note = "DungeonPropCraneHook Variant(2차 재설계 R4d — 기능·설정 키 동일: cranePathCount·cranePath{i}X/Y·craneSpeed·zipRadius). "
+            + "호이스트 트롤리·속 빈 트러스 스프레더·붉은 고리 점(비컨)·고리 빛 3.5칸. 광차 길을 따라 높거나 낮은 곳에 두어 전투하며 광차를 지킨다.";
+        Of("DungeonPropMineFixedCrane").note = "DungeonPropCraneAnchor Variant(2차 재설계 R4d — 기능 동일). 검은 고리·흰 테두리·붉은 잠금등·고리 빛 3.5칸. "
+            + "분쇄기 바닥 위 구조용 — 튕김 정점에서 닿는 높이에 둔다.";
+        Of("DungeonPropMineTunnelDoor").note = "DungeonPipeDoor Variant(2차 재설계 R4d — 갱도 입구 문, 기능 동일). 폐광 템플릿 빌더가 출입구로 자동 선택한다. "
+            + "좌우 바깥 벽 3칸 중 안쪽 2칸(회전 0 = 오른쪽 벽, 180° = 왼쪽 벽).";
         return list;
     }
 

@@ -86,7 +86,7 @@ public sealed class SkyFencerPatrolAbility : FlyingAbility, IFencerPatrol
 
     private void Fly()
     {
-        if (holdingPlayer && SkyFencerFlight.TryGetPlayer(out Vector2 player))
+        if (holdingPlayer && SkyFencerFlight.TryGetPlayer(controller, out Vector2 player))
         {
             Hold(player);
             return;

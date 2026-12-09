@@ -24,7 +24,7 @@ public sealed class FencerLungeAbility : AiAbility
     private FencerLungeDataSO settings;
     private FencerComboRunner combo;
     private LaserPreviewLine preview;
-    private readonly HashSet<PlayerHealth> struck = new();
+    private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
     private int face;
@@ -329,9 +329,9 @@ public sealed class FencerLungeAbility : AiAbility
         int dealt = 0;
         for (int i = 0; i < count; i++)
         {
-            var health = hits[i] != null ? hits[i].GetComponentInParent<PlayerHealth>() : null;
+            var health = EnemyAttackTargets.Of(hits[i]);
             if (health == null || !struck.Add(health)) continue;
-            controller.RequestTouchDamage(health, damage, false);
+            EnemyAttackTargets.Strike(controller, health, damage);
             dealt++;
         }
         return dealt;

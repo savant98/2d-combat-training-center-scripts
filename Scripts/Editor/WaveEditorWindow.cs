@@ -1356,6 +1356,8 @@ public partial class WaveEditorWindow : EditorWindow
             if (hasSelection) SelectedSpawnDetails();
             // 6차(T17): 경로 크레인 경로 패널을 일반 WaveData에서도 보인다(전에는 템플릿 맵 층 전용 — WaveEditorWindow.Dungeon.cs).
             DungeonCranePathPanel();
+            // 2026-12-08 광차 P2: 폐광 레일 경로 패널·도크/하역 단말기 안내(WaveEditorWindow.MineRail.cs).
+            DungeonMineRailPanel();
             if (!hasSelection && !brushPane)
                 EditorGUILayout.HelpBox("선택 / 이동 모드에서 배치한 오브젝트를 누르면 방향·세부 설정·생성 시각·수명을 여기서 바꿉니다.\n배치 모드에서 팔레트의 장치를 고르면 배치할 값을 미리 정합니다.\n빈 곳을 드래그해 칸 범위를 고르고 우클릭하면 그 안의 오브젝트를 복사합니다.", MessageType.None);
             EditorGUILayout.EndScrollView();

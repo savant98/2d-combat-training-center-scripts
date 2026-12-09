@@ -211,7 +211,7 @@ public sealed class WaveRotatingSaw : WaveEnvironmentDevice, IDungeonRoomHazard
     }
 
     private readonly List<Collider2D> hits = new();
-    private readonly HashSet<PlayerHealth> damagedPlayers = new();
+    private readonly HashSet<HealthBase> damagedTargets = new();
     private ContactFilter2D filter;
     private bool spinning;
 
@@ -390,7 +390,7 @@ public sealed class WaveRotatingSaw : WaveEnvironmentDevice, IDungeonRoomHazard
     private void FixedUpdate()
     {
         if (!IsOperating || halt.Halted || (trapDamage.Damage <= 0f && !trapDamage.ReturnToStart)) return;
-        damagedPlayers.Clear();
+        damagedTargets.Clear();
         float radius = bladeRadius * Mathf.Abs(transform.lossyScale.x);
         var info = new WeaponBaseSO.DamageInfo { damage = damage, damageType = DamageType.Normal };
         foreach (var blade in blades)
@@ -402,11 +402,12 @@ public sealed class WaveRotatingSaw : WaveEnvironmentDevice, IDungeonRoomHazard
             for (int i = 0; i < count; i++)
             {
                 if (hits[i] == null) continue;
-                var player = hits[i].GetComponentInParent<PlayerHealth>();
-                if (player == null || !damagedPlayers.Add(player)) continue;
+                // Player와 함정 피해를 받는 광차(WaveTrapDamage.TargetOf).
+                var target = WaveTrapDamage.TargetOf(hits[i]);
+                if (target == null || !damagedTargets.Add(target)) continue;
                 Vector2 point = hits[i].ClosestPoint(center);
-                // 반격·무적으로 막힌 접촉에는 갈리는 효과를 내지 않는다.
-                if (trapDamage.TryDamage(this, player, info, point))
+                // 반격·무적(광차는 같은 톱날 기준 접촉 간격)으로 막힌 접촉에는 갈리는 효과를 내지 않는다.
+                if (trapDamage.TryDamage(this, target, info, point))
                     PlayFeedback(hitFeedback, point, Quaternion.FromToRotation(Vector3.up, (Vector3)(point - center)));
             }
         }

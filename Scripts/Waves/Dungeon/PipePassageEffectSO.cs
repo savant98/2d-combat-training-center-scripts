@@ -39,6 +39,14 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
     [Tooltip("배출 감속 곡선의 지수(1 = 일정, 클수록 처음에 빠르게 튀어나와 끝에서 느려진다).")]
     [Range(1f, 4f)] public float ejectDeceleration = 2f;
 
+    [Header("화면·소리(비면 DungeonRulesSO 공통 값 — 2026-12-09 폐광 갱도 통과 R4c)")]
+    [Tooltip("통로 화면 요소(DungeonPassageOverlay — 예: 폐광 갱도 화면). 비면 DungeonRulesSO.passageOverlayPrefab(관 속).")]
+    public GameObject overlayPrefab;
+    [Tooltip("들어갈 때 소리. 비면 DungeonRulesSO.passageEnterFeedback.")]
+    public FeedbackDataSO enterFeedback;
+    [Tooltip("나올 때 소리. 비면 DungeonRulesSO.passageExitFeedback.")]
+    public FeedbackDataSO exitFeedback;
+
     [NonSerialized] private DungeonPassageOverlay overlay;
 
     public override IEnumerator Play(DungeonPassageContext context)
@@ -60,7 +68,7 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
             var motor = player.Motor;
             Face(player, from.Outward.x);
             from.PlayIntake();
-            Play(rules != null ? rules.passageEnterFeedback : null, PointPosition(from));
+            Play(enterFeedback != null ? enterFeedback : rules != null ? rules.passageEnterFeedback : null, PointPosition(from));
 
             // 2) 흡입: 물리 틱마다 구속 영역을 옮겨 몸통 중심을 입구 안쪽으로 끌어들인다(가속).
             if (motor != null && motor.IsConfined)
@@ -83,7 +91,12 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
 
             // 3) 화면 덮기 → 방 교체 → 도착 출입구 안쪽으로 순간이동(카메라 즉시 맞춤).
             screen = Overlay(rules);
-            if (screen != null) screen.Begin(from.Outward);
+            if (screen != null)
+            {
+                screen.Begin(from.Outward);
+                // 출입구 자리에서 덮기가 시작되는 화면(폐광 갱도 입구)만 쓰고, 관 속 화면은 무시한다.
+                screen.FocusEntry(from.RecessPoint);
+            }
             for (float time = 0f; time < coverDuration; time += Time.deltaTime)
             {
                 if (screen != null) screen.SetCoverage(Ease(time / coverDuration), 0f);
@@ -104,8 +117,10 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
                 if (screen != null) screen.SetCoverage(1f, 0f);
                 yield return null;
             }
+            // 카메라가 새 방을 비춘 뒤라 도착 출입구의 화면 자리로 출구가 열린다(그 기능이 있는 화면만).
+            if (screen != null) screen.FocusExit(arrival.RecessPoint);
             arrival.PlayEject();
-            Play(rules != null ? rules.passageExitFeedback : null, PointPosition(arrival));
+            Play(exitFeedback != null ? exitFeedback : rules != null ? rules.passageExitFeedback : null, PointPosition(arrival));
             for (float time = 0f; time < revealDuration; time += Time.deltaTime)
             {
                 if (screen != null) screen.SetCoverage(1f, Ease(time / revealDuration));
@@ -164,7 +179,7 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
     private DungeonPassageOverlay Overlay(DungeonRulesSO rules)
     {
         if (overlay != null) return overlay;
-        var prefab = rules != null ? rules.passageOverlayPrefab : null;
+        var prefab = overlayPrefab != null ? overlayPrefab : rules != null ? rules.passageOverlayPrefab : null;
         var instance = DungeonUiPlacement.Instantiate(prefab, DungeonUiPlacement.Slot.BeforeFade);
         if (instance == null) return null;
         if (!instance.TryGetComponent(out overlay))

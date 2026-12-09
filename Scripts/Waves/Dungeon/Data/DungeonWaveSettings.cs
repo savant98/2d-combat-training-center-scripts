@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 /// <summary>방의 적 구성을 정하는 방식(4차 R16~R18).</summary>
 public enum DungeonEncounterMode
@@ -107,6 +108,28 @@ public sealed class DungeonWaveSettings
 
     /// <summary>동적 적 구성을 실제로 쓰는지(Dynamic이고 규칙이 연결됨). 규칙이 비어 있으면 실행 쪽은 Authored로 대신한다.</summary>
     public bool UsesDynamicEncounters => encounterMode == DungeonEncounterMode.Dynamic && encounterRules != null;
+
+    /// <summary>
+    /// 2026-12-08 폐광(사용자 결정 '잠그지 않음·습격형'): 켜면 전투 방에 처음 들어와도 출입구를 잠그지 않는다.
+    /// 적은 습격대로 나와 Player와 광차를 함께 노리고, 전멸하면 기존처럼 방 클리어(ROOM CLEAR·시설 전원)된다.
+    /// 클리어 전에도 출입구를 지나갈 수 있고, 떠나면 습격은 거두며 다시 들어오면 새로 습격한다. 끄면 기존 잠금 전투 그대로다.
+    /// </summary>
+    [Tooltip("켜면 전투 방 출입구를 잠그지 않습니다(습격형 — 클리어 전에도 지나갈 수 있고, 다시 들어오면 새로 습격). 폐광 던전용.")]
+    public bool raidRooms;
+
+    /// <summary>
+    /// 2026-12-09 폐광 2차 재설계 R4c: 광차를 탄 채 방을 넘길 때의 연출(시간·화면 요소·소리 — 예: Assets/Data/Dungeon/Passages/MineCartPassage, 폐광 갱도 화면).
+    /// 던전 관리자가 실행 사본을 만들어 쓴다. 비우면 기본값(관 속 화면)으로 만든다. 걸어서 지나가는 연출은 위의 passage다.
+    /// </summary>
+    [Tooltip("광차를 탄 채 방을 넘길 때의 연출입니다(예: Assets/Data/Dungeon/Passages/MineCartPassage). 비우면 기본 터널 연출(관 속 화면)을 씁니다.")]
+    public MineCartPassageEffectSO cartPassage;
+
+    /// <summary>
+    /// 2026-12-09 폐광 2차 재설계 R3: 이 던전 Wave 동안 쓸 화면 어둠 프로필(DarknessVolume만 든 Volume 프로필 — Assets/Data/Darkness).
+    /// DungeonManager가 던전 실행 동안 자기 DarknessZone으로 요청한다(Wave 사이 전환 연출 동안에는 마지막 프로필을 유지한다). 비우면 어둠 없음.
+    /// </summary>
+    [Tooltip("이 던전 Wave 동안 쓸 화면 어둠 프로필입니다(예: Assets/Data/Darkness/MineDarkness). 비우면 어둠 없음.")]
+    public VolumeProfile darkness;
 
     [Header("텔레포트")]
     [Tooltip("텔레포트 시설을 짝지을지.")]

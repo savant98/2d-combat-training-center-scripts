@@ -7,20 +7,25 @@ public class TrainingMenuPageMotion : MonoBehaviour
     [SerializeField] private RectTransform[] sections = System.Array.Empty<RectTransform>();
     [SerializeField] private float[] delays = System.Array.Empty<float>();
 
-    private Vector2[] homes;
-    private CanvasGroup[] groups;
-    private float[] alphas;
+    // 실행 중 캐시는 직렬화하지 않는다. Editor 컴파일(Domain Reload) 때 비공개 배열이 빈 배열로 복원된 채
+    // Scene을 다시 불러오지 않고 Play에 들어가면 sections와 길이가 어긋나 IndexOutOfRange가 났다.
+    [System.NonSerialized] private Vector2[] homes;
+    [System.NonSerialized] private CanvasGroup[] groups;
+    [System.NonSerialized] private float[] alphas;
     private float elapsed;
     private float duration;
     private const float FadeDuration = .14f;
+
+    private bool Ready => homes != null && homes.Length == sections.Length;
 
     private void OnEnable() => Replay();
 
     public void Replay()
     {
         if (!Application.isPlaying) return;
-        if (homes == null)
+        if (!Ready)
         {
+            duration = 0f;
             homes = new Vector2[sections.Length];
             groups = new CanvasGroup[sections.Length];
             alphas = new float[sections.Length];
@@ -41,7 +46,7 @@ public class TrainingMenuPageMotion : MonoBehaviour
 
     private void Update()
     {
-        if (homes == null || elapsed >= duration) return;
+        if (!Ready || elapsed >= duration) return;
         elapsed += Time.unscaledDeltaTime;
         Evaluate();
     }
@@ -60,7 +65,7 @@ public class TrainingMenuPageMotion : MonoBehaviour
 
     private void OnDisable()
     {
-        if (homes == null) return;
+        if (!Ready) return;
         elapsed = duration;
         Evaluate();
     }

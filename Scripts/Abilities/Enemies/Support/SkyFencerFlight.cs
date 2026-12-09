@@ -4,12 +4,15 @@ using UnityEngine;
 // 이동은 controller.Velocity만 바꾸고, 지형 질의는 모두 기존 모터(RaycastMotor2D의 CastBody·RaycastEnvironment)를 쓴다.
 public static class SkyFencerFlight
 {
-    /// <summary>플레이어 위치(월드)를 읽는다. 플레이어가 없거나 꺼져 있으면 false.</summary>
-    public static bool TryGetPlayer(out Vector2 position)
+    /// <summary>
+    /// 노리는 대상 위치(월드)를 읽는다(EnemyTargeting.TargetOf — 기본 Player, 습격 적은 재정의된 서버 코어·광차 조준점).
+    /// 대상이 없거나 꺼져 있으면 false.
+    /// </summary>
+    public static bool TryGetPlayer(EnemyController controller, out Vector2 position)
     {
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        bool active = player != null && player.gameObject.activeInHierarchy;
-        position = active ? (Vector2)player.transform.position : Vector2.zero;
+        var target = EnemyTargeting.TargetOf(controller);
+        bool active = target != null && target.gameObject.activeInHierarchy;
+        position = active ? (Vector2)target.position : Vector2.zero;
         return active;
     }
 

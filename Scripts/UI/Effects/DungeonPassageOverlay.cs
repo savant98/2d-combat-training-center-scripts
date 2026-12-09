@@ -1,8 +1,10 @@
 using UnityEngine;
 
 /// <summary>
-/// 던전 관 통과 중 화면을 덮는 관 속 오버레이. PipePassageEffectSO가 실행 중 UI Canvas(암전 바로 앞)에 한 번 만들어 재사용한다.
-/// Prefab: Assets/Resources/UI/DungeonPassageOverlay.prefab(tools/Unity/DungeonPassageSetup.cs가 만든다, 평소 꺼짐).
+/// 던전 방 이동 중 화면을 덮는 통로 오버레이. 방 이동 연출(PipePassageEffectSO·MineCartPassageEffectSO)이 실행 중 UI Canvas(암전 바로 앞)에 한 번 만들어 재사용한다.
+/// 그리는 그래픽(DungeonTunnelGraphic)만 바꿔 맵 컨셉마다 다른 통로를 보여 준다.
+/// Prefab: 관 속 Assets/Resources/UI/DungeonPassageOverlay.prefab(tools/Unity/DungeonPassageSetup.cs), 폐광 갱도 Assets/Prefabs/UI/Dungeon/Mine*TunnelOverlay.prefab
+/// (tools/Unity/MinePassageSetup.cs) — 모두 평소 꺼짐.
 /// </summary>
 /// <remarks>
 /// 덮는 정도(head)와 걷히는 정도(tail)는 연출이 프레임마다 넘긴다. 연출이 끊겨(바깥에서 코루틴을 멈춤 등) 구동이 끊기면
@@ -12,25 +14,47 @@ using UnityEngine;
 [RequireComponent(typeof(RectTransform))]
 public sealed class DungeonPassageOverlay : MonoBehaviour
 {
-    [SerializeField, Tooltip("관 속을 그리는 그래픽.")] private DungeonPipeTunnelGraphic tunnel;
+    [SerializeField, Tooltip("통로 속을 그리는 그래픽(관 속·폐광 갱도 등 — DungeonTunnelGraphic).")] private DungeonTunnelGraphic tunnel;
     [SerializeField, Min(.1f), Tooltip("연출이 이 시간(실제 초) 넘게 덮는 정도를 넘기지 않으면 스스로 끈다.")] private float idleTimeout = .75f;
 
     private float lastDriven;
     private int lastDrivenFrame;
 
     public bool IsShowing => gameObject.activeSelf;
-    public DungeonPipeTunnelGraphic Tunnel => tunnel;
+    public DungeonTunnelGraphic Tunnel => tunnel;
 
-    /// <summary>direction(관 통과 진행 방향, 월드)으로 지나가는 관 속을 보여 줄 준비를 한다. 아직 화면을 덮지 않는다(head 0).</summary>
+    /// <summary>direction(통과 진행 방향, 월드)으로 지나가는 통로 속을 보여 줄 준비를 한다. 아직 화면을 덮지 않는다(head 0).</summary>
     public void Begin(Vector2 direction)
     {
-        if (tunnel == null) tunnel = GetComponentInChildren<DungeonPipeTunnelGraphic>(true);
+        if (tunnel == null) tunnel = GetComponentInChildren<DungeonTunnelGraphic>(true);
         if (tunnel != null)
         {
-            tunnel.Direction = direction.x < 0f ? -1 : 1;
+            tunnel.SetHeading(direction);
             tunnel.ResetFlow();
         }
         SetCoverage(0f, 0f);
+    }
+
+    /// <summary>출발 지점(월드 — 들어간 출입구)이 지금 화면에 보이는 자리에서 덮기가 시작되게 한다(그 기능이 있는 그래픽만). Begin 뒤에 부른다.</summary>
+    public void FocusEntry(Vector3 world)
+    {
+        if (tunnel != null && TryViewport(world, out var viewport)) tunnel.SetEntryFocus(viewport);
+    }
+
+    /// <summary>도착 지점(월드 — 나올 출입구)이 화면에 보이는 자리로 걷기가 열리게 한다(그 기능이 있는 그래픽만). 카메라가 새 방을 비춘 뒤에 부른다.</summary>
+    public void FocusExit(Vector3 world)
+    {
+        if (tunnel != null && TryViewport(world, out var viewport)) tunnel.SetExitFocus(viewport);
+    }
+
+    private static bool TryViewport(Vector3 world, out Vector2 viewport)
+    {
+        viewport = new Vector2(.5f, .5f);
+        var view = Camera.main;
+        if (view == null) return false;
+        Vector3 point = view.WorldToViewportPoint(world);
+        viewport = new Vector2(point.x, point.y);
+        return !float.IsNaN(point.x) && !float.IsNaN(point.y);
     }
 
     /// <summary>head: 진행 방향 쪽에서 밀려와 덮은 정도(0~1), tail: 같은 방향으로 걷힌 정도(0~1). 꺼져 있으면 다시 켠다.</summary>

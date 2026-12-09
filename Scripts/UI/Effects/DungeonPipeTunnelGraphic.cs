@@ -11,7 +11,7 @@ using UnityEngine.UI;
 /// 진행 반대 방향으로 지나가는 것처럼 보인다. 정점 색은 UI Canvas(정점 색 감마 공간)의 sRGB 값이다. 캐주얼 부품 없이 얇은 선만 쓴다.
 /// </remarks>
 [RequireComponent(typeof(CanvasRenderer))]
-public sealed class DungeonPipeTunnelGraphic : MaskableGraphic
+public sealed class DungeonPipeTunnelGraphic : DungeonTunnelGraphic
 {
     [Header("관벽·통로")]
     [SerializeField, Tooltip("화면 위·아래 끝 쪽 관벽 색.")] private Color32 wallEdge = new Color32(0x0c, 0x10, 0x14, 255);
@@ -40,46 +40,21 @@ public sealed class DungeonPipeTunnelGraphic : MaskableGraphic
     [SerializeField, Range(0, 255)] private int vignetteAlpha = 150;
     [SerializeField, Min(0f), Tooltip("덮는 중·걷는 중의 관 끝 테두리 안쪽 그늘 폭.")] private float rimShade = 36f;
 
-    private int direction = 1;
-    private float head, tail, scroll;
+    // 진행 방향·덮는 정도(Head·Tail)는 공통 틀(DungeonTunnelGraphic)이 갖는다.
+    private float scroll;
     private float clipA, clipB;          // 이번에 그리는 덮인 구역(p 기준)
     private Rect area;
 
-    /// <summary>진행 방향(+1 = 화면 오른쪽으로 지나감, -1 = 왼쪽).</summary>
-    public int Direction
-    {
-        get => direction;
-        set { int next = value < 0 ? -1 : 1; if (next != direction) { direction = next; SetVerticesDirty(); } }
-    }
-    public float Head => head;
-    public float Tail => tail;
-    /// <summary>덮인 구역이 화면 전체인지.</summary>
-    public bool FullyCovered => head >= 1f && tail <= 0f;
-
-    protected override void Awake()
-    {
-        base.Awake();
-        raycastTarget = false;
-    }
-
-    public void ResetFlow()
+    public override void ResetFlow()
     {
         scroll = 0f;
         SetVerticesDirty();
     }
 
-    public void SetCoverage(float nextHead, float nextTail)
-    {
-        nextHead = Mathf.Clamp01(nextHead); nextTail = Mathf.Clamp01(nextTail);
-        if (Mathf.Approximately(nextHead, head) && Mathf.Approximately(nextTail, tail)) return;
-        head = nextHead; tail = nextTail;
-        SetVerticesDirty();
-    }
-
     /// <summary>리브·속도선을 흘린다. 덮인 구역이 있을 때만 다시 그린다.</summary>
-    public void Advance(float deltaTime)
+    public override void Advance(float deltaTime)
     {
-        if (deltaTime <= 0f || head <= tail || !isActiveAndEnabled) return;
+        if (deltaTime <= 0f || Head <= Tail || !isActiveAndEnabled) return;
         scroll += deltaTime * flowSpeed * Mathf.Max(1f, rectTransform.rect.height);
         // 아주 오래 켜 두면 부동소수 정밀도가 떨어지므로 한 번 되감는다(그 순간 무늬가 한 번 튈 수 있지만 관 통과 한 번은 1초 남짓이다).
         if (scroll > 1e6f) scroll = Mathf.Repeat(scroll, 1e5f);
@@ -91,8 +66,8 @@ public sealed class DungeonPipeTunnelGraphic : MaskableGraphic
         vh.Clear();
         area = GetPixelAdjustedRect();
         float width = area.width, height = area.height;
-        clipA = (1f - head) * width;
-        clipB = (1f - tail) * width;
+        clipA = (1f - Head) * width;
+        clipB = (1f - Tail) * width;
         if (width <= 0f || height <= 0f || clipB - clipA <= .01f) return;
 
         float wall = wallFraction * height;
@@ -208,7 +183,7 @@ public sealed class DungeonPipeTunnelGraphic : MaskableGraphic
         vh.AddTriangle(i, i + 2, i + 3);
     }
 
-    private float ToX(float p) => direction > 0 ? area.xMin + p : area.xMax - p;
+    private float ToX(float p) => Direction > 0 ? area.xMin + p : area.xMax - p;
 
     private static float Hash(int index, int salt)
     {

@@ -20,6 +20,11 @@ public sealed class DungeonEncounterRequest
     public DungeonRoomOrientation orientation = DungeonRoomOrientation.Mixed;
     /// <summary>구성 난수 시드(실행 시드·층·방·방문 순번으로 만든 값 — <see cref="DungeonEncounterComposer.Seed"/>). 같은 시드면 같은 구성.</summary>
     public int seed;
+    /// <summary>
+    /// 종류 가중치에 더 곱하는 값(공중·지상 — 기본 1). 폐광 적재 광차 습격(2차 재설계 R5): 화물을 실은 광차가 있는 방은 비행 위주로 짠다
+    /// (DungeonManager가 MineCargoObjectiveSO.escortAirScale·escortGroundScale을 넣는다).
+    /// </summary>
+    public float airScale = 1f, groundScale = 1f;
 }
 
 /// <summary>
@@ -77,6 +82,8 @@ public static class DungeonEncounterComposer
         var groups = new int[n];
         var failed = new bool[n];
         float bias = Mathf.Max(0f, rules.orientationBias);
+        float airScale = Mathf.Max(0f, request.airScale), groundScale = Mathf.Max(0f, request.groundScale);
+        bool scaled = !Mathf.Approximately(airScale, 1f) || !Mathf.Approximately(groundScale, 1f);
         var weightText = new List<string>(n);
         for (int i = 0; i < n; i++)
         {
@@ -85,10 +92,12 @@ public static class DungeonEncounterComposer
             float w = s.Weight(level);
             if (request.orientation == DungeonRoomOrientation.Horizontal && !s.air) w *= bias;
             if (request.orientation == DungeonRoomOrientation.Vertical && s.air) w *= bias;
+            w *= s.air ? airScale : groundScale;
             weights[i] = w;
             weightText.Add($"{Name(s)} {w:0.#}");
         }
-        notes?.Add("종류 가중치(단계·방향 보정): " + (weightText.Count > 0 ? string.Join(" · ", weightText) : "없음(Prefab 미연결)"));
+        notes?.Add($"종류 가중치(단계·방향 보정{(scaled ? $"·추가 배율 공중 ×{airScale:0.##}·지상 ×{groundScale:0.##}" : "")}): "
+            + (weightText.Count > 0 ? string.Join(" · ", weightText) : "없음(Prefab 미연결)"));
 
         // Bulwark 수(조건·예산)
         var bulwark = rules.bulwark;

@@ -783,12 +783,13 @@ public sealed class PropRockfall : MonoBehaviour, IDungeonPropPart, IDungeonProp
             Vector2 point = hit.ClosestPoint(center);
             if ((playerMask.value & (1 << hit.gameObject.layer)) != 0)
             {
-                var player = hit.GetComponentInParent<PlayerHealth>();
-                if (player == null || activeDamage <= 0f || !hitThisDrop.Add(player)) continue;
+                // Player와 함정 피해를 받는 광차(WaveTrapDamage.TargetOf). PlayerHits는 Player만 센다.
+                var target = WaveTrapDamage.TargetOf(hit);
+                if (target == null || activeDamage <= 0f || !hitThisDrop.Add(target)) continue;
                 var info = new WeaponBaseSO.DamageInfo { damage = activeDamage, damageType = DamageType.Normal, knockbackOrigin = point };
-                if (trapDamage.TryDamage(this, player, info, point, activeDamage, false))
+                if (trapDamage.TryDamage(this, target, info, point, activeDamage, false))
                 {
-                    PlayerHits++;
+                    if (target is PlayerHealth) PlayerHits++;
                     HitsThisDrop++;
                     LastHitTime = Time.time;
                 }

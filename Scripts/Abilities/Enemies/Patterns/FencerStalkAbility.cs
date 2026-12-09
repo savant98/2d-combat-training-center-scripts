@@ -72,12 +72,12 @@ public sealed class FencerStalkAbility : AiAbility
     // 유지 구간 밖이면 구간으로 돌아오고, 안에서는 펜싱 스텝을 번갈아 밟는다.
     private void Hold()
     {
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        var target = EnemyTargeting.TargetOf(controller);
         float desired = 0f;
-        if (player != null)
+        if (target != null)
         {
             int face = FencerMotion.FacePlayer(controller);
-            float distance = Mathf.Abs(player.transform.position.x - transform.position.x);
+            float distance = Mathf.Abs(target.position.x - transform.position.x);
             float holdMin = Mathf.Min(settings.holdMinDistance, settings.holdMaxDistance);
             float holdMax = Mathf.Max(settings.holdMinDistance, settings.holdMaxDistance);
             if (distance > holdMax) desired = face * settings.approachSpeed;

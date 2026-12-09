@@ -80,7 +80,7 @@ public sealed class WavePistonTrap : WaveEnvironmentDevice, IDungeonRoomHazard
     private bool haltSettled;
 
     private Collider2D[] hits = new Collider2D[8];
-    private readonly HashSet<PlayerHealth> damagedPlayers = new();
+    private readonly HashSet<HealthBase> damagedTargets = new();
     private Vector3 headRest;
     private bool restCaptured;   // Awake에서 수납 자세(headRest)를 기록했다(실행 중 개체)
     private Vector3[] slideRest = Array.Empty<Vector3>();
@@ -393,15 +393,17 @@ public sealed class WavePistonTrap : WaveEnvironmentDevice, IDungeonRoomHazard
         } while (true);
         if (count == 0) return;
 
-        damagedPlayers.Clear();
+        damagedTargets.Clear();
         var info = new WeaponBaseSO.DamageInfo { damage = damage, damageType = DamageType.Normal };
         for (int i = 0; i < count; i++)
         {
             if (hits[i] == null) continue;
-            var player = hits[i].GetComponentInParent<PlayerHealth>();
-            if (player == null || !damagedPlayers.Add(player)) continue;
-            // 반격·무적으로 막힌 타격은 밀어내지 않는다.
-            if (trapDamage.TryDamage(this, player, info, hits[i].ClosestPoint(center)) && !trapDamage.IsReturning && travel > 0f && !player.IsDead) Push(player, frame.up);
+            // Player와 함정 피해를 받는 광차(WaveTrapDamage.TargetOf).
+            var target = WaveTrapDamage.TargetOf(hits[i]);
+            if (target == null || !damagedTargets.Add(target)) continue;
+            // 반격·무적으로 막힌 타격은 밀어내지 않는다. 광차는 레일 위에서만 움직이므로 밀지 않는다(피해만).
+            if (trapDamage.TryDamage(this, target, info, hits[i].ClosestPoint(center)) && target is PlayerHealth player
+                && !trapDamage.IsReturning && travel > 0f && !player.IsDead) Push(player, frame.up);
         }
     }
 

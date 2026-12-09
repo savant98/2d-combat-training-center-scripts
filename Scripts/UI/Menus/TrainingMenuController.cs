@@ -34,6 +34,11 @@ public class TrainingMenuController : MonoBehaviour
     [SerializeField] private TextMeshProUGUI[] rowCodes = Array.Empty<TextMeshProUGUI>();
     [SerializeField, Tooltip("훈련 목록의 원본입니다. 비우면 Resources/Training/TrainingCatalog를 씁니다.")]
     private TrainingCatalogSO catalog;
+    [SerializeField, Tooltip("이 메뉴가 띄우는 시설의 훈련만 목록에 냅니다(Lobby / 구 로비). 시설마다 진행 사슬도 따로입니다.")]
+    private TrainingFacility facility = TrainingFacility.Lobby;
+    public TrainingFacility Facility => facility;
+    /// <summary>메뉴가 열려 있는가(구 로비 훈련 장치가 키 안내를 숨길 때 읽는다).</summary>
+    public bool IsOpen => isOpen;
 
     // 테스트 훈련(진행 순서에 들지 않는 항목)의 줄 앞에 번호 대신 붙이는 표시.
     private const string TestRowMark = "TEST";
@@ -304,7 +309,7 @@ public class TrainingMenuController : MonoBehaviour
         currentTraining = entry.definition;
         SelectedWaveData = entry.waveData;
         if (menu is TrainingMenu detailMenu)
-            detailMenu.SetRowLabel(1, entry.arrivalByElevator ? "엘리베이터 호출" : "훈련 시작");
+            detailMenu.SetRowLabel(1, entry.facility == TrainingFacility.OldLobby ? "광차 호출" : entry.arrivalByElevator ? "엘리베이터 호출" : "훈련 시작");
         if (detailTitleText != null) detailTitleText.text = entry.Title;
         if (detailDescriptionText != null) SetSummary(detailDescriptionText, entry.summary);
         RefreshUI();
@@ -385,7 +390,7 @@ public class TrainingMenuController : MonoBehaviour
         shownEntries.Clear();
         rowLabels.Clear();
         var data = DataManager.Instance;
-        if (source != null) source.CollectListed(data, shownEntries);
+        if (source != null) source.CollectListed(data, shownEntries, facility);
         if (shownEntries.Count > listMenu.RowCount)
         {
             Debug.LogWarning($"[{name}] 훈련 {shownEntries.Count}개 가운데 목록 줄 {listMenu.RowCount}개만 표시합니다. Prefab의 줄을 늘려야 합니다.", this);

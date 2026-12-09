@@ -105,13 +105,13 @@ public sealed class FencerPatrolAbility : GroundPatrolAbility, IFencerPatrol
     {
         var settings = Settings;
         if (settings == null) return;
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        var target = EnemyTargeting.TargetOf(controller);
         float desired = 0f;
         int face = 0;
-        if (player != null)
+        if (target != null)
         {
             face = FencerMotion.FacePlayer(controller);
-            float distance = Mathf.Abs(player.transform.position.x - transform.position.x);
+            float distance = Mathf.Abs(target.position.x - transform.position.x);
             float holdMin = Mathf.Min(settings.holdMinDistance, settings.holdMaxDistance);
             float holdMax = Mathf.Max(settings.holdMinDistance, settings.holdMaxDistance);
             if (settings.chooseHoldDirection)

@@ -1,11 +1,25 @@
 #if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.SceneManagement;
 
+// Lobby HUD 오른쪽 위의 Editor 전용 테스트 버튼(빌드에는 들어가지 않는다). Lobby에서 조작할 수 있을 때만 보인다.
+// - 테스트 · Stomper 처치 직후: 전투 훈련을 Stomper 처치 직후 상태로 연다.
+// - 테스트 · 관리자 카드키 획득(2026-12-09 사용자 요청): 구 로비로 가는 SECTOR 02 문의 관리자 권한 카드키를 지금 세이브에 기록한다.
+//   카드키 획득 경로는 나중에 정한다(사용자 결정). 이미 가지고 있으면 숨기고, 누른 직후에는 획득 완료를 잠깐 보여 준다.
 public sealed class CombatSecretTestButton : MonoBehaviour
 {
-    private GameObject control;
+    private const float ButtonHeight = 46f, ButtonGap = 8f;
+    private const float KeycardNoticeSeconds = 1.5f;
+    private const string KeycardText = "테스트 · 관리자 카드키 획득";
+    private const string KeycardGrantedText = "관리자 카드키 획득 완료";
+
+    private readonly List<(GameObject control, Func<bool> visible)> controls = new();
+    private TextMeshProUGUI keycardLabel;
+    private float keycardNoticeUntil = -1f;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Register()
@@ -33,7 +47,15 @@ public sealed class CombatSecretTestButton : MonoBehaviour
 
     private void Build(RectTransform canvas)
     {
-        control = new GameObject("StomperClearedTestButton",
+        AddButton(canvas, "StomperClearedTestButton", "테스트 · Stomper 처치 직후", 0, Preview, CanPreview);
+        keycardLabel = AddButton(canvas, "AdminKeycardTestButton", KeycardText, 1, GrantKeycard,
+            () => CanPreview() && (!OldLobbyFlags.HasAdminKeycard || keycardNoticeUntil >= 0f));
+    }
+
+    // 오른쪽 위에서 row번째 줄에 버튼을 만든다. 처음에는 꺼 두고 Update가 보일 조건에 맞춰 켠다.
+    private TextMeshProUGUI AddButton(RectTransform canvas, string name, string text, int row, UnityAction onClick, Func<bool> visible)
+    {
+        var control = new GameObject(name,
             typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
         control.layer = canvas.gameObject.layer;
         control.SetActive(false);
@@ -42,8 +64,8 @@ public sealed class CombatSecretTestButton : MonoBehaviour
         var fade = canvas.Find("FadePanel");
         if (fade != null) rect.SetSiblingIndex(fade.GetSiblingIndex());
         rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
-        rect.anchoredPosition = new Vector2(-24f, -24f);
-        rect.sizeDelta = new Vector2(318f, 46f);
+        rect.anchoredPosition = new Vector2(-24f, -24f - row * (ButtonHeight + ButtonGap));
+        rect.sizeDelta = new Vector2(318f, ButtonHeight);
 
         var background = control.GetComponent<UnityEngine.UI.Image>();
         background.color = TrainingBoardStyle.SlotFill;
@@ -54,11 +76,11 @@ public sealed class CombatSecretTestButton : MonoBehaviour
         colors.highlightedColor = TrainingBoardStyle.LineBright;
         colors.pressedColor = TrainingBoardStyle.Line;
         button.colors = colors;
-        button.onClick.AddListener(Preview);
+        button.onClick.AddListener(onClick);
 
-        var text = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-        text.layer = control.layer;
-        var label = text.GetComponent<TextMeshProUGUI>();
+        var labelObject = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+        labelObject.layer = control.layer;
+        var label = labelObject.GetComponent<TextMeshProUGUI>();
         label.rectTransform.SetParent(rect, false);
         label.rectTransform.anchorMin = Vector2.zero;
         label.rectTransform.anchorMax = Vector2.one;
@@ -66,17 +88,29 @@ public sealed class CombatSecretTestButton : MonoBehaviour
         label.rectTransform.offsetMax = new Vector2(-12f, 0f);
         var prefab = Resources.Load<GameObject>(DungeonFieldTerminal.ResourcePath);
         if (prefab != null) label.font = prefab.GetComponent<DungeonFieldTerminal>()?.TitleText?.font;
-        label.text = DungeonUiText.Static("테스트 · Stomper 처치 직후");
+        label.text = DungeonUiText.Static(text);
         label.alignment = TextAlignmentOptions.Center;
         label.fontSize = 20f;
         label.color = TrainingBoardStyle.LineBright;
         label.raycastTarget = false;
+
+        controls.Add((control, visible));
+        return label;
     }
 
     private void Update()
     {
-        bool visible = CanPreview();
-        if (control.activeSelf != visible) control.SetActive(visible);
+        // 획득 완료 알림이 끝나면 원래 문구로 돌린다(Tools/OldLobby 메뉴로 회수하면 다시 누를 수 있다).
+        if (keycardNoticeUntil >= 0f && Time.unscaledTime >= keycardNoticeUntil)
+        {
+            keycardNoticeUntil = -1f;
+            keycardLabel.text = DungeonUiText.Static(KeycardText);
+        }
+        foreach (var (control, visible) in controls)
+        {
+            bool show = visible();
+            if (control.activeSelf != show) control.SetActive(show);
+        }
     }
 
     private static bool CanPreview()
@@ -109,6 +143,16 @@ public sealed class CombatSecretTestButton : MonoBehaviour
             waveData = wave,
             transitionEffect = ScriptableObject.CreateInstance<CombatSecretTestTransitionSO>(),
         });
+    }
+
+    // 지금 세이브에 관리자 카드키 기록을 남기고 바로 저장한다(OldLobbyFlags.DebugSet — Tools/OldLobby 메뉴와 같은 경로).
+    private void GrantKeycard()
+    {
+        if (!CanPreview() || OldLobbyFlags.HasAdminKeycard) return;
+        Debug.Log("[구 로비 테스트] " + OldLobbyFlags.DebugSet(OldLobbyFlags.AdminKeycard, true));
+        if (!OldLobbyFlags.Has(OldLobbyFlags.AdminKeycard)) return;
+        keycardNoticeUntil = Time.unscaledTime + KeycardNoticeSeconds;
+        keycardLabel.text = DungeonUiText.Static(KeycardGrantedText);
     }
 }
 #endif

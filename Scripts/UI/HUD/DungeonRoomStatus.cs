@@ -47,6 +47,8 @@ using UnityEngine.UI;
 ///   · 연구소 3차(2026-12-01, DESIGN_V3 §6): 원본이 <see cref="IDungeonRemoteDefenseSource"/>도 구현하면(DungeonManager) 원격 조종 화면
 ///     (<see cref="DungeonRemoteControlView"/> — Resources/UI/DungeonRemoteControl, 암전 바로 앞 자리)을 한 번 만들어 연결한다(DungeonManager 추가 작업 없음).
 ///     이 띠가 지워질 때 함께 지운다. 원격 조종 화면이 열린 동안 던전 HUD는 숨지만(DungeonHudGate.RemoteViewOpen) 서버 경보 띠는 계속 보인다.
+/// - 폐광(2026-12-08 광차 P2 3단계): 원본이 선택 인터페이스 <see cref="IDungeonMineSource"/>도 구현하면(DungeonManager) 자식 부품
+///   <see cref="DungeonMinePanel"/>(MinePanel — 서버 판 자리의 광차 판)에 넘긴다. 보임·보스 바 이동 규칙은 서버 판과 같고, 화물 목표가 없으면 숨는다.
 /// Prefab은 tools/Unity/DungeonRoomStatusSetup.cs가 만든다.
 /// </summary>
 [DisallowMultipleComponent]
@@ -91,6 +93,8 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
     [SerializeField] private DungeonServerPanel serverPanel;
     [Tooltip("연구소 서버 경보 띠(위 가운데 띠 아래 — 비어 있으면 없음)")]
     [SerializeField] private DungeonServerAlert serverAlert;
+    [Tooltip("폐광 광차 판(미니맵 아래 서버 판 자리 — 원본이 IDungeonMineSource일 때만, 비어 있으면 없음)")]
+    [SerializeField] private DungeonMinePanel minePanel;
 
     [Header("Labels (정적 글꼴 — 영문 대문자·숫자만)")]
     [SerializeField] private string hostileLabel = "HOSTILES";
@@ -157,6 +161,7 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
     private IDungeonThreatSource threatSource;
     private IDungeonObjectiveGate gateSource;
     private IDungeonServerSource serverSource;
+    private IDungeonMineSource mineSource;
     // 연구소 3차: 원격 조종 화면(원본이 IDungeonRemoteDefenseSource일 때 한 번 만든다 — 이 띠가 지워질 때 함께 지운다)
     private DungeonRemoteControlView remoteView;
     private bool initialized;
@@ -208,6 +213,9 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
     public IDungeonServerSource ServerSource => serverSource;
     public DungeonServerPanel ServerPanel => serverPanel;
     public DungeonServerAlert ServerAlert => serverAlert;
+    /// <summary>폐광: 광차 원본(IDungeonMineSource, 없으면 null)·광차 판 부품(없으면 null).</summary>
+    public IDungeonMineSource MineSource => mineSource;
+    public DungeonMinePanel MinePanel => minePanel;
     /// <summary>연구소 3차: 이 띠가 만든 원격 조종 화면(없으면 null).</summary>
     public DungeonRemoteControlView RemoteView => remoteView;
     public DungeonStatusPlateGraphic Plate => plate;
@@ -271,6 +279,7 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         if (threatRise != null) threatRise.EnsureInit();
         if (serverPanel != null) serverPanel.EnsureInit();
         if (serverAlert != null) serverAlert.EnsureInit();
+        if (minePanel != null) minePanel.EnsureInit();
         bandAlpha = 0f;
         Apply();
     }
@@ -316,6 +325,8 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         }
         // 연구소: 서버 방어 원본(선택 인터페이스) — 서버 상태 판·경보 부품이 스스로 구독한다.
         if (combatSource is IDungeonServerSource server) BindServer(server);
+        // 폐광: 화물 운송 원본(선택 인터페이스) — 광차 판이 매 프레임 값을 읽는다.
+        if (combatSource is IDungeonMineSource mine) BindMine(mine);
         // 연구소 3차: 원격 방어 원본(선택 인터페이스) — 원격 조종 화면을 한 번 만들어 연결한다(만들 수 없는 장면이면 없음).
         if (combatSource is IDungeonRemoteDefenseSource remote) BindRemote(remote);
         SyncFromSource();
@@ -352,6 +363,22 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         if (serverAlert != null) serverAlert.Unbind();
     }
 
+    /// <summary>폐광: 광차 원본을 광차 판에 연결한다(같은 원본이면 그대로).</summary>
+    public void BindMine(IDungeonMineSource mine)
+    {
+        EnsureInit();
+        if (ReferenceEquals(mineSource, mine)) return;
+        UnbindMine();
+        mineSource = mine;
+        if (mineSource != null && minePanel != null) minePanel.Bind(mineSource);
+    }
+
+    private void UnbindMine()
+    {
+        mineSource = null;
+        if (initialized && minePanel != null) minePanel.Unbind();
+    }
+
     /// <summary>모든 원본(전투·출구·난이도) 연결을 끊는다.</summary>
     public void Unbind()
     {
@@ -370,6 +397,7 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         UnbindThreat();
         UnbindGate();
         UnbindServer();
+        UnbindMine();
         if (remoteView != null) remoteView.Unbind();
         sectorPending = unlocked = false;
         threatPending = exitPending = patrolSeen = false;
@@ -903,6 +931,9 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
                 serverAlert.Advance(deltaTime, alertHud && !halted, paused, shiftNow);
             }
         }
+
+        // 폐광: 광차 판 — 서버 판과 같은 자리·같은 보임 규칙(던전 HUD 판정 && 패배 정지 아님, 보스 바가 보이면 미니맵과 함께 내려간다).
+        if (minePanel != null) minePanel.Advance(deltaTime, DungeonHudGate.ShouldShowDungeonUi(HudGroupOverride) && !halted, boss);
 
         Apply();
     }

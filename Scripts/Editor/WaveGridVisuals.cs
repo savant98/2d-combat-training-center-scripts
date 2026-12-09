@@ -53,6 +53,8 @@ public static class WavePrefabVisuals
         bool crane = DungeonCranePaths.Draw(prefab, origin, zoom, settings, alpha);
         // 통합 4차: 크레인 2종은 격자 Tool 범위(붙기 반경 원)를 Prefab에 두지만, 반경 고리는 위에서 점선으로 이미 그렸다 — 두 번 그리지 않는다.
         if (crane) return true;
+        // 2026-12-08 광차 P2: 폐광 레일 경로·통과 띠, 광차 도크·하역 단말기의 완충기 자리(DungeonMineRailPaths).
+        if (DungeonMineRailPaths.Draw(prefab, origin, zoom, settings, alpha)) return true;
         if (!IsEnvironmentTool(prefab) || !WaveDevicePreviewCache.TryGetRange(prefab, settings, out var tool) || tool.Shape == WaveEnvironmentTool.RangeShape.None) return crane;
         var rotation = Quaternion.Euler(0, 0, rotationSteps * 90f);
         // 화면 Y축은 아래를 향한다.

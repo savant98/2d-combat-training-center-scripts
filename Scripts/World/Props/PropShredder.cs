@@ -47,7 +47,7 @@ public sealed class PropShredder : MonoBehaviour, IDungeonPropPart, IDungeonProp
     [SerializeField] private SoundOptions grindLoop;
 
     private readonly WaveTrapDamage trapDamage = new WaveTrapDamage();
-    private readonly HashSet<PlayerHealth> damagedPlayers = new HashSet<PlayerHealth>();
+    private readonly HashSet<HealthBase> damagedTargets = new HashSet<HealthBase>();
     private readonly HashSet<EnemyController> shredded = new HashSet<EnemyController>();
     private readonly HazardLoopSound loop = new HazardLoopSound();
     private readonly HazardHalt halt = new HazardHalt();
@@ -253,7 +253,7 @@ public sealed class PropShredder : MonoBehaviour, IDungeonPropPart, IDungeonProp
         int mask = enemyMask.value | (checkPlayer ? playerMask.value : 0);
         int count = PropHazardKit.OverlapBox(motor, center, size, transform.eulerAngles.z, ref hits, mask);
         if (checkPlayer) nextPlayerCheck = Time.time + checkInterval;
-        damagedPlayers.Clear();
+        damagedTargets.Clear();
         shredded.Clear();
         for (int i = 0; i < count; i++)
         {
@@ -264,13 +264,14 @@ public sealed class PropShredder : MonoBehaviour, IDungeonPropPart, IDungeonProp
             if ((layer & playerMask.value) != 0)
             {
                 if (!checkPlayer) continue;
-                var player = hit.GetComponentInParent<PlayerHealth>();
-                if (player == null || !damagedPlayers.Add(player)) continue;
+                // Player와 함정 피해를 받는 광차(WaveTrapDamage.TargetOf). PlayerHits는 Player만 센다.
+                var target = WaveTrapDamage.TargetOf(hit);
+                if (target == null || !damagedTargets.Add(target)) continue;
                 Vector2 point = hit.ClosestPoint(center);
                 var info = new WeaponBaseSO.DamageInfo { damage = activeDamage, damageType = DamageType.Normal, knockbackOrigin = point };
-                if (trapDamage.TryDamage(this, player, info, point, activeDamage, false))
+                if (trapDamage.TryDamage(this, target, info, point, activeDamage, false))
                 {
-                    PlayerHits++;
+                    if (target is PlayerHealth) PlayerHits++;
                     PropHazardKit.PlayFeedback(hitFeedback, point);
                     if (body != null) body.EmitContact(point, transform.up, .25f, 1f);
                 }
@@ -289,7 +290,8 @@ public sealed class PropShredder : MonoBehaviour, IDungeonPropPart, IDungeonProp
         }
     }
 
-    private static bool CanShred(EnemyController enemy)
+    /// <summary>분쇄 장치(분쇄 투입구·폐광 분쇄기 바닥)가 이 적을 갈 수 있는지 — 이미 쓰러진 적·보스로 나온 적·Prop 표적·등장 중인 적은 뺀다.</summary>
+    internal static bool CanShred(EnemyController enemy)
     {
         var health = enemy.Health;
         if (health == null || health.currentHP <= 0f) return false;
@@ -306,6 +308,16 @@ public sealed class PropShredder : MonoBehaviour, IDungeonPropPart, IDungeonProp
         LastShredded = enemy;
         PropHazardKit.PlayFeedback(enemyFeedback, point);
         if (body != null) body.EmitShred(point, transform.up, 1f);
+        ShredEnemy(enemy);
+    }
+
+    /// <summary>
+    /// 적을 갈아 없앤다(분쇄 투입구·폐광 분쇄기 바닥 공통). 피해로 쓰러뜨린 것이 아니므로 체력·훈련 기록은 건드리지 않고
+    /// Wave·던전이 걸어 둔 사망 처리(OnDeath)만 부른 뒤, 그 처리가 풀로 돌려보내지 않았으면 EnemyPool.Despawn한다.
+    /// </summary>
+    internal static void ShredEnemy(EnemyController enemy)
+    {
+        if (enemy == null) return;
         var health = enemy.Health;
         if (health != null && health.OnDeath != null) health.OnDeath.Invoke();
         // 걸어 둔 처리가 없거나 그 처리가 풀로 돌려보내지 않은 적은 여기서 돌려보낸다.

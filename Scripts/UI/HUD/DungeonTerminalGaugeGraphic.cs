@@ -72,6 +72,8 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         RaiderPips = 29,
         /// <summary>2026-12-04: 확보 완료(고리 + 흰 체크).</summary>
         IconSecured = 30,
+        /// <summary>2026-12-08 폐광: 광차(옅은 채움 사다리꼴 차체 + 외곽 + 가운데 띠 + 흰 축 바퀴 둘) — HUD 광차 줄.</summary>
+        IconMineCart = 31,
     }
 
     /// <summary>ActionButton 색상 톤(0 청록·1 앰버·2 경고 빨강).</summary>
@@ -212,6 +214,7 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
     public bool ConduitOpen => conduitOpen;
     public int PipTotal => pipTotal;
     public int PipFilled => pipFilled;
+    public Color32 PipColor => pipColor;
     public int FlashQuads => flashQuads;
     public bool ButtonEnabled => buttonEnabled;
     public bool ButtonHover => buttonHover;
@@ -669,6 +672,7 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
             case Part.RingTimer: WriteRingTimer(vh, r); break;
             case Part.RaiderPips: WriteRaiderPips(vh, r); break;
             case Part.IconSecured: WriteIconSecured(vh, r); break;
+            case Part.IconMineCart: WriteIconMineCart(vh, r); break;
         }
         lastVertexCount = vh.currentVertCount;
     }
@@ -1383,6 +1387,30 @@ public sealed class DungeonTerminalGaugeGraphic : MaskableGraphic
         Vector2 a = c + new Vector2(-rad * .45f, rad * .02f), b = c + new Vector2(-rad * .12f, -rad * .32f), d = c + new Vector2(rad * .48f, rad * .34f);
         Draw.Line(vh, a, b, w, Frame);
         Draw.Line(vh, b, d, w, Frame);
+    }
+
+    // 2026-12-08 폐광 광차 아이콘(사각형 안 — 폭은 높이의 1.2배까지 넓게 쓴다): 위가 넓은 사다리꼴 차체(옅은 채움 + 외곽) + 가운데 보강 띠 + 바퀴 둘(흰 축).
+    private void WriteIconMineCart(VertexHelper vh, Rect r)
+    {
+        var c = r.center;
+        float half = Mathf.Min(r.height * .5f, r.width * .5f / 1.2f);
+        if (half < 3f) return;
+        float line = Mathf.Max(1.3f, half * .15f);
+        float wheel = half * .27f;
+        float top = c.y + half * .62f, bottom = c.y - half * .34f;
+        float wideHalf = half * 1.16f, narrowHalf = half * .8f;
+        Vector2 bl = new Vector2(c.x - narrowHalf, bottom), br = new Vector2(c.x + narrowHalf, bottom);
+        Vector2 tr = new Vector2(c.x + wideHalf, top), tl = new Vector2(c.x - wideHalf, top);
+        Color32 fill = iconColor; fill.a = 45;
+        Draw.Quad(vh, bl, br, tr, tl, fill);
+        Draw.QuadOutline(vh, bl, br, tr, tl, line, iconColor);
+        float bandY = Mathf.Lerp(bottom, top, .52f), bandHalf = Mathf.Lerp(narrowHalf, wideHalf, .52f) - line * 1.6f;
+        Draw.Line(vh, new Vector2(c.x - bandHalf, bandY), new Vector2(c.x + bandHalf, bandY), line * .8f, iconColor);
+        float wheelY = bottom - wheel * .5f, wheelX = narrowHalf * .58f;
+        Disc(vh, new Vector2(c.x - wheelX, wheelY), wheel, iconColor);
+        Disc(vh, new Vector2(c.x + wheelX, wheelY), wheel, iconColor);
+        Disc(vh, new Vector2(c.x - wheelX, wheelY), wheel * .42f, Frame);
+        Disc(vh, new Vector2(c.x + wheelX, wheelY), wheel * .42f, Frame);
     }
 
     // 고리 띠(가운데 c, 바깥 반지름 rad, 두께 t): startDeg부터 sweepDeg만큼(음수 = 시계 방향), 7.5°마다 한 조각.

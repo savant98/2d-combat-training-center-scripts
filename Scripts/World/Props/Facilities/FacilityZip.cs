@@ -78,12 +78,37 @@ public sealed class FacilityZip : MonoBehaviour
     /// <summary>실행 개체(없으면 null — 첫 대상이 등록될 때 만든다).</summary>
     public static FacilityZip Runner => runner;
 
+    // 구조 창(2026-12-09 폐광 2차 재설계, 사용자 결정 '추락 = 피해 + 위로 튕김, 튕긴 동안 근처 크레인·광차에 붙을 수 있게 붙기 반경 확장'):
+    // 분쇄기 바닥이 튕겨 올린 Player는 정해진 시간 동안 모든 붙기 대상의 반경이 scale배가 된다(대상 고르기·확정·표시가 같은 반경을 쓴다).
+    private static PlayerController reachPlayer;
+    private static float reachScale = 1f, reachUntil = -1f;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
     {
         anchors.Clear();
         runner = null;
+        reachPlayer = null;
+        reachScale = 1f;
+        reachUntil = -1f;
     }
+
+    /// <summary>player의 붙기 반경을 duration초 동안 scale배(1 이상)로 넓힌다(구조 창 — 다시 부르면 새로 시작한다).</summary>
+    public static void BoostReach(PlayerController player, float scale, float duration)
+    {
+        if (player == null) return;
+        reachPlayer = player;
+        reachScale = Mathf.Max(1f, scale);
+        reachUntil = Time.time + Mathf.Max(0f, duration);
+    }
+
+    /// <summary>player의 지금 붙기 반경 배율(구조 창이 아니면 1).</summary>
+    public static float ReachScale(PlayerController player)
+        => player != null && player == reachPlayer && Time.time < reachUntil ? reachScale : 1f;
+
+    /// <summary>구조 창(넓힌 붙기 반경)이 남은 시간(초, 검사용 — 아니면 0).</summary>
+    public static float ReachTimeLeft(PlayerController player)
+        => player != null && player == reachPlayer ? Mathf.Max(0f, reachUntil - Time.time) : 0f;
 
     public static void Register(IZipAnchor anchor)
     {
@@ -449,6 +474,7 @@ public sealed class FacilityZip : MonoBehaviour
         // 6차 T2: 이번 ↑를 받을 상호작용 지점이 있거나(키 안내가 그 지점에 뜬다) 시설이 작동 중(수리·레버 당김)이면 크레인 직선·키 안내를 숨긴다.
         if (FacilityInteractArbiter.Preferred(p) != null || FacilityInteractArbiter.IsBusy) return false;
         if (!FacilityAccess.CombatAllows) return false;
+        if (RideLocked(p)) return false;
         return !OtherHold(p);
     }
 
@@ -472,10 +498,14 @@ public sealed class FacilityZip : MonoBehaviour
         if (FacilityInteractArbiter.IsBusy) { reason = "시설 작동 중"; return true; }
         if (!FacilityAccess.CombatAllows) { reason = "진행 정지·조건 충족"; return true; }
         if (OtherHold(p)) { reason = "다른 구속"; return true; }
+        if (RideLocked(p)) { reason = "탑승 중 노선 선택"; return true; }
         if (zipping) { reason = "붙는 중"; return true; }
         if (Time.time < regrabAt) { reason = "재붙기 대기"; return true; }
         return false;
     }
+
+    // 광차처럼 탑승 중 ↑/↓를 다른 뜻(노선 선택)으로 쓰는 대상에 매달려 있으면 붙기 연쇄를 막는다(IZipRideLock).
+    private static bool RideLocked(PlayerController p) => HangingOn(p) is IZipRideLock rideLock && rideLock.BlocksChainZip;
 
     // 크레인 탑승·붙기 보호가 아닌 다른 구속(관 통과·Wave 준비 상자 등)에 걸려 있는지.
     private bool OtherHold(PlayerController p)
@@ -496,7 +526,7 @@ public sealed class FacilityZip : MonoBehaviour
         Rect body = FacilityAccess.BodyRect(p);
         Vector2 goal = anchor.ZipFeet + Vector2.up * (body.height * .5f);
         float distance = Vector2.Distance(goal, body.center);
-        if (distance > anchor.ZipRadius) return false;
+        if (distance > anchor.ZipRadius * ReachScale(p)) return false;
         return Sight(p, body, anchor, fresh);
     }
 
@@ -543,6 +573,7 @@ public sealed class FacilityZip : MonoBehaviour
         float halfHeight = body.height * .5f;
         bool directed = aim.sqrMagnitude > .01f;
         Vector2 direction = directed ? aim.normalized : Vector2.zero;
+        float reach = ReachScale(p);
         IZipAnchor best = null;
         float bestScore = float.MaxValue;
         for (int i = 0; i < anchors.Count; i++)
@@ -554,7 +585,7 @@ public sealed class FacilityZip : MonoBehaviour
             Vector2 goal = anchor.ZipFeet + Vector2.up * halfHeight;
             Vector2 delta = goal - center;
             float distance = delta.magnitude;
-            if (distance > anchor.ZipRadius) continue;
+            if (distance > anchor.ZipRadius * reach) continue;
             float score = distance;
             if (directed && distance > 1e-4f)
             {

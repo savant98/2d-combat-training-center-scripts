@@ -25,6 +25,11 @@ public sealed class DungeonPassageContext
     public Func<IDungeonPassagePoint> Arrival;
     /// <summary>텔레포트 시설로 옮기는 이동인지.</summary>
     public bool IsTeleport;
+    /// <summary>
+    /// 연출이 SwapRoom을 부르기 전에 이동을 거뒀다(연출이 채운다 — 2026-12-08 광차 방 넘기기: 광차가 터널 앞에서 부서지거나 다른 갈래로 빠짐).
+    /// DungeonManager는 대체 이동(즉시 교체·순간이동) 없이 지금 방에 그대로 남긴다.
+    /// </summary>
+    public bool Cancelled;
 }
 
 /// <summary>

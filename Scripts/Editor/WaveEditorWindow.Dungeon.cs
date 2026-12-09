@@ -193,6 +193,14 @@ public partial class WaveEditorWindow
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("passage"), new GUIContent("방 이동 연출", "비우면 던전 공통 규칙(DungeonRules)의 기본 연출(관 통과)을 씁니다."));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("blackoutOnDoorArrival"), new GUIContent("도착 문 전환 암전"));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("theme"), new GUIContent("테마 (Prop 교체표)", "비우면 템플릿에 놓인 Prop을 그대로 씁니다."));
+            // 폐광(2026-12-08 습격형 방·12-09 2차 재설계 R3 화면 어둠): 실행 설정을 격자 Tool에서 바로 고친다.
+            EditorGUILayout.PropertyField(settings.FindPropertyRelative("raidRooms"), new GUIContent("습격형 방(잠그지 않음)",
+                "켜면 전투 방 출입구를 잠그지 않습니다. 적은 습격대로 나와 Player와 광차를 함께 노리고, 클리어 전에도 지나갈 수 있으며 다시 들어오면 새로 습격합니다(폐광 던전)."));
+            EditorGUILayout.PropertyField(settings.FindPropertyRelative("darkness"), new GUIContent("화면 어둠 프로필",
+                "이 던전 Wave 동안 쓸 어둠(Assets/Data/Darkness — 예: MineDarkness). Player 주위만 원형으로 밝고, 전등·광차·조명탄 같은 어둠 광원이 주변을 비춥니다. 비우면 어둠 없음."));
+            // 폐광 2차 R4c(12-09): 광차를 탄 채 방을 넘길 때의 연출(폐광 갱도 화면). 걸어서 지나가는 연출은 위의 '방 이동 연출'.
+            EditorGUILayout.PropertyField(settings.FindPropertyRelative("cartPassage"), new GUIContent("광차 방 넘기기 연출",
+                "광차를 탄 채 열린 출입구로 방을 넘길 때의 연출입니다(예: Assets/Data/Dungeon/Passages/MineCartPassage — 폐광 갱도 화면). 비우면 기본 터널 연출(관 속 화면)."));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("seed"), new GUIContent("고정 시드", "0이면 입장할 때마다 새 구조를 만듭니다. 0이 아니면 이 값으로 고정합니다(검증·시연용)."));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("secretEvent"), new GUIContent("비밀 이벤트"));
             DungeonGenerationRules(settings);
@@ -1307,6 +1315,7 @@ public partial class WaveEditorWindow
     private void DungeonDrawMapLayerGhosts()
     {
         DungeonCranePathPickInput();
+        DungeonMineRailPickInput();
         if (Event.current.type != EventType.Repaint || !(data is DungeonRoomTemplateSO) || waveIndex < 1 || data.waves == null || data.waves.Length == 0) return;
         var map = data.waves[0].spawnObjects;
         if (map == null || map.Length == 0) return;

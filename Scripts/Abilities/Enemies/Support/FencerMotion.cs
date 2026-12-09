@@ -1,16 +1,17 @@
 using UnityEngine;
 
 // Fencer 패턴들이 함께 쓰는 이동 판단 도우미. 이동은 controller.Velocity만 바꾸고, 지형 질의는 모두 기존 모터(RaycastMotor2D)를 쓴다.
+// '플레이어'는 적이 노리는 대상이다(EnemyTargeting.TargetOf — 기본 Player, 습격 적은 재정의된 서버 코어·광차 조준점).
 public static class FencerMotion
 {
     /// <summary>플레이어 쪽을 바라보고 그 방향(+1 오른쪽, -1 왼쪽)을 돌려준다. 플레이어가 없거나 바로 위·아래면 지금 방향을 유지한다.</summary>
     public static int FacePlayer(EnemyController controller)
     {
         int direction = controller.Facing >= 0 ? 1 : -1;
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        if (player != null)
+        var target = EnemyTargeting.TargetOf(controller);
+        if (target != null)
         {
-            float dx = player.transform.position.x - controller.transform.position.x;
+            float dx = target.position.x - controller.transform.position.x;
             if (Mathf.Abs(dx) > .01f) direction = dx > 0f ? 1 : -1;
         }
         controller.FacingUpdate(direction);
@@ -20,15 +21,15 @@ public static class FencerMotion
     /// <summary>플레이어까지의 수평 거리(칸). 플레이어가 없으면 무한대.</summary>
     public static float PlayerDistanceX(EnemyController controller)
     {
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        return player != null ? Mathf.Abs(player.transform.position.x - controller.transform.position.x) : float.PositiveInfinity;
+        var target = EnemyTargeting.TargetOf(controller);
+        return target != null ? Mathf.Abs(target.position.x - controller.transform.position.x) : float.PositiveInfinity;
     }
 
     /// <summary>플레이어 x − 적 x(칸, 부호 있음). 플레이어가 없으면 NaN.</summary>
     public static float PlayerOffsetX(EnemyController controller)
     {
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        return player != null ? player.transform.position.x - controller.transform.position.x : float.NaN;
+        var target = EnemyTargeting.TargetOf(controller);
+        return target != null ? target.position.x - controller.transform.position.x : float.NaN;
     }
 
     /// <summary>

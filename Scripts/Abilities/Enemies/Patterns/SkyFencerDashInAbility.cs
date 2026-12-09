@@ -65,7 +65,7 @@ public sealed class SkyFencerDashInAbility : AiAbility, IFencerApproach
         Traveled = 0f;
         stall = 0f;
         Vector2 path = Vector2.zero;
-        if (SkyFencerFlight.TryGetPlayer(out Vector2 player))
+        if (SkyFencerFlight.TryGetPlayer(controller, out Vector2 player))
         {
             path = player + new Vector2(-face * settings.stopDistance, settings.approachHeight) - (Vector2)transform.position;
             // 플레이어 쪽으로만 다가간다(이미 가까우면 높이만 맞춘다).

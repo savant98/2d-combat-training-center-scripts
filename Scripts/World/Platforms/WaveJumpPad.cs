@@ -160,7 +160,16 @@ public sealed class WaveJumpPad : WaveEnvironmentDevice
         {
             if (hits[i] == null) continue;
             var player = hits[i].GetComponentInParent<PlayerController>();
-            if (player == null || !CanLaunch(player, hits[i])) continue;
+            if (player == null)
+            {
+                // 2026-12-08 광차: 레일을 달리는 광차(피격 상자가 Player 층)도 차체 가운데가 발판 위를 지날 때 같은 높이로 쏜다. 위로 쏘는 발판만.
+                var cart = hits[i].GetComponentInParent<MineCart>();
+                if (cart == null || transform.up.y < .5f || !cart.CanLaunchFrom(center, Mathf.Max(.6f, size.x * .5f + .2f))) continue;
+                cart.Launch(NormalHeight * currentMultiplier);
+                LaunchEffects();
+                return;
+            }
+            if (!CanLaunch(player, hits[i])) continue;
             Launch(player);
             return;
         }
@@ -213,6 +222,12 @@ public sealed class WaveJumpPad : WaveEnvironmentDevice
             abilities.JumpAbility.currentJumpCount = Mathf.Max(abilities.JumpAbility.currentJumpCount, Mathf.Max(0, total - 1));
         }
 
+        LaunchEffects();
+    }
+
+    // 발판이 튀어 오르는 시각·재장전·발사 수·효과(Player와 광차 발사가 같이 쓴다).
+    private void LaunchEffects()
+    {
         launchedAt = Time.time;
         nextLaunchTime = Time.time + rearmTime;
         LaunchCount++;

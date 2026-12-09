@@ -80,7 +80,7 @@ public sealed class SkyFencerStalkAbility : FlyingAbility
 
     private void Hold()
     {
-        if (!SkyFencerFlight.TryGetPlayer(out Vector2 player))
+        if (!SkyFencerFlight.TryGetPlayer(controller, out Vector2 player))
         {
             Hover();
             return;

@@ -63,6 +63,12 @@ public abstract class DungeonObjectiveSO : ScriptableObject
     /// <summary>진행 번호 index(0부터)의 목표에 세울 실물 Prefab(IDungeonObjectivePoint를 가진 Prop).</summary>
     public abstract GameObject PrefabFor(int index);
 
+    /// <summary>
+    /// 실물을 슬롯 표식 루트(4×6 차지 칸 가운데)에서 얼마나 옮겨 세울지(방 로컬 칸). 기본 0 = 슬롯과 같은 크기의 실물(대형 배전반 레버).
+    /// 슬롯보다 낮은 실물은 바닥에 서도록 내린다(2026-12-09 P4 — 화물 도크 4×3, MineCargoObjectiveSO).
+    /// </summary>
+    public virtual Vector2 SpawnOffsetFor(int index) => Vector2.zero;
+
     /// <summary>배치한 수(placed) 중 클리어에 필요한 수. 기본은 전부.</summary>
     public virtual int RequiredCount(int placed) => placed;
 }

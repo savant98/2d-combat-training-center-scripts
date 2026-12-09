@@ -93,7 +93,7 @@ public sealed class HeavyFencerShockwave
     /// <summary>
     /// 이번 고정 틱에 두 파면이 지나간 구간을 판정한다(struck에 이미 있는 Player는 다시 맞히지 않는다). 두 파면이 다 가면 멈춘다.
     /// </summary>
-    public void Step(EnemyController controller, LayerMask playerLayer, float damage, HashSet<PlayerHealth> struck)
+    public void Step(EnemyController controller, LayerMask playerLayer, float damage, HashSet<HealthBase> struck)
     {
         if (!active) return;
         float elapsed = Time.time - launchedAt;
@@ -110,7 +110,7 @@ public sealed class HeavyFencerShockwave
         if (forward >= forwardLimit - 1e-4f && back >= backLimit - 1e-4f) active = false;
     }
 
-    private void Hit(EnemyController controller, float fromX, float toX, LayerMask layer, float damage, HashSet<PlayerHealth> struck)
+    private void Hit(EnemyController controller, float fromX, float toX, LayerMask layer, float damage, HashSet<HealthBase> struck)
     {
         float width = Mathf.Abs(toX - fromX);
         if (width < 1e-4f) return;
@@ -119,9 +119,9 @@ public sealed class HeavyFencerShockwave
         int count = controller.Motor.OverlapAttackBox(center, new Vector2(width + .3f, height), 0f, hits, layer);
         for (int i = 0; i < count; i++)
         {
-            var health = hits[i] != null ? hits[i].GetComponentInParent<PlayerHealth>() : null;
+            var health = EnemyAttackTargets.Of(hits[i]);
             if (health == null || !struck.Add(health)) continue;
-            controller.RequestTouchDamage(health, damage, false);
+            EnemyAttackTargets.Strike(controller, health, damage);
             Hits++;
         }
     }

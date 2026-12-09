@@ -34,7 +34,7 @@ public sealed class FencerSlashComboAbility : AiAbility
 
     private FencerSlashComboDataSO settings;
     private FencerComboRunner combo;
-    private readonly HashSet<PlayerHealth> struck1 = new(), struck2 = new();
+    private readonly HashSet<HealthBase> struck1 = new(), struck2 = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
     private int face;
@@ -229,7 +229,7 @@ public sealed class FencerSlashComboAbility : AiAbility
     protected override bool CanFinishExecute(float elapsed) => elapsed >= Mathf.Max(data.executeTime, CutsEnd);
 
     // 베기 끝 자세까지 남은 구간을 판정하고 칼을 끝 자세(몸은 내민 자리)에 둔다.
-    private void FinishCut(Pose end, float lean, float damage, HashSet<PlayerHealth> struck)
+    private void FinishCut(Pose end, float lean, float damage, HashSet<HealthBase> struck)
     {
         Apply(end);
         rig.BodyOffset = settings.lungeOffset;
@@ -279,7 +279,7 @@ public sealed class FencerSlashComboAbility : AiAbility
 
     // 지난 판정 이후의 자세 변화를 나눠, 각 자세에서 보이는 칼날(투영한 길이 기준 hitInner~hitReach)을 한 상자로 덮는다.
     // 투영 각도는 칼이 화면 안쪽·바깥쪽으로 누울 때 면 각도보다 빨리 돌므로 면 각도 변화의 1.5배로 나눈다.
-    private void Sweep(Pose from, Pose to, float damage, HashSet<PlayerHealth> struck)
+    private void Sweep(Pose from, Pose to, float damage, HashSet<HealthBase> struck)
     {
         if (controller.Motor == null || !controller.CanDealContactDamage || damage <= 0f) return;
         float span = Mathf.Max(Mathf.Abs(to.swing - from.swing) * 1.5f, Mathf.Max(Mathf.Abs(to.arm - from.arm), Mathf.Abs(to.tilt - from.tilt)));
@@ -298,8 +298,8 @@ public sealed class FencerSlashComboAbility : AiAbility
             int count = controller.Motor.OverlapAttackBox(center, size, boxAngle, hits, playerLayer);
             for (int h = 0; h < count; h++)
             {
-                var health = hits[h] != null ? hits[h].GetComponentInParent<PlayerHealth>() : null;
-                if (health != null && struck.Add(health)) controller.RequestTouchDamage(health, damage, false);
+                var health = EnemyAttackTargets.Of(hits[h]);
+                if (health != null && struck.Add(health)) EnemyAttackTargets.Strike(controller, health, damage);
             }
         }
     }

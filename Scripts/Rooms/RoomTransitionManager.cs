@@ -23,6 +23,9 @@ public class RoomTransitionManager : MonoBehaviour
         if (isTransitioning)
             return;
 
+        // 구 로비 훈련을 마치고 Lobby로 가는 요청은 구 로비(광차 귀환)로 바꾼다. 그 밖의 요청은 그대로다(TrainingHome).
+        request = TrainingHome.Redirect(request);
+
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         var from = RoomManager.Instance != null ? RoomManager.Instance.CurrentRoom : null;
         var to = request.targetRoom;

@@ -173,6 +173,17 @@ public interface IDungeonSpentAnchor
 }
 
 /// <summary>
+/// (선택) 방을 다시 세워도 이어지는 값을 가진 Prop(2026-12-09 폐광 2차 재설계 R3 — 전등의 켬 = 1, 조명탄 발사대의 재충전이 끝나는 시각 등).
+/// DungeonRoomStage가 방을 세운 직후 그 방 기록(DungeonRoomState.propMemory — 방 데이터 props 번호)으로 BindMemory를 부른다.
+/// has = 기록이 있는지, value = 기록값, write = 값이 바뀌면 Prop이 부르는 기록 함수(그 방 기록에 남는다).
+/// 던전 밖(기본 진행 Wave)에서는 부르지 않으므로 Prop은 기록 없이도 동작해야 한다. 풀 반환(OnPropReturning)에서 write를 버린다.
+/// </summary>
+public interface IDungeonPropMemory
+{
+    void BindMemory(bool has, float value, Action<float> write);
+}
+
+/// <summary>
 /// 시설이 던전 진행을 묻고 요청하는 접점(DungeonManager가 구현, BeginFloor부터 EndFloor까지 Current에 있다). 던전 밖이면 Current는 null.
 /// </summary>
 public interface IDungeonFacilityHost

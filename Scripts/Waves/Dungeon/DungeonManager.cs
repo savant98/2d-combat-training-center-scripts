@@ -251,6 +251,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 6차: 컷씬 감독(Wave를 넘는 연출은 거기서 돈다 — 여기는 연결만).
         if (cutscenes == null && !TryGetComponent(out cutscenes)) cutscenes = gameObject.AddComponent<DungeonCutsceneDirector>();
         cutscenes.Bind(this, manager);
+        // 폐광 2차 재설계 R3: 이 실행 사본의 어둠 프로필(첫 Wave 설정)을 미리 건다(DungeonManager.Darkness).
+        SyncDarkness();
         if (waves == null) return;
         waves.WaveIntroStarted += OnWaveIntro;
         waves.WaveStarted += OnWaveStarted;
@@ -262,6 +264,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private void OnEnable()
     {
         if (run != null) DungeonRunState.Enter(this);
+        SyncDarkness();
     }
 
     private void Unsubscribe()
@@ -279,6 +282,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         DungeonRunState.Exit(this);
         ResetSecretGate();
         EndFloor(false);
+        StopDarkness();
     }
 
     private void OnDestroy()
@@ -286,6 +290,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         DungeonRunState.Exit(this);
         ResetSecretGate();
         EndFloor(false);
+        StopDarkness();
+        DestroyMinePassage();
         Unsubscribe();
         if (minimapView != null) { try { minimapView.Unbind(); } catch (Exception e) { Debug.LogException(e); } }
         minimapView = null;
@@ -324,6 +330,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         bool retry = begun;
         ResetSecretGate();
         EndFloor(true);
+        ResetDarknessBoost();
         if (!retry || run == null) return;
         // 재도전: 같은 실행 사본을 새 시드로 다시 만든다(매번 다른 구조). 지형 초기화(ResetMap)는 이미 옛 시작 방으로 돌아갔으므로 새 시작 방으로 바로 바꾼다.
         begun = false;
@@ -415,6 +422,10 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         PushExit(false);
         // 연구소: 서버 코어·격리 해치를 찾아 습격 진행을 시작한다.
         BeginLabFloor(next);
+        // 폐광: 광차 기록을 비우고 시작 방 출입구 레일 포트를 올린다(DungeonManager.Mine).
+        BeginMineFloor();
+        // 폐광 2차 재설계 R3: 이 층 설정의 화면 어둠을 건다(DungeonManager.Darkness).
+        SyncDarkness();
         SyncMap();
         // 현장 단말기를 먼저 만든다: 같은 자리(상황판 바로 뒤)에는 나중에 만든 것이 형제 순서 앞(먼저 그려짐)에 끼므로, 먼저 만든 단말기가 던전 HUD 위에 그려진다.
         EnsureFieldTerminal();
@@ -444,6 +455,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         stage?.Leave(!graceful);
         // 연구소: 서버 홀·습격 적·운반 상태 정리.
         EndLabFloor(graceful);
+        // 폐광: 살아 있는 광차·잔해를 거두고 포트를 내린다.
+        EndMineFloor();
         floor = null;
         currentRoom = -1;
         floorCleared = false;
@@ -477,6 +490,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         clearGate?.Tick(Time.deltaTime);
         // 연구소: 서버 습격 시계는 Player가 어느 방에 있든 흐른다(아래 방 이동 감지의 조건보다 먼저).
         TickLab();
+        // 폐광: 광차 잔해·무인 터널 이동·탑승 광차 방 넘기기(탑승 중에는 구속이라 아래 출입구 감지가 돌지 않는다).
+        TickMine();
         // Stomper 처치 후 Wave 2가 종료된 상태에서도 보스 방 왼쪽 비밀 통로와 잠긴 문 방 이동을 처리한다.
         if (TickBossSecretPassage()) return;
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
@@ -595,6 +610,13 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (serial != floorSerial) yield break;
         // 연출이 스스로 끝난 뒤(예: 패배로 구속이 풀려 흡입 중에 빠져나온 경우)에도 대체 경로로 방을 바꾸지 않는다.
         if (WaveHalted()) { HaltPassage(); yield break; }
+        // 연출이 방을 바꾸기 전에 이동을 거뒀으면(광차가 터널 앞에서 부서짐 등) 대체 경로 없이 지금 방에 남는다.
+        if (!failed && context.Cancelled && !context.Swapped)
+        {
+            passing = false;
+            passageRoutine = null;
+            yield break;
+        }
         if (failed || !context.Completed) FinishPassageDirectly(context, player, request, effect == null);
         passing = false;
         passageRoutine = null;
@@ -658,6 +680,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var door = !teleport && arrival >= 0 && arrival < room.doors.Length ? room.doors[arrival] : null;
         var pad = teleport ? Pad(room, arrival) : null;
         Vector2 roomPoint = door != null ? RecessLocal(door) : pad != null ? PadBodyLocal(pad) : room.entry;
+        // 폐광: 떠나는 방의 광차를 기록하고 거둔다(무대가 아직 떠나는 방일 때).
+        LeaveMineRoom();
         currentRoom = target;
         var state = states[target];
         state.visited = state.discovered = true;
@@ -672,6 +696,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         SetWaveStart(door != null ? StandFeetLocal(door) : pad != null ? PadFeetLocal(pad) : room.entry);
         startMoved = true;
         EnterRoomStage(room, state, roomPoint);
+        // 폐광: 출입구 레일 포트를 올리고 이 방에 기록된 광차를 되살린다.
+        EnterMineRoom();
         WatchSecretWall(room);
         ApplyRoomCamera(room);
         // 출구 문은 '마지막으로 보인 진행'으로 바로 세운다. 새 풀림은 도착한 뒤(AfterArrival) 차례로 재생한다(지연 재생).
@@ -685,6 +711,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private void AfterArrival(int serial)
     {
         if (serial != floorSerial || floor == null || WaveHalted()) return;
+        // 폐광: 이 방에서 기다리던 광차가 잠시 뒤 이어 달린다.
+        MineAfterArrival();
         var room = floor.Room(currentRoom);
         var state = RoomState(currentRoom);
         if (room == null || state == null) return;
@@ -704,11 +732,14 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private IEnumerator RoomFight(DungeonRoomData room, DungeonRoomState state, int serial)
     {
         var rules = Rules;
+        // 2026-12-08 폐광 습격형(settings.raidRooms): 출입구를 잠그지 않는다(파인 칸 대기·잠금음 없음). 구성은 순찰처럼 떠날 때 거두고(IsBypass),
+        // 전멸하면 잠금 전투와 같은 방 클리어로 간다.
+        bool raid = RaidRooms;
         float lockDelay = rules != null ? rules.lockDelay : .25f;
         if (lockDelay > 0f) yield return new WaitForSeconds(lockDelay);
         // Player가 열린 출입구의 파인 칸(잠그면 고체가 켜질 자리)에 서 있으면 빠질 때까지 잠금을 미룬다.
         // 한도가 지나도 Player를 밀어내지 않는다. 그대로 잠그면 그 출입구만 고체·셔터가 Player가 빠질 때까지 열린 채로 기다린다(DungeonDoor).
-        for (float waited = 0f; waited < LockWaitLimit && PlayerInOpenRecess(); waited += Time.deltaTime)
+        for (float waited = 0f; !raid && waited < LockWaitLimit && PlayerInOpenRecess(); waited += Time.deltaTime)
         {
             if (serial != floorSerial || currentRoom != room.Id || state.cleared || WaveHalted()) yield break;
             yield return null;
@@ -729,13 +760,18 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             var wave = room.node != null && room.node.template != null ? room.node.template.EncounterWave(room.node.encounter) : null;
             startDelay += wave != null ? Mathf.Max(0f, wave.startDelay) : 0f;
         }
-        state.locked = true;
-        // 방 전체를 한꺼번에 잠그므로 출입구마다 소리를 내지 않고 Player 위치에서 한 번만 낸다.
-        ActiveStage.SetDoorStates(DoorStateFor, false, true);
-        Play(rules != null ? rules.doorLockFeedback : null, PlayerPoint());
-        SyncMap();
-        NotifyMapChanged();
-        var fight = new DungeonEncounter(waves, items, Origin(), startDelay, terrain != null ? terrain.transform : transform, pacing, false);
+        if (!raid)
+        {
+            state.locked = true;
+            // 방 전체를 한꺼번에 잠그므로 출입구마다 소리를 내지 않고 Player 위치에서 한 번만 낸다.
+            ActiveStage.SetDoorStates(DoorStateFor, false, true);
+            Play(rules != null ? rules.doorLockFeedback : null, PlayerPoint());
+            SyncMap();
+            NotifyMapChanged();
+        }
+        // 폐광 습격형: 잠그지 않으므로 이동 시설(크레인·운반대)은 전투 시작과 함께 켠다(나머지 시설은 클리어 뒤 그대로 — RaidPowered).
+        if (raid && currentRoom == room.Id) StartCoroutine(PowerUpRoom(room.Id, serial, RaidPowered));
+        var fight = new DungeonEncounter(waves, items, Origin(), startDelay, terrain != null ? terrain.transform : transform, pacing, raid);
         encounter = fight;
         int id = room.Id;
         fight.Cleared += () => OnRoomCleared(id, serial, fight);
@@ -853,9 +889,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private bool CountsForThreat(int id, DungeonEncounter fight)
         => floor != null && floor.Dynamic && HasFight(floor.Room(id)) && id != floor.layout.startRoom && fight != null && fight.RequiredSpawned > 0;
 
-    private IEnumerator PowerUpRoom(int id, int serial)
+    private IEnumerator PowerUpRoom(int id, int serial, Func<IDungeonRoomPowered, bool> only = null)
     {
-        var parts = ActiveStage.PoweredParts.ToList();
+        var parts = ActiveStage.PoweredParts.Where(p => only == null || only(p)).ToList();
         if (parts.Count == 0) yield break;
         Vector3 at = PlayerPoint();
         parts.Sort((a, b) =>
@@ -883,12 +919,14 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (serial != floorSerial || WaveHalted()) yield break;
         var state = RoomState(id);
         if (state == null) yield break;
+        // 폐광 습격형 방은 잠그지 않았으므로 해제음을 내지 않는다(봉인이 풀리는 출입구 상태는 그대로 맞춘다).
+        bool wasLocked = state.locked;
         state.locked = false;
         if (currentRoom == id)
         {
             // 방 전체 해제(봉인이 함께 풀리는 출입구 포함)이므로 출입구마다 소리를 내지 않고 Player 위치에서 한 번만 낸다.
             ActiveStage.SetDoorStates(DoorStateFor, false, true);
-            Play(rules != null ? rules.doorUnlockFeedback : null, PlayerPoint());
+            if (wasLocked || !RaidRooms) Play(rules != null ? rules.doorUnlockFeedback : null, PlayerPoint());
         }
         SyncMap();
         NotifyMapChanged();
@@ -1021,24 +1059,38 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     {
         if (point == null || floor == null || !objectives.HasObjective || !CanCompleteObjectives) return false;
         if (point.RoomId != currentRoom || ActiveStage == null || !ActiveStage.Owns(point)) return false;
-        var state = RoomState(currentRoom);
-        int slot = point.Slot, index = point.Index;
+        return CompleteObjectiveAt(currentRoom, point.Slot, point.Index, point);
+    }
+
+    /// <summary>
+    /// 목표 완료 공통 경로: room 방 slot 슬롯(진행 번호 index)이 배정과 맞고 아직 완료하지 않았으면 방 상태와 진행을 기록한다.
+    /// 레버(TryCompleteObjective)는 지금 방 실물 point를 넘기고, 폐광 화물(광차 P2 3단계 — DungeonManager.Mine)은 다른 방(도크 방)을 point 없이 넘긴다.
+    /// point가 없고 그 방이 지금 방이면 세워 둔 실물에 완료 모습을 적용한다. 받아들이면 true.
+    /// </summary>
+    private bool CompleteObjectiveAt(int room, int slot, int index, IDungeonObjectivePoint point)
+    {
+        var state = RoomState(room);
         if (state == null || state.completedObjectives.Contains(slot)) return false;
-        if (objectives.IndexAt(currentRoom, slot) != index || objectives.IsDone(index)) return false;
+        if (objectives.IndexAt(room, slot) != index || objectives.IsDone(index)) return false;
         state.completedObjectives.Add(slot);
-        if (!objectives.TryComplete(currentRoom, slot, index))
+        if (!objectives.TryComplete(room, slot, index))
         {
             state.completedObjectives.Remove(slot);
             return false;
         }
+        if (point == null && room == currentRoom && ActiveStage != null && ActiveStage.ObjectiveFor(slot) is IDungeonObjectivePoint standing)
+        {
+            try { standing.SetCompleted(true, false); }
+            catch (Exception e) { Debug.LogException(e, this); }
+        }
         Raise(DetailChanged);
         RebuildTargets();
         // 6차 T11: 레버 컷씬 — 감독이 시작 방(출구 방)을 잠깐 세워 문이 풀리는 모습을 보이고 지연 재생 기록을 남긴다. 컷씬이 꺼졌거나 시작하지 못하면 4차 그대로.
-        bool revealing = cutscenes != null && cutscenes.TryPlayLeverReveal(point);
+        bool revealing = point != null && cutscenes != null && cutscenes.TryPlayLeverReveal(point);
         // 4차: 마지막 목표로 출구가 열렸으면 해금 알림만 낸다(ExitChanged — 문은 시작 방에 돌아왔을 때 지연 재생). 지금 방이 출구 방이면 바로 재생한다.
         if (!revealing && objectives.ExitUnlocked) PushExit(true);
         // 7차 V5: 레버 대기 방의 레버를 다 당겼으면 방 클리어를 잇는다(컷씬 뒤 또는 빗장 뒤). 던전 조건은 그 방 클리어 처리가 본다(SECTOR CLEAR가 ROOM CLEAR 뒤 — R3).
-        if (state.objectiveHold && !objectives.PendingIn(currentRoom)) ClearGate.Release(revealing);
+        if (room == currentRoom && state.objectiveHold && !objectives.PendingIn(room)) ClearGate.Release(revealing);
         else if (FloorConditionMet()) BeginFloorClear();
         return true;
     }
@@ -1702,6 +1754,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (room == null) return;
         if (!patrol) TrackSecretBoss(room, enemy);
         DungeonEnemyEngagement.Configure(enemy, position, floorSerial, room.Id, patrol, floor != null ? floor.EncounterRules : null);
+        // 폐광: 광차가 있는 방이면 습격 적이 Player와 광차 중에서 대상을 고른다.
+        MineEnemySpawned(enemy);
     }
     // T9(traps6): 방을 클리어한 순간(ROOM CLEAR와 같은 프레임). DungeonRoomStage의 함정 정지(판정 즉시 끔 + from에 가까운 순서 정전 물결)를 부른다.
     private void HaltRoomHazards(int roomId, Vector3 from)
@@ -1865,6 +1919,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
                 orientation = room.node != null && room.node.template != null ? room.node.template.orientation : DungeonRoomOrientation.Mixed,
                 seed = seed,
             };
+            // 폐광 적재 광차 습격(2차 재설계 R5): 화물을 실은 광차가 이 방에 있으면 비행 위주로 짠다(DungeonManager.Mine).
+            ApplyMineEscort(room.Id, request);
             LastComposeRequest = request;
             var list = DungeonEncounterComposer.Compose(request, lastComposeNotes) ?? new List<WaveSpawnInfo>();
             var copy = new List<WaveSpawnInfo>(list.Count);

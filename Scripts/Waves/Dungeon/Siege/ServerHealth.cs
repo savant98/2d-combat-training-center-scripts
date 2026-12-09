@@ -27,6 +27,11 @@ public sealed class ServerHealth : HealthBase
     public IServerDamageSink Sink { get; set; }
     /// <summary>받은 피해 횟수(검사용).</summary>
     public int Hits { get; private set; }
+    /// <summary>
+    /// 환경 함정(가시·톱날·피스톤·증기·낙석·분쇄 구덩이·환경 레이저)이 주는 피해 배율(2026-12-08 광차 P2 3단계).
+    /// 0이면 함정 피해를 받지 않는다(서버 코어 — 기존 그대로). 폐광 광차가 세울 때 넣는다(WaveTrapDamage.TargetOf가 0보다 큰 것만 대상으로 본다).
+    /// </summary>
+    public float TrapDamageScale { get; set; }
 
     public override void TakeDamage(DamageInfo damageInfo, Vector3 hitPosition)
     {
@@ -35,14 +40,16 @@ public sealed class ServerHealth : HealthBase
         Sink.ApplyServerDamage(damageInfo.damage, hitPosition);
     }
 
-    /// <summary>몸통·근접 접촉 피해(같은 source는 ContactInterval마다 한 번).</summary>
-    public void TakeContactDamage(Object source, DamageInfo damageInfo, Vector3 hitPosition)
+    /// <summary>몸통·근접 접촉·함정 피해(같은 source는 ContactInterval마다 한 번). 실제로 피해를 넘겼으면 true.</summary>
+    public bool TakeContactDamage(Object source, DamageInfo damageInfo, Vector3 hitPosition)
     {
         int key = source != null ? source.GetInstanceID() : 0;
         float now = Time.time;
-        if (contactTimes.TryGetValue(key, out float last) && now - last < ContactInterval) return;
+        if (contactTimes.TryGetValue(key, out float last) && now - last < ContactInterval) return false;
         contactTimes[key] = now;
+        int before = Hits;
         TakeDamage(damageInfo, hitPosition);
+        return Hits != before;
     }
 
     /// <summary>세울 때·재사용 때 접촉 기록을 비운다.</summary>
@@ -56,8 +63,26 @@ public sealed class ServerHealth : HealthBase
     protected override void Die() { }
 }
 
-/// <summary>적 공격이 피해를 줄 수 있는 대상(Player 또는 서버). 탄·레이저·접촉 판정이 같이 쓴다.</summary>
+/// <summary>적 공격이 피해를 줄 수 있는 대상(Player 또는 ServerHealth — 서버 코어·폐광 광차). 탄·레이저·접촉·패턴 판정이 같이 쓴다.</summary>
 public static class EnemyAttackTargets
 {
     public static bool Accepts(HealthBase health) => health is PlayerHealth || health is ServerHealth;
+
+    /// <summary>공격 질의에 걸린 Collider의 피해 대상(받지 않는 대상이면 null). 펜서 3종의 칼날·바람·충격파 판정이 쓴다.</summary>
+    public static HealthBase Of(Collider2D hit)
+    {
+        var health = hit != null ? hit.GetComponentInParent<HealthBase>() : null;
+        return health != null && Accepts(health) ? health : null;
+    }
+
+    /// <summary>
+    /// 패턴 공격 피해를 요청한다. Player는 기존 접촉 피해 경로(무적·반격 규칙 그대로),
+    /// ServerHealth(서버 코어·광차)는 같은 적 기준 ServerHealth.ContactInterval마다 한 번 받는다.
+    /// </summary>
+    public static void Strike(EnemyController controller, HealthBase health, float damage)
+    {
+        if (controller == null) return;
+        if (health is PlayerHealth player) controller.RequestTouchDamage(player, damage, false);
+        else if (health is ServerHealth server) controller.RequestTouchDamage(server, damage, false);
+    }
 }

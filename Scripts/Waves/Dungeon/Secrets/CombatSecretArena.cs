@@ -9,7 +9,8 @@ using UnityEngine;
 /// 2) Pioneer 처치 시 보스 HUD를 확실히 닫고 공식 훈련 종료 메시지(StartTrainingCompletePanelEffect)와 전투 시퀀스 종료를 실행한다.
 /// 3) 결투장 오른쪽 벽(x 60..62, y 0..4)을 열어 별도의 대형 승강기 홀(x 63..98, y 0..14)을 만든다.
 /// 4) 승강기 위 천장에는 수직 승강로(x 73..78, y 15..20)를 비우고, 그 위 지붕은 결투장 본체와 같은 높이까지 채워 통로가 지나는 지형이 이어지게 한다.
-/// 5) 우측 끝 통로(x 99..101, y 0..6) 너머로 새로운 훈련 구역 공간(x 102..118, y 0..12)과 봉쇄된 미리보기 장치를 배치한다(비상호작용·진입 불가).
+/// 5) 우측 끝 통로(x 99..101, y 0..6)에 SECTOR 02 카드 리더 문(미리보기 장치 안의 Sector02Door)을 둔다. 관리자 카드키로 열면(2026-12-08)
+///    그 너머 복도(x 102..118, y 0..12) 끝의 통로(OldLobbyPassage)가 구 로비로 이어진다. 열기 전에는 막는 충돌체로 진입할 수 없다.
 /// 6) 홀이 열리면 승강기 자리를 목표 마커로 알리고(던전 출구와 같은 마커), Player가 홀로 들어오면 보스방 쪽 입구를 무너뜨린다(CombatSecretCollapse).
 ///    승강기로 다시 들어오면 입구는 이미 무너져 있고 마커는 켜지 않는다.
 /// </summary>
@@ -43,6 +44,11 @@ public sealed class CombatSecretArena : MonoBehaviour, IDungeonObjectiveTargets
     public Vector2 LiftLocalPosition => new(rightWallX + 16f, 0f);
     public Vector2 RevisitLocalPosition => new(rightWallX + 16f, 0.06f);
     public Vector2 NextWingPreviewLocalPosition => new(rightWallX + 40f, 0f);
+    /// <summary>
+    /// 구 로비에서 돌아왔을 때 Player가 서는 SECTOR 02 복도 자리(문 안쪽, 구 로비로 가는 통로 트리거와 떨어진 곳).
+    /// Player 원점 기준이다(바닥 위 0.75칸 + 여유 0.01 — 바닥에 겹쳐 놓고 모터가 밀어 올리게 하지 않는다).
+    /// </summary>
+    public Vector2 Sector02ArrivalLocal => new(rightWallX + 49.5f, 0.76f);
 
     private CombatSecretEventSO settings;
     private Room room;
@@ -71,6 +77,8 @@ public sealed class CombatSecretArena : MonoBehaviour, IDungeonObjectiveTargets
     public CombatSecretLift ReturnLift => lift;
     public CombatSecretArrivalHatch ArrivalHatch => arrivalHatch;
     public GameObject NextWingPreview => nextWingPreview;
+    /// <summary>SECTOR 02 카드 리더 문(미리보기 장치 안). 장치가 아직 없으면 null.</summary>
+    public Sector02Door Sector02Door => nextWingPreview != null ? nextWingPreview.GetComponentInChildren<Sector02Door>(true) : null;
     public CombatSecretCollapse EntranceCollapse => entranceCollapse;
     public GameObject LiftMarkers => liftMarkers;
     /// <summary>목표 마커가 읽는 승강기 자리. 처치 뒤 홀이 열렸을 때만 있다.</summary>
@@ -86,14 +94,7 @@ public sealed class CombatSecretArena : MonoBehaviour, IDungeonObjectiveTargets
     /// </summary>
     internal void Configure(CombatSecretEventSO asset, Room targetRoom, bool revisit, bool suppressLiftCarSpawn = false)
     {
-        settings = asset;
-        room = targetRoom;
-        waves = targetRoom != null ? targetRoom.WaveManager : null;
-        terrain = GetComponent<WaveCellTerrain>();
-        if (terrain == null && waves != null) terrain = waves.GetComponentInParent<WaveCellTerrain>();
-        if (waves != null) waves.SuppressCompletionPortal = true;
-        ResolveRightWallX();
-        ResolveRock();
+        Bind(asset, targetRoom);
         PlaceArrivalHatch(!revisit);
 
         if (revisit)
@@ -115,6 +116,43 @@ public sealed class CombatSecretArena : MonoBehaviour, IDungeonObjectiveTargets
         {
             waves.OnAllWavesCleared += OpenEscape;
         }
+    }
+
+    /// <summary>
+    /// 구 로비에서 SECTOR 02 통로로 돌아왔을 때(2026-12-08): 승강기 재방문과 같은 구성(보스 없음·입구 무너짐)에 승강기는 케이지가 정박한 채로 세운다
+    /// (돌아온 Player가 그 승강기로 Lobby에 갈 수 있게). 우측 홀은 입장 로딩이 끝난 뒤 PrepareRightRoom·EnsureRightRoomOpened로 열고(지형 준비가 로딩 뒤에 된다),
+    /// Player는 PlacePlayerAtSector02로 SECTOR 02 복도에 세운다. 둘 다 통로 전환(OldLobbyPassageTransitSO)이 화면이 어두운 동안 부른다.
+    /// </summary>
+    internal void ConfigureSector02Return(CombatSecretEventSO asset, Room targetRoom)
+    {
+        Bind(asset, targetRoom);
+        PlaceArrivalHatch(false);
+        pendingAnchorLocal = Sector02ArrivalLocal;
+        pendingOpenRoom = true;
+        PlaceLift(true, false);
+        PlaceNextWingPreview();
+        PlaceEntranceCollapse(true);
+    }
+
+    /// <summary>Player를 SECTOR 02 복도(문 안쪽)에 세우고 방 카메라를 그 자리로 바로 옮긴다.</summary>
+    internal void PlacePlayerAtSector02()
+    {
+        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
+        if (player == null) return;
+        player.ResetPlayerPosition(Origin() + (Vector3)Sector02ArrivalLocal);
+        if (room != null && room.VirtualCamera != null) room.VirtualCamera.PreviousStateIsValid = false;
+    }
+
+    private void Bind(CombatSecretEventSO asset, Room targetRoom)
+    {
+        settings = asset;
+        room = targetRoom;
+        waves = targetRoom != null ? targetRoom.WaveManager : null;
+        terrain = GetComponent<WaveCellTerrain>();
+        if (terrain == null && waves != null) terrain = waves.GetComponentInParent<WaveCellTerrain>();
+        if (waves != null) waves.SuppressCompletionPortal = true;
+        ResolveRightWallX();
+        ResolveRock();
     }
 
     private void ResolveRightWallX()

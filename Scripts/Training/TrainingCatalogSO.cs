@@ -2,6 +2,13 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+/// <summary>훈련을 띄우는 시설(2026-12-08 구 로비). 직렬화 값이므로 새 값은 끝에만 더한다.</summary>
+public enum TrainingFacility
+{
+    Lobby,
+    OldLobby,
+}
+
 /// <summary>
 /// 훈련 목록의 원본(2026-11-19 훈련 개편). 목록의 순서가 곧 진행 순서다.
 /// - 훈련 메뉴는 여기서 listed 항목을 순서대로 읽고, 아직 열리지 않은 훈련은 목록에 내지 않는다.
@@ -36,6 +43,8 @@ public sealed class TrainingCatalogSO : ScriptableObject
         public int certificateCount = 1;
         [Tooltip("훈련을 선택하면 Lobby 엘리베이터를 호출한다")]
         public bool arrivalByElevator;
+        [Tooltip("이 훈련을 띄우는 시설. 시설마다 훈련 메뉴의 목록과 진행 사슬이 따로다. 구 로비 훈련은 광차로 입장하고 끝나면 구 로비로 돌아온다")]
+        public TrainingFacility facility = TrainingFacility.Lobby;
 
         /// <summary>세이브 키. 정의가 비어 있으면 빈 문자열이다.</summary>
         public string TrainingId => definition != null && definition.trainingId != null ? definition.trainingId : "";
@@ -172,44 +181,59 @@ public sealed class TrainingCatalogSO : ScriptableObject
 
     /// <summary>
     /// 진행 사슬에서 untilTrainingId보다 앞선 훈련을 모두 수료했는가(Lobby 엘리베이터 조건: 전투 훈련 앞의 훈련 전부).
-    /// untilTrainingId를 비우면 사슬 전체를 본다. 목록에 없는 ID이거나 사슬이 비어 있으면 false.
+    /// 사슬은 시설마다 따로다: untilTrainingId와 같은 시설의 앞선 훈련만 본다(구 로비 첫 훈련은 Lobby 훈련 수료를 요구하지 않는다 —
+    /// 구 로비에 들어가는 것 자체가 Pioneer 처치와 관리자 카드키를 전제로 한다).
+    /// untilTrainingId를 비우면 Lobby 사슬 전체를 본다. 목록에 없는 ID이거나 사슬이 비어 있으면 false.
     /// </summary>
     public bool AllProgressionCleared(string untilTrainingId, DataManager data)
     {
         bool whole = string.IsNullOrEmpty(untilTrainingId);
         int end = whole ? Count : IndexOf(untilTrainingId);
         if (end < 0) return false;
+        var facility = whole ? TrainingFacility.Lobby : entries[end].facility;
         int chained = 0;
         for (int i = 0; i < end; i++)
         {
-            if (!InChain(entries[i])) continue;
+            if (!InChain(entries[i]) || entries[i].facility != facility) continue;
             if (!IsCleared(entries[i], data)) return false;
             chained++;
         }
         return chained > 0 || !whole;
     }
 
-    /// <summary>진행 사슬에서 몇 번째 훈련인가(1부터). 사슬에 들지 않는 항목(테스트 훈련)은 0.</summary>
+    /// <summary>진행 사슬에서 몇 번째 훈련인가(1부터, 시설마다 따로 센다). 사슬에 들지 않는 항목(테스트 훈련)은 0.</summary>
     public int ProgressionNumber(Entry entry)
     {
         int index = IndexOf(entry);
         if (index < 0 || !InChain(entry)) return 0;
         int number = 0;
         for (int i = 0; i <= index; i++)
-            if (InChain(entries[i])) number++;
+            if (InChain(entries[i]) && entries[i].facility == entry.facility) number++;
         return number;
     }
 
-    /// <summary>훈련 메뉴에 지금 보일 항목을 순서대로 담는다: listed이고, 입장할 WaveData가 있고, 열려 있는 훈련.</summary>
-    public void CollectListed(DataManager data, List<Entry> results)
+    /// <summary>Lobby 훈련 메뉴에 지금 보일 항목을 순서대로 담는다: listed이고, 입장할 WaveData가 있고, 열려 있는 훈련.</summary>
+    public void CollectListed(DataManager data, List<Entry> results) => CollectListed(data, results, TrainingFacility.Lobby);
+
+    /// <summary>그 시설의 훈련 메뉴에 지금 보일 항목을 순서대로 담는다: 그 시설 항목 가운데 listed이고, 입장할 WaveData가 있고, 열려 있는 훈련.</summary>
+    public void CollectListed(DataManager data, List<Entry> results, TrainingFacility facility)
     {
         if (results == null) return;
         results.Clear();
         for (int i = 0; i < Count; i++)
         {
             var entry = entries[i];
-            if (IsValid(entry) && entry.listed && entry.waveData != null && IsUnlocked(i, data)) results.Add(entry);
+            if (IsValid(entry) && entry.facility == facility && entry.listed && entry.waveData != null && IsUnlocked(i, data)) results.Add(entry);
         }
+    }
+
+    /// <summary>이 WaveData로 입장하는 항목. 없으면 null(훈련이 끝나고 돌아갈 시설을 정할 때 쓴다).</summary>
+    public Entry FindByWaveData(WaveDataSO waveData)
+    {
+        if (waveData == null) return null;
+        for (int i = 0; i < Count; i++)
+            if (IsValid(entries[i]) && entries[i].waveData == waveData) return entries[i];
+        return null;
     }
 
     /// <summary>이 훈련을 수료했는가(통과 이상의 기록이 있는가).</summary>

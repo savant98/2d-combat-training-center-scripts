@@ -34,4 +34,9 @@ public sealed class DungeonRoomState
     public int teleportArrivals;
     /// <summary>이 방에서 쓴 던전당 1회 토큰(수리대 등, 기록용). 실제 1회 제한은 DungeonManager가 던전 단위로 센다.</summary>
     public readonly HashSet<string> usedTokens = new();
+    /// <summary>
+    /// 2026-12-09 폐광 2차 재설계 R3: 방을 다시 세워도 이어지는 Prop 값(방 데이터 props 번호 → 값 — IDungeonPropMemory).
+    /// 폐광 전등 = 1(켬), 조명탄 발사대 = 재충전이 끝나는 시각(Time.time). 재도전·던전 종료는 방 상태를 새로 만든다.
+    /// </summary>
+    public readonly Dictionary<int, float> propMemory = new();
 }

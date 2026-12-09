@@ -12,6 +12,12 @@ public static class DungeonTemplateAuthoring
 {
     public const string DefaultFolder = "Assets/Data/Dungeon/Templates";
     public const string DoorPrefabPath = "Assets/Prefabs/Environment/WaveTools/DungeonPipeDoor.prefab";
+    /// <summary>폐광(Mine 테마) 템플릿의 출입구 — 관 출입구의 갱도 입구 문 Variant(2차 재설계 R4d, 기능 동일).</summary>
+    public const string MineDoorPrefabPath = "Assets/Prefabs/Environment/DungeonProps/Mine/DungeonPropMineTunnelDoor.prefab";
+    /// <summary>새 템플릿 에셋 자리(테마 폴더)에 맞는 출입구 Prefab 경로(폐광 폴더 = 갱도 입구 문 — 없으면 관 출입구).</summary>
+    public static string DoorPrefabPathFor(string assetPath)
+        => DungeonTemplateValidation.ThemeOf(assetPath) == DungeonTemplateValidation.MineTheme && AssetDatabase.LoadAssetAtPath<GameObject>(MineDoorPrefabPath) != null
+            ? MineDoorPrefabPath : DoorPrefabPath;
     /// <summary>목표 SO 기본 폴더(DESIGN_V3 이름표: CombatLeverObjective.asset이 놓이는 곳).</summary>
     public const string ObjectiveFolder = "Assets/Data/Dungeon/Objectives";
     /// <summary>레버 실물 Prefab(영역 facilities3가 만든다). 있으면 새 레버 목표에 미리 지정한다.</summary>
@@ -85,7 +91,7 @@ public static class DungeonTemplateAuthoring
     /// <summary>path에 새 템플릿 에셋을 만들고 그 에셋만 저장한다.</summary>
     public static DungeonRoomTemplateSO CreateAsset(string path)
     {
-        var template = NewTemplate(AssetDatabase.LoadAssetAtPath<GameObject>(DoorPrefabPath));
+        var template = NewTemplate(AssetDatabase.LoadAssetAtPath<GameObject>(DoorPrefabPathFor(path)));
         AssetDatabase.CreateAsset(template, path);
         AssetDatabase.SaveAssetIfDirty(template);
         return template;

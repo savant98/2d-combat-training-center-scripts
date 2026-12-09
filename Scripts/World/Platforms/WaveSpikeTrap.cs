@@ -24,7 +24,7 @@ public sealed class WaveSpikeTrap : WorldEntityBase, IWaveDeviceSettings, IDunge
     private RaycastMotor2D motor;
     private WaveEnvironmentLifecycle lifecycle;
     private Collider2D[] hits = new Collider2D[8];
-    private readonly HashSet<PlayerHealth> damagedPlayers = new();
+    private readonly HashSet<HealthBase> damagedTargets = new();
     private float nextDamageTime;
 
     // 접을 날 부품 하나: 기준 자세와, 등장 Clip 첫 자세에서 읽은 경첩(부모 좌표)·접는 각도(도).
@@ -242,14 +242,15 @@ public sealed class WaveSpikeTrap : WorldEntityBase, IWaveDeviceSettings, IDunge
             System.Array.Resize(ref hits, hits.Length * 2);
         } while (true);
 
-        damagedPlayers.Clear();
+        damagedTargets.Clear();
         var info = new WeaponBaseSO.DamageInfo { damage = damage, damageType = DamageType.Normal };
         for (int i = 0; i < count; i++)
         {
             if (hits[i] == null) continue;
-            var player = hits[i].GetComponentInParent<PlayerHealth>();
-            if (player == null || !damagedPlayers.Add(player)) continue;
-            trapDamage.TryDamage(this, player, info, hits[i].ClosestPoint(center));
+            // Player와 함정 피해를 받는 광차(WaveTrapDamage.TargetOf).
+            var target = WaveTrapDamage.TargetOf(hits[i]);
+            if (target == null || !damagedTargets.Add(target)) continue;
+            trapDamage.TryDamage(this, target, info, hits[i].ClosestPoint(center));
         }
     }
 }
