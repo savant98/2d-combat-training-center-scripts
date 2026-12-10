@@ -117,7 +117,7 @@ public static class WeaponTraitEffects
         float hp = enemy.currentHP;
         float before = shield != null ? shield.CurrentShield : 0f;
         int breaks = shield != null ? shield.SuccessfulBreakCount : 0;
-        bool practiceHit = enemy is TrainingDummyHealth && info.damage > 0f
+        bool practiceHit = (enemy is TrainingDummyHealth || enemy is PursuerHealth) && info.damage > 0f
             && (shield == null || shield.IsBreaking);
         if (shield == null) enemy.TakeDamage(info, point);
         else shield.TakeDamage(info, point);

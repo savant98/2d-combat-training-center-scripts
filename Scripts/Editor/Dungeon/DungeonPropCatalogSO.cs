@@ -32,6 +32,8 @@ using UnityEngine;
 ///   W1 분포를 게틀링 11·레이저포 10·방어막 1·회복 1로, 레이저포 안내의 서버 홀 수를 2기로 바꿨다.
 /// - 폐광(Mine 테마, 2026-12-09 폐광 2차 재설계 R5): 폐광 템플릿은 폐광 Variant(경로·고정 크레인·갱도 출입구)를 쓰므로 원본 크레인·관 출입구와 연구소 Prop을 금지한다
 ///   (<see cref="MineForbiddenPrefabs"/> — 템플릿 편집기 팔레트에서도 숨는다). 폐광 Prop은 Lab 금지 목록(기본 테마 시드 전부)에 이미 든다.
+/// - 최종훈련(Summit 테마, 2026-12-08 — 시설 최상층): 최종훈련 Prop 시드(<see cref="SummitEntries"/> — 이동·고정 크레인·텔레포트·출구 문은 원본 Variant,
+///   출구 문·샘플 보관 장치 실물은 템플릿에 두지 않음. 2차 2026-12-10: 장식·파괴형을 훈련 시설 Prop으로 바꾸고 옛 4종은 <see cref="SummitRetiredPrefabs"/>)와 Summit 테마 금지 목록(<see cref="SummitForbiddenPrefabs"/> — Summit Prop·공용 항목·목표 자리 표식(샘플 자리)·공용 함정만 허용)을 더했다.
 /// </summary>
 public sealed class DungeonPropCatalogSO : ScriptableObject
 {
@@ -349,6 +351,12 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             forbiddenPrefabs = MineForbiddenPrefabs(),
             reason = MineThemeReason,
         },
+        new ThemeRule
+        {
+            theme = SummitTheme,
+            forbiddenPrefabs = SummitForbiddenPrefabs(),
+            reason = SummitThemeReason,
+        },
     };
     /// <summary>Lab 테마 규칙 이유(3차 시드 — DungeonPropCatalogSetup이 2차 시드 문구 그대로인 규칙을 이 값으로 바꾼다).</summary>
     public const string LabThemeReason = "연구소(Lab 테마) 템플릿에는 연구소 Prop과 공용 던전 항목(출입구·출구/도착 자리·생성 구역·수리대·점프대)만 둡니다 — 경로 크레인은 LabPathCrane(방마다 1개), "
@@ -481,6 +489,7 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         Of("DungeonArrivalSlot").note = "6차 T11: 다음 Wave 시작 방의 도착 문 자리(출구 자리와 같은 5×6 뒤 벽 규격 · 시작 방 템플릿에 1개).";
         Of("DungeonPropLaserEmitter").note = "6차 T6: 1칸 소형 Prop 레이저(회전 0 위 · 1 왼쪽 · 2 아래 · 3 오른쪽으로 쏨 — 붙는 면은 반대쪽). 전투 훈련 테마에서는 금지.";
         Of("DungeonPipeDoor").note = "좌우 바깥 벽 3칸 중 안쪽 2칸(회전 0 = 오른쪽 벽, 180° = 왼쪽 벽).";
+        list.AddRange(SummitEntries());
         list.AddRange(LabEntries());
         list.AddRange(MineEntries());
         return list;
@@ -646,6 +655,98 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         Of("LabDefenseLaser").note = "방어 레이저포(3×3 — 충전 → 관통 사격, 머리가 360도로 돈다(5차), 재사용 대기 없음): 장치에서 ↑로 직접 조종(서버 홀 장치는 원격 콘솔(레이저포 원격)로도). "
             + "서버 홀 2기(7차 — 지운 전격 수류탄 발사기 자리까지) · 일반 전투 방마다 방어 장치 1개쯤(종류는 방마다 섞어 — 5차 사용자 결정). "
             + "관통이라 긴 통로·협곡·세로 갱도를 길게 보는 자리가 좋다 — 서버 홀에서는 서버·격리 해치와 고체 없는 사선.";
+        return list;
+    }
+
+    // ───────── 최종훈련(Summit 테마 — 2026-12-08 시설 최상층) ─────────
+    /// <summary>최종훈련 테마 폴더 이름(Assets/Data/Dungeon/Templates/Summit)과 최종훈련 Prefab 이름 머리.</summary>
+    public const string SummitTheme = "Summit", SummitPrefix = "Summit";
+    /// <summary>Summit 테마 규칙 이유(시드 — DungeonPropCatalogSetup이 규칙이 없으면 더하고, 있으면 시드 금지 이름 중 빠진 것만 더한다).</summary>
+    public const string SummitThemeReason = "최종훈련(Summit 테마) 템플릿에는 최종훈련 Prop(Summit*)과 공용 던전 항목(출입구·출구/도착 자리·생성 구역·수리대·점프대·목표 자리 표식 — 샘플 자리)·"
+        + "공용 함정(피스톤·톱날·가시·증기·소형 레이저 등 — 재스킨 없이)만 둡니다 — 이동 크레인은 SummitPathCrane, 고정 크레인은 SummitGrappleNode, "
+        + "텔레포트는 SummitTeleportPad(원본 DungeonTeleportPad의 최상층 Variant)를 씁니다. 원본 크레인·원본 텔레포트·레버·출구 문 실물·연구소 Prop·공장 장식·발판·파괴형·컨베이어는 두지 않습니다.";
+    /// <summary>
+    /// 최종훈련(Summit 테마)에서도 쓰는 공용 항목: 연구소 공용 항목(<see cref="LabNeutralPrefabs"/>) + 목표 자리 표식 DungeonObjectiveSlot(샘플 보관 장치가 서는 샘플 자리 — Lab과 달리 허용).
+    /// 공용 함정(기본 시드의 Kind.Trap — 연구소 Lab* 제외)도 재스킨 없이 그대로 쓴다(<see cref="SummitForbiddenPrefabs"/>가 금지하지 않는다 — 템플릿 검사 규칙 'Summit 외형'과 같은 기준).
+    /// </summary>
+    public static readonly string[] SummitNeutralPrefabs = LabNeutralPrefabs.Append("DungeonObjectiveSlot").ToArray();
+    /// <summary>
+    /// 최종훈련(Summit 테마) 금지 목록: 기본 테마 시드 항목 중 Summit Prop·공용 항목(<see cref="SummitNeutralPrefabs"/>)·공용 함정을 뺀 전부 — 원본 크레인 2종(Summit은 SummitPathCrane·
+    /// SummitGrappleNode)·원본 텔레포트(SummitTeleportPad)·레버·출구 문 실물(목표 SO가 출구 자리에 SummitExitGate를 세움)·연구소 Prop·공장 장식·발판·파괴형·컨베이어·장식 레일
+    /// + 옛 사출기 LaserEmitterCell. 출구 문·샘플 보관 장치 실물(SummitExitGate·SummitSamplePod)은 금지 목록 대신 templateAllowed = false로 숨긴다.
+    /// </summary>
+    public static string[] SummitForbiddenPrefabs() => DefaultEntries()
+        .Where(e => !e.prefabName.StartsWith(SummitPrefix, StringComparison.Ordinal) && Array.IndexOf(SummitNeutralPrefabs, e.prefabName) < 0
+            && !(e.kind == Kind.Trap && !e.prefabName.StartsWith(LabPrefix, StringComparison.Ordinal)))
+        .Select(e => e.prefabName).Append("LaserEmitterCell").Distinct().ToArray();
+
+    /// <summary>
+    /// 최종훈련 2차(2026-12-10)에서 지운 Summit Prop — 대리석 기둥·시안 표시 기둥·테라스 화단·유리 진열장. 생성 도구(SummitPropSetup)가 Prefab을 지우고,
+    /// DungeonPropCatalogSetup이 Prefab이 없어진 항목을 카탈로그 에셋에서 지운다(Prefab이 남아 있으면 남기고 알린다).
+    /// </summary>
+    public static readonly string[] SummitRetiredPrefabs = { "SummitMarbleColumn", "SummitCyanPylon", "SummitPlanter", "SummitGlassCase" };
+
+    /// <summary>
+    /// 최종훈련(Summit 테마) Prop 시드(2026-12-08 — 카탈로그 계약: 한글 이름·종류·설치면·충돌·크기). Prefab은 Assets/Prefabs/Environment/DungeonProps/Summit/
+    /// (생성 도구 tools/Unity/SummitPropSetup.cs). 이동 크레인·고정 크레인·텔레포트·출구 문은 원본 Prefab Variant(기능·설정 키·크기가 같다 — 외형만 SummitSkin)이고,
+    /// 출구 문·샘플 보관 장치 실물은 목표 SO가 자리 표식에 세워 템플릿에 직접 두지 않는다. 크기는 생성 도구 Run이 Prefab의 WaveEnvironmentTool 점유 칸과 맞춘다(Prefab이 정본).
+    /// </summary>
+    public static List<Entry> SummitEntries()
+    {
+        const int R0 = Rotation0;
+        var list = new List<Entry>
+        {
+            // 시설(이동·상호작용 — 원본 Variant)
+            E("SummitPathCrane", "최상층 이동 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'π'),
+            E("SummitGrappleNode", "최상층 고정 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'γ'),
+            E("SummitTeleportPad", "최상층 텔레포트 중계기", Kind.Interactive, Mount.Floor, Collision.Base, 6, 4, R0, 'T'),
+            // 플랫폼
+            E("SummitMarblePlatform", "대리석 발판", Kind.Platform, Mount.Any, Collision.OneWay, 3, 1, R0, 'μ'),
+            // 장식(2차 2026-12-10 — 훈련 시설 장식 7종, 대리석 기둥·시안 표시 기둥·테라스 화단은 SummitRetiredPrefabs)
+            E("SummitObservationWindow", "하층 관측 통창", Kind.Decoration, Mount.Any, Collision.None, 6, 4, R0, 'ω'),
+            E("SummitScoreBoard", "훈련 기록 전광판", Kind.Decoration, Mount.Any, Collision.None, 4, 2, R0, 'ζ'),
+            E("SummitTargetRail", "이동 표적 레일", Kind.Decoration, Mount.Any, Collision.None, 6, 2, R0, 'ρ'),
+            E("SummitHoloTarget", "홀로그램 표적대", Kind.Decoration, Mount.Floor, Collision.None, 2, 3, R0, 'η'),
+            E("SummitArmoryRack", "훈련 무장 거치대", Kind.Decoration, Mount.Floor, Collision.None, 3, 3, R0, 'α'),
+            E("SummitDroneDock", "드론 정비 거치대", Kind.Decoration, Mount.Ceiling, Collision.None, 2, 3, R0, 'δ'),
+            E("SummitZonePillar", "구역 번호 기둥", Kind.Decoration, Mount.Floor, Collision.None, 1, 6, R0, 'ι'),
+            E("SummitSensorMast", "계측 센서 기둥", Kind.Decoration, Mount.Floor, Collision.None, 1, 4, R0, 'ψ'),
+            // 파괴형(충돌 None — 4차 사용자 결정과 같다. 유리 진열장은 SummitRetiredPrefabs)
+            E("SummitSafetyGlass", "유리 방호판", Kind.Destructible, Mount.Floor, Collision.None, 1, 3, R0, 'θ'),
+            E("SummitSupplyCrate", "보급 상자", Kind.Destructible, Mount.Floor, Collision.None, 1, 1, R0, 'σ'),
+            E("SummitTargetDummy", "훈련 표적 더미", Kind.Destructible, Mount.Floor, Collision.None, 1, 2, R0, 'φ'),
+            // 실물(목표 SO가 자리 표식에 세운다 — 템플릿에 두지 않음)
+            E("SummitExitGate", "최상층 출구 문(실물)", Kind.Interactive, Mount.Back, Collision.None, 5, 6, R0, 'Ξ'),
+            E("SummitSamplePod", "샘플 보관 장치(실물)", Kind.Interactive, Mount.Back, Collision.None, 4, 6, R0, 'Σ'),
+        };
+        Entry Of(string name) => list.First(e => e.prefabName == name);
+        // 중력형 파괴 Prop(유리 방호판·표적 더미는 고정)
+        Of("SummitSupplyCrate").gravity = true;
+        // 템플릿에 직접 두지 않는 실물(목표 SO가 자리 표식에 세운다)
+        Of("SummitExitGate").templateAllowed = false;
+        Of("SummitExitGate").note = "최상층 출구 문(DungeonPropExitGate Variant) 실물은 목표 SO(SummitSamples exitPrefab)가 시작 방 출구 자리에 세웁니다 — "
+            + "템플릿에는 DungeonExitSlot(5×6)을 놓으세요(맵 층 직접 배치 금지).";
+        Of("SummitSamplePod").templateAllowed = false;
+        Of("SummitSamplePod").note = "샘플 보관 장치(PropSummitSamplePod — 방을 클리어하면 열리고 ↑로 샘플을 집는다) 실물은 목표 SO(SummitSamples — SampleObjectiveSO samplePrefab)가 "
+            + "목표 자리에 세웁니다 — 템플릿에는 DungeonObjectiveSlot(4×6, 샘플 자리)을 놓으세요(맵 층 직접 배치 금지).";
+        // 이동 장치(원본 Variant — 설정 키·검사 규칙이 원본과 같다)
+        Of("SummitPathCrane").note = "DungeonPropCraneHook Variant(기능·설정 키 동일 — cranePathCount·cranePath{i}X/Y·craneSpeed·zipRadius, 경로 규칙 v4-3·T10도 같다). "
+            + "큰 방의 절반 이상에 둔다 — 방의 한쪽 끝(출입구 쪽)에서 반대쪽 끝까지(승강 통로·격납고 등).";
+        Of("SummitGrappleNode").note = "DungeonPropCraneAnchor Variant(기능·설정 키 동일). 최상층 방은 작은 방도 크레인(이동 또는 고정) 1개 이상(NoCrane 꼬리표 제외).";
+        Of("SummitTeleportPad").note = "DungeonTeleportPad Variant(최상층 외형 — 기능·크기 6×4·받침 1줄 고체·소리 같음). 꼬리표 TeleportHub(큰 방)·TeleportNode(작은 방)와 함께 "
+            + "맵 층에 둔다(전투훈련 텔레포트와 같은 배치·검사 규칙 — 위는 비우고, 생성 구역과 겹치지 않고, 다른 상호작용 지점과 3.5칸). Summit 테마는 원본 DungeonTeleportPad 금지.";
+        Of("SummitMarblePlatform").note = "대리석 OneWay 발판(윗줄 통과 — 윗면 시안 선은 Summit 보행판과 같은 규칙, LabPanelPlatform 선례).";
+        Of("SummitObservationWindow").note = "뒤 벽 하층 관측 통창(충돌 없음 — 노을 하늘 아래 기존 훈련동이 내려다보인다, 탑·갠트리 불빛 깜박임). 주로 작은 방 뒤 벽 높은 곳.";
+        Of("SummitScoreBoard").note = "훈련 기록 전광판(충돌 없음) — 실제 값만 보인다: 층 경과 시간 mm:ss와 운반 중인 샘플 수(캡슐 3칸). 가짜 기록·순위는 없다.";
+        Of("SummitTargetRail").note = "이동 표적 레일(충돌 없음 — 표적이 레일을 따라 약 4초에 한 번 왕복). 벽 높은 곳.";
+        Of("SummitHoloTarget").note = "홀로그램 표적대(충돌 없음 — 바닥 투사기 + 투사 원뿔 + 표적 고리, 눈금이 돌고 주사선이 깜박인다).";
+        Of("SummitArmoryRack").note = "훈련 무장 거치대(충돌 없음 — 해머·검·발사기 칸 3, 칸마다 시안 점).";
+        Of("SummitDroneDock").note = "천장에 매단 드론 정비 거치대(충돌 없음 — 드론이 위아래로 살짝 뜨고 흰 표시등이 깜박인다).";
+        Of("SummitZonePillar").note = "구역 번호 기둥(충돌 없음 — 시안 상감을 따라 빛 조각이 위로 흐른다).";
+        Of("SummitSensorMast").note = "계측 센서 기둥(충돌 없음 — 높이 눈금 1·2·3, 머리 라이다 창의 시안 점이 좌우로 훑는다).";
+        Of("SummitSafetyGlass").note = "부서지는 유리 방호판(고정형 — 중력 없음, 충돌 없음, 흰 발광 외곽 없음).";
+        Of("SummitSupplyCrate").note = "부서지는 보급 상자(중력형 — 중력형 위에 쌓지 않는다, 충돌 없음).";
+        Of("SummitTargetDummy").note = "부서지는 훈련 표적 더미(고정형 — 부서지면 표적판이 떨어져 눕는다, 충돌 없음).";
         return list;
     }
 }

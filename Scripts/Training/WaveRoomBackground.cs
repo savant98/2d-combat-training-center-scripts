@@ -8,7 +8,8 @@ using UnityEngine.Tilemaps;
 // 던전 정적 벽면 방(IDungeonRoomBackdrop)은 그 위에 '방 덮어쓰기' 한 겹을 더한다: 방 덮어쓰기(벽면 키트) > Wave 배경 > 시차 원본.
 // 덮어쓰기는 DungeonRoomStage가 셀을 바꾼 직후(관 통과 덮개 아래) 켜고, ApplyWave(다음 Wave 준비·초기화)가 스스로 푼다.
 // 덮어쓰기를 한 번도 쓰지 않으면(던전이 아닌 훈련) 지금까지와 같은 경로만 탄다.
-public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop
+// 시차 배경 변형(IDungeonRoomBackdropVariant)은 배경 Prefab 안의 RoomBackdropVariantSet이 묶음 하나만 켜는 것으로 처리한다(변형 묶음이 없는 배경은 그대로).
+public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, IDungeonRoomBackdropVariant
 {
     private readonly Dictionary<Renderer, bool> originalRenderers = new();
     private readonly Dictionary<Renderer, bool> observationGlass = new();
@@ -164,6 +165,12 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop
         if (instance != null && instance.activeSelf) { instance.SetActive(false); roomHidInstance = true; }
         RefreshRoomWindow();
     }
+
+    /// <summary>
+    /// 시차 배경 변형을 고른다(DungeonRoomStage가 시차 배경 방을 세울 때 ClearRoom 앞에서 부른다). 원본 배경과 반복 모듈 사본이 모두 같은 변형으로 바뀌고,
+    /// 감춰 둔(꺼진) 원본은 다시 켜질 때 맞춘다. 새로 만들거나 할당하지 않는다. 0 = 기본 변형.
+    /// </summary>
+    public void ApplyVariant(int variant) => RoomBackdropVariantSet.Select(variant);
 
     /// <summary>방 덮어쓰기를 푼다: 키트를 끄고, 시차 배경·Wave 배경·통창을 원래대로 돌린다. 덮어쓰기가 없으면 아무것도 하지 않는다.</summary>
     public void ClearRoom()

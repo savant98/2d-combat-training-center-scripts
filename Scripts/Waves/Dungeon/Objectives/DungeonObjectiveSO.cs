@@ -71,6 +71,15 @@ public abstract class DungeonObjectiveSO : ScriptableObject
 
     /// <summary>배치한 수(placed) 중 클리어에 필요한 수. 기본은 전부.</summary>
     public virtual int RequiredCount(int placed) => placed;
+
+    /// <summary>최종훈련(2026-12-08): 목표 실물의 종류(UI 마커 글리프). 기본 레버.</summary>
+    public virtual DungeonObjectiveTargetKind TargetKind => DungeonObjectiveTargetKind.Lever;
+
+    /// <summary>최종훈련: 목표 한 개를 부르는 단위 이름(현장 단말기·지도 문구). 기본 '레버'.</summary>
+    public virtual string UnitLabel => "레버";
+
+    /// <summary>최종훈련: 목표를 채웠을 때 시작 방 출구 미리보기 컷씬(레버 컷씬)을 재생하는지. 기본 true(레버).</summary>
+    public virtual bool PlaysRevealCutscene => true;
 }
 
 /// <summary>목표 배치에 주는 생성 단계 정보(DungeonGenerator가 채운다).</summary>

@@ -147,6 +147,8 @@ public struct DungeonRoomBackdropRequest
     public GameObject kitPrefab;
     /// <summary>방 연결 공간(방 로컬). 벽면을 이 크기에 맞춘다.</summary>
     public Rect bounds;
+    /// <summary>시차 배경 변형 번호(DungeonRoomTemplateSO.backdropVariant). 0 = 기본 변형.</summary>
+    public int variant;
 }
 
 /// <summary>
@@ -157,6 +159,15 @@ public interface IDungeonRoomBackdrop
 {
     void ApplyRoom(DungeonRoomBackdropRequest request);
     void ClearRoom();
+}
+
+/// <summary>
+/// (선택) 시차 배경 변형을 고를 수 있는 배경 구현. DungeonRoomStage가 시차 배경 방을 세울 때 ClearRoom 앞에서 부른다.
+/// 구현하지 않은 배경이나 변형 묶음(RoomBackdropVariantSet)이 없는 배경 Prefab은 지금과 같게 동작한다.
+/// </summary>
+public interface IDungeonRoomBackdropVariant
+{
+    void ApplyVariant(int variant);
 }
 
 /// <summary>적 생성 연출 앵커(제작 부스·수리 거치대·중계 비컨). 적 구성 항목의 생성 위치가 WorldArea 안이면 그 적이 나올 때 PlaySpawn을 부른다.</summary>
@@ -478,6 +489,28 @@ public enum DungeonObjectiveTargetKind
     Lever = 0,
     /// <summary>시작 방 출구 문.</summary>
     Exit = 1,
+    /// <summary>최종훈련(2026-12-08): 샘플 보관 장치(캡슐 글리프).</summary>
+    Sample = 2,
+}
+
+/// <summary>
+/// (선택) 목표 실물이 UI 마커를 띄울 자리를 직접 알려 주는 접점(최종훈련, 2026-12-08). 목표 실물(IDungeonObjectivePoint를 가진 Prop)이 구현하면
+/// DungeonManager가 레버·출구 문 형 확인 전에 이 값을 쓴다. 구현이 없으면 기존 규칙(레버·출구 문의 MarkerPoint, 그 밖은 점유 윗변 가운데).
+/// </summary>
+public interface IDungeonObjectiveMarkerPoint
+{
+    /// <summary>마커 기준 자리(월드).</summary>
+    Vector3 MarkerPoint { get; }
+}
+
+/// <summary>
+/// (선택) 지금 던전 목표 한 개를 부르는 단위 이름(최종훈련, 2026-12-08 — 레버 '레버', 샘플 '샘플'). DungeonManager가 목표 SO의 UnitLabel로 구현하고
+/// 현장 단말기·지도 문구가 'source is IDungeonObjectiveUnitSource'로 확인해 쓴다(없거나 비면 기존 '레버').
+/// </summary>
+public interface IDungeonObjectiveUnitSource
+{
+    /// <summary>목표 단위 이름(목표가 없으면 null).</summary>
+    string ObjectiveUnitLabel { get; }
 }
 
 /// <summary>목표 대상의 상태(UI 마커 모양).</summary>

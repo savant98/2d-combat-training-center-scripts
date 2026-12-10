@@ -704,7 +704,8 @@ public partial class WaveEditorWindow : EditorWindow
         {
             var list = (Current.spawnObjects ?? Array.Empty<WaveSpawnInfo>()).ToList();
             list.Add(new WaveSpawnInfo { prefab = brush, spawnPosition = target - Offset, rotationSteps = steps,
-                isRequiredToClear = brush.GetComponent<EnemyController>() != null, lifetime = lifetime,
+                // 최종훈련(2026-12-08): 파괴되지 않는 추적자(IDungeonPursuer)는 처치 필수에서 뺀다(그대로 두면 Wave가 끝나지 않음).
+                isRequiredToClear = brush.GetComponent<EnemyController>() != null && brush.GetComponentInChildren<IDungeonPursuer>(true) == null, lifetime = lifetime,
                 deviceSettings = device && brushSettings != null ? (WaveDeviceSetting[])brushSettings.Clone() : WaveDeviceSettings.None });
             Current.spawnObjects = list.ToArray();
             selected = WaveAuthoring.SetTime(Current, list.Count - 1, time);

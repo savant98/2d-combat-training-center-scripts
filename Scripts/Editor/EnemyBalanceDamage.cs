@@ -54,7 +54,8 @@ public sealed partial class EnemyBalanceWindow
         while (property.NextVisible(true))
         {
             if (property.propertyType != SerializedPropertyType.Float) continue;
-            if (property.name == "damage" || property.name == "explosionDamage") paths.Add(property.propertyPath);
+            // 최대 체력 비율 피해(추적자 잡기·톱날 찌르기)도 피해 칸에 함께 보인다.
+            if (property.name == "damage" || property.name == "explosionDamage" || property.name.EndsWith("MaxHealthRatio")) paths.Add(property.propertyPath);
         }
         return paths;
     }
@@ -63,7 +64,9 @@ public sealed partial class EnemyBalanceWindow
     {
         EditorGUI.BeginChangeCheck();
         float next = EditorGUILayout.FloatField(label, property.floatValue);
-        if (EditorGUI.EndChangeCheck()) property.floatValue = float.IsFinite(next) ? Mathf.Max(0f, next) : 0f;
+        // 최대 체력 비율은 0~1(SO의 Range와 같다)로, 나머지 피해는 0 이상으로만 받는다.
+        float max = property.name.EndsWith("MaxHealthRatio") ? 1f : float.PositiveInfinity;
+        if (EditorGUI.EndChangeCheck()) property.floatValue = float.IsFinite(next) ? Mathf.Clamp(next, 0f, max) : 0f;
     }
 
     private static string DamageLabel(string path)
@@ -90,6 +93,12 @@ public sealed partial class EnemyBalanceWindow
             case "debrisDamageInfo.damage": return "솟구침 파편 피해";
             case "shellDamageInfo.damage": return "슬래그 탄 폭발 피해";
             case "impactDamageInfo.damage": return "착지 충격파 피해";
+            case "catchMaxHealthRatio": return "잡기 피해 비율(최대 체력, 돌진·천장 낙하·재덮치기 공용)";
+            case "berserkCatchMaxHealthRatio": return "광폭 잡기 피해 비율(최대 체력, 공용)";
+            case "catchDamageInfo.damage": return "잡기 고정 피해(비율 0일 때만)";
+            case "berserkCatchDamageInfo.damage": return "광폭 잡기 고정 피해(비율 0일 때만)";
+            case "hitMaxHealthRatio": return "톱날 찌르기 피해 비율(최대 체력)";
+            case "sawDamageInfo.damage": return "톱날 찌르기 고정 피해(비율 0일 때만)";
             case "explosionDamageInfo.damage": case "explosionDamage": return "폭발 피해";
             case "damage.damage": case "damageInfo.damage": return "공격 · 투사체 피해";
             default: return ObjectNames.NicifyVariableName(path.Replace(".damage", "")) + " 피해";

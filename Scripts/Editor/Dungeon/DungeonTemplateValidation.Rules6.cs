@@ -290,6 +290,7 @@ public static partial class DungeonTemplateValidation
         BreakableRules(template, model, sink);
         if (IsLabTheme(options)) LabRules(template, model, cranes, traps, sink);   // 연구소(Lab 테마 — RulesLab)
         if (IsMineTheme(options)) MineRules(template, model, cranes, sink);   // 폐광(Mine 테마 — RulesMine: 레일 연결·경로·공간·분쇄기 구조·조명)
+        if (IsSummitTheme(options)) SummitRules(template, model, cranes, traps, sink);   // 최상층(Summit 테마 — RulesSummit)
         var stands = model.HasRegion ? ClearanceRule(model, sink) : new List<StandCell>();
         if (model.HasRegion) ReachRules(model, cranes, stands, sink);
     }

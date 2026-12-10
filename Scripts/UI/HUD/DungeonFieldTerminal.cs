@@ -1497,6 +1497,12 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             bool on = (mask & (1 << i)) != 0;
             if (label.gameObject.activeSelf != on) label.gameObject.SetActive(on);
             if (on) label.anchoredPosition = new Vector2(DungeonMapMesh.LegendChipX(i, spacing, mask) + DungeonMapMesh.LegendLabelOffset, label.anchoredPosition.y);
+            // 최종훈련: 목표 칸 글자는 목표 단위 이름(레버·샘플)으로 맞춘다(같으면 그대로).
+            if (on && i == DungeonMapMesh.LegendLever && label.TryGetComponent(out TMP_Text unitText))
+            {
+                string unit = DungeonUiText.Static(ObjectiveUnitLabel());
+                if (unitText.text != unit) unitText.text = unit;
+            }
         }
     }
 
@@ -2229,11 +2235,18 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             else
             {
                 builder.AppendColorTag(Dim).AppendStatic(exitLockedLabel).Append(DungeonUiText.SpaceTag);
-                if (hasMarkers) builder.AppendStatic(leverLabel).Append(DungeonUiText.SpaceTag);
+                if (hasMarkers) builder.AppendStatic(ObjectiveUnitLabel()).Append(DungeonUiText.SpaceTag);
                 builder.Append(done).Append('/').Append(total).Append("</color>");
             }
         }
         objectiveText.text = builder.ToString();
+    }
+
+    // 최종훈련(2026-12-08): 목표 한 개의 단위 이름 — 원본이 알려 주면 그 값(샘플 회수 '샘플'), 아니면 기존 '레버'.
+    private string ObjectiveUnitLabel()
+    {
+        if (ObjectiveAlive() && objectiveSource is IDungeonObjectiveUnitSource unit && !string.IsNullOrEmpty(unit.ObjectiveUnitLabel)) return unit.ObjectiveUnitLabel;
+        return leverLabel;
     }
 
     // ===== 원본 생존 =====

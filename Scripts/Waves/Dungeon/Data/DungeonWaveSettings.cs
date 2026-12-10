@@ -154,6 +154,17 @@ public sealed class DungeonWaveSettings
     /// <summary>서버 방어를 쓰는지(규칙 연결됨).</summary>
     public bool UsesServerDefense => serverDefense != null;
 
+    /// <summary>
+    /// 최종훈련 추격(2026-12-08). 연결하면 첫 클리어 방 수가 문턱에 닿을 때 파괴되지 않는 추적자가 방 단위로 Player를 쫓는다
+    /// (잠긴 방은 문을 부수고 들어와 잠금을 푼다, 휴식 방은 안전). 비우면 추격 없음.
+    /// </summary>
+    [Header("추격(최종훈련)")]
+    [Tooltip("추격 규칙(최종훈련 W1). 비우면 추적자 없음.")]
+    public DungeonChaseRulesSO chase;
+
+    /// <summary>추격을 쓰는지(규칙 연결됨).</summary>
+    public bool UsesChase => chase != null;
+
     public int ClampedMinRooms => Mathf.Max(1, Mathf.Min(minRooms, maxRooms));
     public int ClampedMaxRooms => Mathf.Max(1, Mathf.Max(minRooms, maxRooms));
     public int ClampedMinTier => Mathf.Clamp(Mathf.Min(minTier, maxTier), 1, 3);

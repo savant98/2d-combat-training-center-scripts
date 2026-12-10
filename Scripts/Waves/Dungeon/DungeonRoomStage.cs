@@ -633,10 +633,21 @@ public sealed class DungeonRoomStage
     {
         var target = BackdropTarget();
         if (target == null) { AppliedBackdrop = DungeonBackdropMode.Auto; return; }
-        try { target.ClearRoom(); AppliedBackdrop = DungeonBackdropMode.Parallax; }
+        // 시차 배경 변형은 지금 방의 템플릿 값으로 맞춘다(방을 모르면 그대로 둔다 — 뒤이은 ApplyBackdrop이 맞춘다).
+        int variant = Room != null ? BackdropVariantOf(Room) : -1;
+        try
+        {
+            if (variant >= 0 && target is IDungeonRoomBackdropVariant variantTarget) variantTarget.ApplyVariant(variant);
+            target.ClearRoom();
+            AppliedBackdrop = DungeonBackdropMode.Parallax;
+        }
         catch (Exception e) { Debug.LogException(e); }
-        LastBackdropRequest = new DungeonRoomBackdropRequest { mode = DungeonBackdropMode.Parallax };
+        LastBackdropRequest = new DungeonRoomBackdropRequest { mode = DungeonBackdropMode.Parallax, variant = Mathf.Max(0, variant) };
     }
+
+    // 방 템플릿의 시차 배경 변형 번호(템플릿이 없으면 0 = 기본 변형).
+    private static int BackdropVariantOf(DungeonRoomData room)
+        => room != null && room.node != null && room.node.template != null ? Mathf.Max(0, room.node.template.backdropVariant) : 0;
 
     // ── 배경 ──
     // Wall 방이고 키트 Prefab이 있으면 정적 벽면을, 아니면 시차 배경(ClearRoom)을 요청한다. 배경 구현(IDungeonRoomBackdrop)이 없으면 건너뛴다.
@@ -664,7 +675,10 @@ public sealed class DungeonRoomStage
             }
             else
             {
-                LastBackdropRequest = new DungeonRoomBackdropRequest { mode = DungeonBackdropMode.Parallax, kit = room.wallKit, bounds = room.interior };
+                int variant = BackdropVariantOf(room);
+                LastBackdropRequest = new DungeonRoomBackdropRequest { mode = DungeonBackdropMode.Parallax, kit = room.wallKit, bounds = room.interior, variant = variant };
+                // 변형은 감춘 시차 배경을 되돌리기 전에 고른다(되살아나는 원본·모듈이 처음부터 이 변형으로 켜진다). 변형 묶음이 없는 테마는 아무것도 바뀌지 않는다.
+                if (target is IDungeonRoomBackdropVariant variantTarget) variantTarget.ApplyVariant(variant);
                 target.ClearRoom();
                 AppliedBackdrop = DungeonBackdropMode.Parallax;
             }

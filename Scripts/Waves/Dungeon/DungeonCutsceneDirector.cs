@@ -136,6 +136,8 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         var floor = dungeon.Floor;
         var objectives = dungeon.Objectives;
         if (floor == null || !objectives.UsesExit || objectives.ExitEntered || dungeon.CurrentRoom == objectives.ExitRoom) return false;
+        // 최종훈련(2026-12-08): 목표 SO가 컷씬을 쓰지 않으면(샘플 회수) 재생하지 않는다 — 출구 문은 시작 방에 돌아왔을 때 지연 재생으로 보인다.
+        if (floor.objective != null && !floor.objective.PlaysRevealCutscene) return false;
         var start = floor.Room(objectives.ExitRoom);
         var player = Player();
         if (start == null || !start.HasExit || player == null || player.Motor == null) return false;

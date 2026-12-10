@@ -53,7 +53,17 @@ public static class EnemyBalanceVisuals
         // Pioneer: 드릴 분출은 충격파, 슬래그 포격은 폭탄, 땅속 습격은 땅파기, 드릴 찌르기는 드릴 발사 그림을 쓴다(돌진은 기본 돌진 그림).
         // Fencer: 2연타는 'slash'보다, 빠르게 근접·돌진 찌르기·백스텝·간 보기는 일반 돌진·순간이동 판정보다 먼저 본다.
         // HeavyFencer 2연타(cleave)도 같은 2연타 그림을 쓴다.
-        if (kind.Contains("slashcombo") || kind.Contains("cleave")) DrawSlashCombo(canvas, color);
+        // Pursuer(추적자): 톱날 찌르기는 톱날 원반, 천장 낙하는 천장선·아래 화살·턱, 광폭 재덮치기는 두 번 꺾인 돌진선·턱,
+        // 잡기 돌진은 표적을 무는 두 턱, 나머지(추격)는 세로 눈과 앞으로 겹친 꺾쇠 그림이다(돌진 찌르기 'lunge'보다 먼저 본다).
+        if (kind.Contains("pursuer"))
+        {
+            if (kind.Contains("sawstab")) DrawPursuerSawStab(canvas, color);
+            else if (kind.Contains("ceilingdrop")) DrawPursuerCeilingDrop(canvas, color);
+            else if (kind.Contains("repounce")) DrawPursuerRepounce(canvas, color);
+            else if (kind.Contains("lunge")) DrawPursuerCatch(canvas, color);
+            else DrawPursuerHunt(canvas, color);
+        }
+        else if (kind.Contains("slashcombo") || kind.Contains("cleave")) DrawSlashCombo(canvas, color);
         else if (kind.Contains("dashin")) DrawDashIn(canvas, color);
         // HeavyFencer 도약 내려꽂기(plunge)는 이름에 'lunge'가 들어 있어 돌진 찌르기보다 먼저 본다.
         else if (kind.Contains("plunge")) DrawLeapSlam(canvas, color);
@@ -346,6 +356,87 @@ public static class EnemyBalanceVisuals
         c.Line(new Vector2(27, 46), new Vector2(33, 34), 2.5f, color);
         Arrow(c, new Vector2(36, 19), new Vector2(9, 19), color, 3.5f);
         for (int i = 0; i < 3; i++) c.Disc(new Vector2(42 + i * 5, 17 + (i % 2) * 4), 1.7f, faint);
+    }
+
+    // 추적자 추격: 세로로 긴 렌즈형 눈(가운데 슬릿 눈동자)과 앞으로 겹친 꺾쇠 세 개(멈추지 않고 쫓아온다).
+    private static void DrawPursuerHunt(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .6f);
+        c.Arc(new Vector2(36.4f, 33), 19.4f, 138, 222, 2.5f, color);
+        c.Arc(new Vector2(7.6f, 33), 19.4f, -42, 42, 2.5f, color);
+        c.Line(new Vector2(22, 27), new Vector2(22, 39), 3f, color);
+        for (int i = 0; i < 3; i++)
+        {
+            float x = 36 + i * 7;
+            var tone = i == 0 ? faint : color;
+            c.Line(new Vector2(x, 41), new Vector2(x + 6, 33), 3f, tone);
+            c.Line(new Vector2(x + 6, 33), new Vector2(x, 25), 3f, tone);
+        }
+    }
+
+    // 추적자 잡기 돌진: 표적을 위아래에서 무는 두 턱(끝이 안으로 굽은 갈고리·뒤쪽 경첩)과 뒤쪽 속도선(달려들어 붙잡는다).
+    private static void DrawPursuerCatch(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .55f);
+        c.Arc(new Vector2(40, 33), 13, 35, 160, 4f, color);
+        c.Arc(new Vector2(40, 33), 13, 200, 325, 4f, color);
+        c.Line(new Vector2(50.6f, 40.5f), new Vector2(47.5f, 36.5f), 3f, color);
+        c.Line(new Vector2(50.6f, 25.5f), new Vector2(47.5f, 29.5f), 3f, color);
+        c.Disc(new Vector2(26.5f, 33), 2.6f, color);
+        c.Disc(new Vector2(42, 33), 4.5f, color);
+        c.Line(new Vector2(6, 33), new Vector2(20, 33), 3f, faint);
+        c.Line(new Vector2(9, 41), new Vector2(19, 41), 2f, faint);
+        c.Line(new Vector2(9, 25), new Vector2(19, 25), 2f, faint);
+    }
+
+    // 추적자 톱날 찌르기: 톱니가 달린 톱날 원반(가운데 축)과 앞으로 뻗는 찌름선 세 개(앞다리 톱날로 정면을 연달아 찌른다).
+    private static void DrawPursuerSawStab(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .6f);
+        var hub = new Vector2(20, 33);
+        c.Circle(hub, 10, 3f, color);
+        for (int i = 0; i < 8; i++)
+        {
+            float angle = (i * 45f + 10f) * Mathf.Deg2Rad;
+            var dir = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            var side = new Vector2(-dir.y, dir.x);
+            c.Line(hub + dir * 10 + side * 3f, hub + dir * 14.5f, 2.4f, color);
+        }
+        c.Disc(hub, 3f, color);
+        c.Line(new Vector2(37, 33), new Vector2(58, 33), 3f, color);
+        c.Line(new Vector2(58, 33), new Vector2(53, 37), 2.5f, color);
+        c.Line(new Vector2(58, 33), new Vector2(53, 29), 2.5f, color);
+        c.Line(new Vector2(37, 43), new Vector2(53, 40), 2.2f, faint);
+        c.Line(new Vector2(37, 23), new Vector2(53, 26), 2.2f, faint);
+    }
+
+    // 추적자 천장 낙하: 위쪽 천장선(빗금)과 아래로 떨어지는 화살, 아래쪽에서 벌린 두 턱(천장에서 떨어져 덮친다).
+    private static void DrawPursuerCeilingDrop(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .55f);
+        c.Line(new Vector2(8, 55), new Vector2(56, 55), 3f, color);
+        for (int i = 0; i < 5; i++) c.Line(new Vector2(12 + i * 10, 55), new Vector2(8 + i * 10, 60), 1.8f, faint);
+        Arrow(c, new Vector2(32, 51), new Vector2(32, 36), color, 3.5f);
+        var jaw = new Vector2(32, 24);
+        c.Arc(jaw, 11, 115, 245, 3.5f, color);
+        c.Arc(jaw, 11, -65, 65, 3.5f, color);
+        c.Line(new Vector2(27.4f, 14.1f), new Vector2(30f, 17.5f), 2.5f, color);
+        c.Line(new Vector2(36.6f, 14.1f), new Vector2(34f, 17.5f), 2.5f, color);
+    }
+
+    // 추적자 광폭 재덮치기: 두 번 꺾인 돌진선(빗나간 뒤 방향을 틀어 다시 덮친다)과 끝에서 무는 두 턱.
+    private static void DrawPursuerRepounce(IconCanvas c, Color color)
+    {
+        var faint = new Color(color.r, color.g, color.b, .55f);
+        c.Line(new Vector2(5, 18), new Vector2(17, 46), 3f, faint);
+        c.Line(new Vector2(17, 46), new Vector2(27, 18), 3f, color);
+        c.Line(new Vector2(27, 18), new Vector2(37, 33), 3f, color);
+        var jaw = new Vector2(46, 33);
+        c.Arc(jaw, 10, 35, 160, 3.5f, color);
+        c.Arc(jaw, 10, 200, 325, 3.5f, color);
+        c.Line(new Vector2(54.2f, 38.7f), new Vector2(51.5f, 35.5f), 2.5f, color);
+        c.Line(new Vector2(54.2f, 27.3f), new Vector2(51.5f, 30.5f), 2.5f, color);
+        c.Disc(new Vector2(47.5f, 33), 3.5f, color);
     }
 
     private static void DrawShot(IconCanvas c, Color color)

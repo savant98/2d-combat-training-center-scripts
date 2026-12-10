@@ -189,6 +189,8 @@ public partial class WaveEditorWindow
             DungeonObjectiveGui(settings, clear.enumValueIndex == (int)DungeonClearCondition.Objective);
             // 연구소(2026-11-30): 서버 방어 규칙(상시 서버 홀·주기 습격) 선택·인라인 편집.
             DungeonServerDefenseGui(settings);
+            // 최종훈련(2026-12-08): 추격 규칙(추적자·문 부수기·안전 구역) 선택·인라인 편집.
+            DungeonChaseGui(settings);
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("loopChance"), new GUIContent("고리 확률", "이미 놓인 방끼리 마주 보는 빈 출입구를 이어 고리를 만들 확률입니다."));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("passage"), new GUIContent("방 이동 연출", "비우면 던전 공통 규칙(DungeonRules)의 기본 연출(관 통과)을 씁니다."));
             EditorGUILayout.PropertyField(settings.FindPropertyRelative("blackoutOnDoorArrival"), new GUIContent("도착 문 전환 암전"));

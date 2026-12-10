@@ -57,6 +57,8 @@ public class DungeonRoomTemplateSO : WaveDataSO
     public DungeonBackdropMode backdropMode = DungeonBackdropMode.Auto;
     [Tooltip("정적 벽면 키트(배경이 Wall일 때). 배관·환풍 덕트·전선 트렁크·설비 벽면.")]
     public DungeonWallKit wallKit = DungeonWallKit.None;
+    [Tooltip("시차 배경 변형 번호(큰 방 — 배경이 Parallax일 때). 0 = 배경 Prefab의 기본 변형. 배경 Prefab의 RoomBackdropVariantSet이 이 번호의 묶음 하나만 켠다(예: 최상층 1 = 관제 갤러리, 2 = 시험 홀). 변형이 없는 테마는 무시한다.")]
+    [Min(0)] public int backdropVariant;
     [Tooltip("생성 규칙 꼬리표: 휴식·텔레포트 허브/끝점·막다른 방·시작 불가.")]
     public DungeonRoomTags tags = DungeonRoomTags.None;
     [Tooltip("한 던전에 이 템플릿을 둘 수 있는 최대 수(0 = 던전 설정의 기본값).")]

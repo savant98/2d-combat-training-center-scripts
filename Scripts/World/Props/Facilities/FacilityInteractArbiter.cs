@@ -14,7 +14,7 @@ public interface IFacilityBusy
 /// <summary>
 /// 상호작용 키(↑) 중재(6차 DESIGN_V6 T2 안 A — 시설 파일만, CP949 Player 코드 무수정). 한 번의 ↑는 정확히 한 대상만 처리한다.
 /// - Preferred(player): 프레임당 한 번, 키 안내를 띄울 수 있는 상호작용 지점(FacilityInteractPoint.Live 중 InRange && ShowFacilityHint) 가운데
-///   Player 발 ↔ 트리거 상자 거리가 가장 가까운 것(물리 질의 없음). 같은 거리(TieEpsilon 안)면 종류 순위 출구 > 레버 > 수리대 > 텔레포트 > 그 밖.
+///   Player 발 ↔ 트리거 상자 거리가 가장 가까운 것(물리 질의 없음). 같은 거리(TieEpsilon 안)면 종류 순위 출구 > 레버·샘플 보관 장치 > 수리대 > 텔레포트 > 그 밖.
 ///   키 안내는 이 지점에만 뜨고(안내 1개 — 실행 순서·표시 페이드와 무관), InteractAbility가 다른 지점 Collider를 골라도 이 지점이 처리한다.
 /// - MarkHandled(point, accepted): 지점이 이번 ↑를 처리(받아들임 또는 거절음)했다고 기록한다. HandledFrame = 그 프레임.
 ///   FacilityZip은 HandledFrame ≥ 누른 프레임이면 그 ↑의 붙기 선입력을 버린다(구독 순서와 무관 — 확정 대기 0.08초 전에 걸러진다).
@@ -141,11 +141,11 @@ public static class FacilityInteractArbiter
         }
     }
 
-    /// <summary>시설 종류 순위(거리가 같을 때만 쓴다 — 출구 > 레버 > 수리대 > 텔레포트 > 그 밖).</summary>
+    /// <summary>시설 종류 순위(거리가 같을 때만 쓴다 — 출구 > 레버·샘플 보관 장치 > 수리대 > 텔레포트 > 그 밖).</summary>
     public static int RankOf(IFacilityInteractTarget target)
     {
         if (target is PropExitGate) return RankExit;
-        if (target is PropObjectiveLever) return RankLever;
+        if (target is PropObjectiveLever || target is PropSummitSamplePod) return RankLever;   // 샘플 보관 장치 = 레버와 같은 목표 실물
         if (target is PropRepairStation) return RankRepair;
         if (target is DungeonTeleporter) return RankTeleport;
         return RankOther;

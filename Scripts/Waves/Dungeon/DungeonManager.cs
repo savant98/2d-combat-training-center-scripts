@@ -336,6 +336,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         begun = false;
         // 실시간 난이도도 훈련 한 판의 처음(입문)으로 돌린다.
         threat.Reset();
+        ResetChase(); // 최종훈련: 추적자 실물·추격 상태도 처음으로
         // 재생성(ApplyFloor)이 Wave 시작 좌표를 새 시작 방 입장점으로 다시 쓴다.
         DungeonRunBuilder.Regenerate(run, 0);
         startMoved = false;
@@ -420,6 +421,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         ApplyRoomCamera(start);
         // 출구 문에 지금 진행(시작이므로 0)을 바로 맞춘다.
         PushExit(false);
+        BeginChaseFloor(next); // 최종훈련: 추격 규칙이 있으면 추적 감독 시작
         // 연구소: 서버 코어·격리 해치를 찾아 습격 진행을 시작한다.
         BeginLabFloor(next);
         // 폐광: 광차 기록을 비우고 시작 방 출입구 레일 포트를 올린다(DungeonManager.Mine).
@@ -453,6 +455,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         floorSerial++;
         if (encounter != null) { encounter.Stop(true, !graceful); encounter = null; }
         stage?.Leave(!graceful);
+        EndChaseFloor(graceful); // 최종훈련: 추적자 실물·경고등 정리
         // 연구소: 서버 홀·습격 적·운반 상태 정리.
         EndLabFloor(graceful);
         // 폐광: 살아 있는 광차·잔해를 거두고 포트를 내린다.
@@ -488,6 +491,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 출구 마커: 문이 실제로 열린 프레임에 Ready로 바꾼다(아래 방 이동 감지의 조건과 무관하게 본다).
         WatchExitOpen();
         clearGate?.Tick(Time.deltaTime);
+        TickChase(); // 최종훈련: 추격 시계는 아래 방 이동 감지의 조건보다 먼저(멈춤 조건은 감독이 본다)
         // 연구소: 서버 습격 시계는 Player가 어느 방에 있든 흐른다(아래 방 이동 감지의 조건보다 먼저).
         TickLab();
         // 폐광: 광차 잔해·무인 터널 이동·탑승 광차 방 넘기기(탑승 중에는 구속이라 아래 출입구 감지가 돌지 않는다).
@@ -497,7 +501,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
         if (CheckSecretPassage()) return;
         var state = RoomState(currentRoom);
-        if (state == null || !state.cleared || state.locked) return;
+        if (state == null || !(state.cleared || ChaseOpened(currentRoom)) || state.locked) return;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         if (player == null || !player.isActiveAndEnabled || player.Health == null || player.Health.IsDead) return;
         // 크레인·다른 연출이 Player를 붙잡고 있는 동안에는 들어가지 않는다.
@@ -675,6 +679,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var room = floor != null ? floor.Room(target) : null;
         if (room == null) return;
         if (encounter != null) { encounter.Stop(true, true); encounter = null; }
+        LeaveChaseRoom(); // 최종훈련: 같은 원점이라 추적자 실물을 거둔다(떠나는 방 기준)
         phase = DungeonRoomPhase.None;
         roomVisitSerial++;
         var door = !teleport && arrival >= 0 && arrival < room.doors.Length ? room.doors[arrival] : null;
@@ -705,6 +710,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         SyncMap();
         NotifyMapChanged();
         RebuildTargets();
+        EnterChaseRoom(teleport, arrival); // 최종훈련: 추적 감독에 새 방·들어온 출입구를 알린다
         RoomEntered?.Invoke(target);
     }
 
@@ -1704,6 +1710,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var start = floor.Room(objectives.ExitRoom);
         if (start == null || start.Id == currentRoom || start.Id < 0 || start.Id >= states.Length) return false;
         roomVisitSerial++;
+        HideChaser(); // 최종훈련: 미리보기 방이 같은 원점에 서므로 추적자 실물을 거둔다
         if (encounter != null)
         {
             int total = encounter.RequiredTotal;
@@ -1806,7 +1813,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
                     if (slot == null || !slot.Assigned || slot.info == null || ActiveStage.ObjectiveFor(slot.slot) == null) continue;
                     bool done = objectives.IsDone(slot.index) || (state != null && state.completedObjectives.Contains(slot.slot));
                     var kind = done ? DungeonObjectiveTargetState.Done : usable ? DungeonObjectiveTargetState.Ready : DungeonObjectiveTargetState.Locked;
-                    targets.Add(new DungeonObjectiveTarget(MarkerAt(ActiveStage.ObjectiveFor(slot.slot) as Component, slot.info, new Vector2Int(4, 6), at), DungeonObjectiveTargetKind.Lever, kind, slot.index));
+                    targets.Add(new DungeonObjectiveTarget(MarkerAt(ActiveStage.ObjectiveFor(slot.slot) as Component, slot.info, new Vector2Int(4, 6), at), floor.objective.TargetKind, kind, slot.index));
                 }
             if (objectives.UsesExit && room.Id == objectives.ExitRoom && room.HasExit && ActiveStage.Exit != null)
             {
@@ -1844,6 +1851,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     {
         if (point != null)
         {
+            // 최종훈련: 마커 자리를 직접 알려 주는 목표 실물(샘플 보관 장치 등)이면 그 값을 먼저 쓴다.
+            if (point.GetComponentInParent<IDungeonObjectiveMarkerPoint>() is IDungeonObjectiveMarkerPoint marked && !(marked is UnityEngine.Object dead && dead == null)) return marked.MarkerPoint;
             var lever = point.GetComponentInParent<PropObjectiveLever>();
             if (lever != null) return lever.MarkerPoint;
             var gate = point.GetComponentInParent<PropExitGate>();

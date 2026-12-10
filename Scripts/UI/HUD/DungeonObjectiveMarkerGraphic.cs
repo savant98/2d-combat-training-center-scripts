@@ -10,6 +10,7 @@ using UnityEngine.UI;
 /// 모양·글리프가 바뀔 때만 Mesh를 다시 만들고, 자리·회전은 RectTransform, 페이드는 CanvasRenderer 알파로 바꾼다. 정점 색은 아래 고정 색(Graphic.color는 흰색 그대로).
 /// 연구소 2차(2026-12-01, optical-lab DESIGN_V2 §6): 샘플 기믹 삭제로 1차 샘플·반납구 글리프를 지웠다(대상 종류는 레버·출구만 — 그 밖의 값은 레버 글리프).
 ///   가장자리 화살·자물쇠 모양은 종류와 무관하다.
+/// 최종훈련(2026-12-08): 샘플 회수 목표의 Sample 글리프(세로 캡슐 + 가운데 이음매 — 1차 샘플 글리프와 같은 모양)를 되살렸다. 반납구는 없다.
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class DungeonObjectiveMarkerGraphic : MaskableGraphic
@@ -116,6 +117,7 @@ public sealed class DungeonObjectiveMarkerGraphic : MaskableGraphic
                 switch (glyph)
                 {
                     case DungeonObjectiveTargetKind.Exit: ExitGlyph(vh, h * .46f, AmberBright); break;
+                    case DungeonObjectiveTargetKind.Sample: SampleGlyph(vh, h * .46f, AmberBright); break;
                     default: LeverGlyph(vh, h * .46f, AmberBright); break;
                 }
                 break;
@@ -155,6 +157,29 @@ public sealed class DungeonObjectiveMarkerGraphic : MaskableGraphic
         Box(vh, Rect.MinMaxRect(w - t, -s, w, s), c);
         Box(vh, Rect.MinMaxRect(-w, s - t, w, s), c);
         Box(vh, Rect.MinMaxRect(-t * .5f, -s, t * .5f, s - t * 1.6f), c);
+    }
+
+    // 샘플 글리프: 세로 캡슐(가운데 사각형 + 위·아래 8각 원) + 가운데 어두운 이음매.
+    private static void SampleGlyph(VertexHelper vh, float s, Color32 c)
+    {
+        float w = s * .42f, h = s * .95f;
+        Box(vh, Rect.MinMaxRect(-w, -h + w, w, h - w), c);
+        Disc(vh, new Vector2(0f, h - w), w, c);
+        Disc(vh, new Vector2(0f, -h + w), w, c);
+        Box(vh, Rect.MinMaxRect(-w, -Mathf.Max(.6f, s * .07f), w, Mathf.Max(.6f, s * .07f)), Shade);
+    }
+
+    // 8각 원(가운데 c, 반지름 r).
+    private static void Disc(VertexHelper vh, Vector2 c, float r, Color32 tint)
+    {
+        int i0 = vh.currentVertCount;
+        vh.AddVert(c, tint, Vector2.zero);
+        for (int k = 0; k < 8; k++)
+        {
+            float a = (22.5f + k * 45f) * Mathf.Deg2Rad;
+            vh.AddVert(c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r, tint, Vector2.zero);
+        }
+        for (int k = 0; k < 8; k++) vh.AddTriangle(i0, i0 + 1 + k, i0 + 1 + (k + 1) % 8);
     }
 
     private static Rect Expand(Rect r, float d) => Rect.MinMaxRect(r.xMin - d, r.yMin - d, r.xMax + d, r.yMax + d);

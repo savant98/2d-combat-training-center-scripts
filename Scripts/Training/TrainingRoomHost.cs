@@ -136,6 +136,14 @@ public sealed class TrainingRoomHost : MonoBehaviour, ILoadingSource
                     // 4차: 시작 방 출구 문(목표가 시작 방 출구 방식일 때)도 함께 준비한다.
                     if (floor.objective != null && floor.objective.UsesStartRoomExit && room.HasExit && floor.layout != null && room.Id == floor.layout.startRoom)
                         items.Add(new WaveSpawnInfo { prefab = floor.objective.ExitPrefab, isRequiredToClear = false });
+                    // 텔레포트 시설과 배정된 목표 실물(레버·샘플 포드)도 함께 준비한다 — 빠지면 그 방에 처음 들어가는 방 교체 순간에 풀이 늘어난다.
+                    foreach (var pad in room.teleports) if (pad?.info?.prefab != null) items.Add(new WaveSpawnInfo { prefab = pad.info.prefab, isRequiredToClear = false });
+                    if (floor.objective != null)
+                        foreach (var slot in room.objectives)
+                        {
+                            var prefab = slot != null && slot.Assigned ? floor.objective.PrefabFor(slot.index) : null;
+                            if (prefab != null) items.Add(new WaveSpawnInfo { prefab = prefab, isRequiredToClear = false });
+                        }
                     groups.Add(items.ToArray());
                 }
             }
