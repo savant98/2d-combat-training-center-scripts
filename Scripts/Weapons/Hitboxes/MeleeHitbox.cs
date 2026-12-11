@@ -85,6 +85,8 @@ public class MeleeHitbox : WorldEntityBase
         StopLifeRoutine();
         base.ForceReturnToPool();
     }
+    private void OnTriggerStay2D(Collider2D collision) => OnTriggerEnter2D(collision);
+
     private void OnTriggerEnter2D(Collider2D collision)
     {
         if (!col.enabled)

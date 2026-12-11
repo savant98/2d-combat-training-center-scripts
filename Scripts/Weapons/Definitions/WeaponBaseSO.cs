@@ -37,6 +37,10 @@ public abstract class WeaponBaseSO : ScriptableObject
     public string weaponAnim = "WeaponPhase";
     public AnimationSetSO animationSet;
 
+    [Header("Attack Kit (확장형 일반 공격·커맨드)")]
+    [Tooltip("지정하면 일반 공격·공중 콤보·방향 커맨드 실행을 이 키트에 위임한다. 비우면 기존 기본 동작을 그대로 사용한다.")]
+    public WeaponAttackKitSO attackKit;
+
     [Header("Feedbacks")]
     public FeedbackDataSO windupFeedback;
     public FeedbackDataSO executeFeedback;
@@ -72,6 +76,8 @@ public abstract class WeaponBaseSO : ScriptableObject
         // 공격 시작 위치와 방향을 보관해 발사 후 플레이어가 이동해도 밀리는 방향을 유지한다.
         [NonSerialized] public Vector2 knockbackOrigin;
         [NonSerialized] public int knockbackFacing;
+        // 다단 타격 등 틱별 방어막·게이지 보상 배율(0 이하면 1.0).
+        [NonSerialized] public float hitRewardScale;
     }
 
     private static int nextPopupGroup;
@@ -82,6 +88,8 @@ public abstract class WeaponBaseSO : ScriptableObject
         if (nextPopupGroup == 0) nextPopupGroup = 1;
         return nextPopupGroup;
     }
+
+    public DamageInfo BuildDamageInfo(DamageInfo info, CharacterController2D owner = null) => WithSource(info, owner);
 
     protected DamageInfo WithSource(DamageInfo info, CharacterController2D owner = null)
     {

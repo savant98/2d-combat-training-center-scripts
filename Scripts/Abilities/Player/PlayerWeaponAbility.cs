@@ -1,7 +1,7 @@
 using DG.Tweening;
 using System.Collections.Generic;
 using UnityEngine;
-public class PlayerWeaponAbility : PlayerAbility
+public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 {
     public override PlayerActionType ActionType => PlayerActionType.Attack;
     public override bool IsActive => abilityState != AbilityState.None;
@@ -30,6 +30,11 @@ public class PlayerWeaponAbility : PlayerAbility
     }
     public string ActiveArmamentId => GetEquippedArmament(currentSetIndex)?.armamentId;
     public bool IsMachineGunAttacking => IsNormalAttackRunning && selectedWeapon is MachineGunWeaponSO;
+    public bool ControlsAttackMovement => activeAttackRunner != null && activeAttackRunner.ControlsMovement;
+    public bool IsAirComboUsed => airComboUsed;
+    public WeaponCommandKind ActiveAttackCommandKind => activeAttackRunner != null && activeAttackRunner.IsActive ? activeAttackRunner.ActiveKind : WeaponCommandKind.None;
+    public int ActiveAttackStepIndex => activeAttackRunner != null && activeAttackRunner.IsActive ? activeAttackRunner.ActiveStepIndex : meleeComboIndex;
+    public bool IsPlungeFalling => activeAttackRunner != null && activeAttackRunner.IsPlungeFalling;
     // 점프가 지금 공격을 끊고 나갈 수 있는지(2026-11-21 사용자 지시 "공격 중 점프도 대시와 똑같이", JumpAbility.TryJump).
     // 대시와 같은 범위다: 회수 단계(PlayerStateMachine.CanPerform의 대시 조건)와 기술 저장 중. 기관총 연사는 끊지 않고 쏘면서 뛰므로 제외한다.
     public bool CanJumpCancel => IsActive && !IsMachineGunAttacking && (isStoringSkill || abilityState == AbilityState.Recover);
@@ -123,6 +128,10 @@ public class PlayerWeaponAbility : PlayerAbility
     private float primaryPressTime = -999f;
     private bool primaryPressPending;
     private bool primaryPressDown;
+    private bool primaryPressRawDown;
+    private readonly Dictionary<WeaponAttackKitSO, IWeaponAttackRunner> attackRunners = new();
+    private IWeaponAttackRunner activeAttackRunner;
+    private bool airComboUsed;
     // 공격·기술 중에 새로 누른 Gear 키(2026-11-17). 끝났을 때 키를 아직 누르고 있으면 충전을 시작한다.
     private bool gearPressQueued;
     private bool gearKeyDown;
@@ -263,6 +272,7 @@ public class PlayerWeaponAbility : PlayerAbility
         // 다음 단계에서 PlayerController에 추가할 이벤트
         controller.OnGearPressed += HandleGearPressed;
         controller.OnGearReleased += HandleGearReleased;
+        controller.OnLanded += HandlePlayerLanded;
         // 쓰러지면 기본 공격 자리 바꾸기(머신건 장착)도 끝난다. 패배 뒤 Lobby로 돌아갈 때 장착 표시만 회수되고 장착이 남지 않게 한다.
         if (controller.Health != null) controller.Health.OnPlayerDeath += HandlePlayerDeath;
 
@@ -331,6 +341,9 @@ public class PlayerWeaponAbility : PlayerAbility
         lastWeaponSwapTime = -999f;
         lastMeleeAttackTime = -999f;
         meleeComboIndex = 0;
+        airComboUsed = false;
+        activeAttackRunner?.Interrupt();
+        activeAttackRunner = null;
         restartAfterHit = false;
         normalWeaponBuffer.Reset();
         secondaryWeaponBuffer.Reset();
@@ -385,7 +398,9 @@ public class PlayerWeaponAbility : PlayerAbility
             RejectAttack(RejectionReason.Busy);
             return;
         }
-        bool down = UseStorageChord && IsDownHeld();
+        bool rawDown = IsDownHeld();
+        bool down = UseStorageChord && rawDown;
+        primaryPressRawDown = rawDown;
         primaryPressPending = false;
         if (UseStorageChord && gearState == GearState.Inactive && storedSkills.Count > 0)
         {
@@ -469,19 +484,19 @@ public class PlayerWeaponAbility : PlayerAbility
         }
         if (normalWeaponBuffer.ConsumeIfValid())
         {
-            // 새로 누른 공격만 저장 기술을 꺼낸다. 공격 키를 누르고 있어 이어지는 반복 공격으로는 꺼내지 않는다.
+            // 새로 누른 공격만 저장 기술을 꺼낸다(저장된 기어 스킬 최우선). 공격 키를 누르고 있어 이어지는 반복 공격으로는 꺼내지 않는다.
             if (down && storedSkills.Count > 0)
             {
                 suppressHeldPrimaryUntilRelease = true;
                 TryUseStoredSkill();
                 return;
             }
-            StartNormalWeapon();
+            StartNormalWeapon(true);
             return;
         }
         // 누른 채 반복되는 기본 공격은 실패 안내를 다시 재생하지 않는다.
         if (CanRepeatPrimary && !WaitsForJumpRise && GetAttackBlock(normalWeapon, true) == RejectionReason.None)
-            StartNormalWeapon();
+            StartNormalWeapon(false);
     }
     // 누르고 있어 이어지는 공격이 막 뛴 점프를 그 자리에서 멈추지 않게 한다(2026-11-21 "공격 중 점프").
     // 시작할 때 세로 속도를 지우고 중력을 끄는 기본 무기(해머·칼·레일건·작열탄, StartWindup)는 점프 상승이 끝날 때(최고점)까지 반복을 미룬다.
@@ -683,7 +698,7 @@ public class PlayerWeaponAbility : PlayerAbility
 
         return false;
     }
-    private void StartNormalWeapon()
+    private void StartNormalWeapon(bool isFreshPress = true)
     {
         normalWeaponBuffer.Reset();
         if (normalWeapon == null) return;   // 기본 무기가 없는 자리(데이터 누락)는 공격하지 않는다
@@ -691,6 +706,33 @@ public class PlayerWeaponAbility : PlayerAbility
         if (RejectAttack(GetAttackBlock(normalWeapon, true)))
             return;
 
+        if (normalWeapon.attackKit != null)
+        {
+            bool downHeld = isFreshPress && (primaryPressRawDown || IsDownHeld());
+            primaryPressRawDown = false;
+            var ctx = BuildCommandContext(downHeld, isFreshPress);
+            WeaponCommandKind cmd = normalWeapon.attackKit.ResolveCommand(ctx);
+            if (cmd == WeaponCommandKind.Blocked || cmd == WeaponCommandKind.None)
+                return;
+
+            selectedWeapon = normalWeapon;
+            skillGauge -= normalWeapon.skillGauge;
+            MarkWeaponUsed(normalWeapon);
+            PublishSkillGauge();
+            CancelGear();
+
+            var runner = GetOrCreateRunner(normalWeapon);
+            activeAttackRunner = runner;
+            if (!runner.TryStartOrChain(ctx, cmd))
+            {
+                activeAttackRunner = null;
+                return;
+            }
+            abilityState = runner.Phase;
+            return;
+        }
+
+        primaryPressRawDown = false;
         selectedWeapon = normalWeapon;
 
         if (selectedWeapon is MeleeWeaponSO melee)
@@ -781,12 +823,22 @@ public class PlayerWeaponAbility : PlayerAbility
             if (storedSkills.Count > 0) storedSkillBuffer.RegisterInput();
             else RejectAttack(RejectionReason.Unavailable);
         }
+        if (controller.IsGrounded && controller.Velocity.y <= 0f && (activeAttackRunner == null || !activeAttackRunner.IsActive))
+            airComboUsed = false;
+
         RepeatPrimaryInput();
         if (abilityState != AbilityState.None)
         {
-            // 아래 + 공격: 기본 공격 중이면 곧바로 끊고 저장 기술, 다른 기술의 회수 중이면 끝날 때까지 남겨 둔다
+            // 아래 + 공격: 기본 공격 중이면 곧바로 끊고 저장 기술(저장된 기어 스킬 최우선), 다른 기술의 회수 중이면 끝날 때까지 남겨 둔다
             if (!manager.DashAbility.IsActive && TryCancelIntoStoredSkill())
             {
+                UpdateWeaponCooldownUI();
+                UpdateGearStageCooldownUI();
+                return;
+            }
+            if (activeAttackRunner != null && activeAttackRunner.IsActive)
+            {
+                TickActiveAttackRunner();
                 UpdateWeaponCooldownUI();
                 UpdateGearStageCooldownUI();
                 return;
@@ -965,6 +1017,11 @@ public class PlayerWeaponAbility : PlayerAbility
         if (RejectAttack(GetWeaponReadinessBlock(storedSkills[0].Weapon))) { storedSkillBuffer.Reset(); return false; }
         storedSkillBuffer.Reset();
         // 끊는 기본 공격의 모습·판정·남은 연사를 정리한다(selectedWeapon을 바꾸기 전에 해야 기본 근접 공격으로 알아본다)
+        if (activeAttackRunner != null)
+        {
+            activeAttackRunner.Interrupt();
+            activeAttackRunner = null;
+        }
         FinishModelReturn();
         ClearNormalMeleePresentation();
         StopAllCoroutines();
@@ -1055,6 +1112,9 @@ public class PlayerWeaponAbility : PlayerAbility
         selectedWeapon = normalWeapon;
 
         meleeComboIndex = 0;
+        airComboUsed = false;
+        activeAttackRunner?.Interrupt();
+        activeAttackRunner = null;
         lastMeleeAttackTime = -999f;
         lastWeaponSwapTime = Time.time;
         comboQueuedThisStep = false;
@@ -1117,6 +1177,7 @@ public class PlayerWeaponAbility : PlayerAbility
         ArmamentUnlocks.Changed -= RefreshUnlocks;
         EnemyHealth.DamageApplied -= OnEnemyDamageApplied;
         EnemyShieldSystem.ShieldDamageApplied -= OnEnemyDamageApplied;
+        if (controller != null) controller.OnLanded -= HandlePlayerLanded;
         if (controller != null && controller.Health != null)
         {
             controller.Health.OnPlayerDeath -= HandlePlayerDeath;
@@ -1142,7 +1203,8 @@ public class PlayerWeaponAbility : PlayerAbility
             if (armament == null || armament.armamentId != "Hammer") continue;
             var source = info.sourceWeapon;
             // 평타 환산(5차 지시): 평타 1타 = 1, 회전 망치 한 틱 = 1/3, 지면 평탄화 적중 = 5(한 번 쓸 때 한 번), 반격은 성공 때 FillBarrier로 즉시.
-            if (source == armament.normal) Traits.AddBarrierHits(1f, source);
+            float barrierScale = info.hitRewardScale > 0f ? info.hitRewardScale : 1f;
+            if (source == armament.normal) Traits.AddBarrierHits(1f * barrierScale, source);
             else if (source == armament.gearStage2) Traits.AddBarrierHits(1f / 3f, source);
             else if (source == armament.gearStage3) Traits.AddBarrierHits(5f, source, 1.5f);
             break;
@@ -1585,6 +1647,8 @@ public class PlayerWeaponAbility : PlayerAbility
     public void UnregisterGrabCleanup(System.Action cleanup) => grabCleanup -= cleanup;
     public void CancelForGrab()
     {
+        activeAttackRunner?.Interrupt();
+        activeAttackRunner = null;
         Interrupt();
         controller.PlayerCounterState.EndCounter();
         controller.PlayerCounterState.EndInvulnerability();
@@ -1636,6 +1700,11 @@ public class PlayerWeaponAbility : PlayerAbility
         // 아직 효과가 없던 첫 타격을 경직 뒤 다시 시작한다면, 시작할 때 남긴 쿨다운 기록도 지운다(쿨다운이 있는 기본 무기 - 레일건 - 가 다시 시작을 막지 않게).
         // 시작할 때 쿨다운을 통과했으므로 그 전 기록은 이미 지난 값이라 지워도 쿨다운 판정은 같다.
         if (restartAfterHit) weaponLastUseTimes.Remove(selectedWeapon);
+        if (activeAttackRunner != null)
+        {
+            activeAttackRunner.Interrupt();
+            activeAttackRunner = null;
+        }
         CancelSpecialAttack();
         ClearNormalMeleePresentation();
 
@@ -2349,6 +2418,182 @@ public class PlayerWeaponAbility : PlayerAbility
         normalWeapon = target;
         BindWeaponEvent(normalWeapon);
         meleeComboIndex = 0;
+    }
+    #endregion
+
+    #region Extensible Weapon Attack Kit Host
+    internal float? VerificationHorizontalInput { get; set; }
+    PlayerController IWeaponAttackHost.Controller => controller;
+    FeedbackPlayer IWeaponAttackHost.FeedbackPlayer => feedbackPlayer;
+    float IWeaponAttackHost.HorizontalMoveInput => VerificationHorizontalInput ?? controller.MoveInput.x;
+
+    IWeaponComboVisualRig IWeaponAttackHost.ResolveVisualRig(string rigIdentifier)
+    {
+        if (controller == null || controller.model == null) return null;
+        var behaviours = controller.model.GetComponentsInChildren<MonoBehaviour>(true);
+        for (int i = 0; i < behaviours.Length; i++)
+        {
+            if (behaviours[i] is IWeaponComboVisualRig rig && (string.IsNullOrEmpty(rigIdentifier) || rig.RigId == rigIdentifier))
+                return rig;
+        }
+        return null;
+    }
+
+    void IWeaponAttackHost.NotifyStepStarted(WeaponBaseSO weapon, WeaponCommandKind kind, int stepIndex)
+    {
+        TrainingChecklistEffects.For(controller)?.MarkAttack();
+        FinishModelReturn();
+        attackRun++;
+        rifleShotQueued = false;
+        meleeComboIndex = Mathf.Max(0, stepIndex);
+        abilityState = AbilityState.Windup;
+    }
+
+    void IWeaponAttackHost.NotifyHitEnemy(WeaponBaseSO source, CharacterController2D owner, Vector2 hitPoint, float rewardScale)
+    {
+        if (owner != controller || source == null) return;
+        if (DestructibleProp.ConsumeRewardHit(source, owner, hitPoint)) return;
+        float gain = source.skillGainPerHit * (rewardScale > 0f ? rewardScale : 1f);
+        if (gain > 0f) AddSkillGauge(gain);
+    }
+
+    void IWeaponAttackHost.NotifyAirComboConsumed()
+    {
+        airComboUsed = true;
+    }
+
+    void IWeaponAttackHost.NotifyAttackEnded(bool recoverEndsAtIdle)
+    {
+        activeAttackRunner = null;
+        if (controller.IsGrounded) airComboUsed = false;
+        rifleShotQueued = false;
+        meleeComboIndex = 0;
+        comboQueuedThisStep = false;
+        comboQueuedByHold = false;
+        controller.PlayerCounterState.EndCounter();
+        if (controller.animator != null) controller.animator.WriteDefaultValues();
+        RestoreExecutionModel(false);
+        if (!manager.DashAbility.IsActive) controller.GravityOn = true;
+        abilityState = AbilityState.None;
+        if (selectedWeapon != null && controller.animator != null)
+            controller.animator.SetInteger(selectedWeapon.weaponAnim, 0);
+        if (controller.animator != null && controller.animator.isActiveAndEnabled)
+        {
+            controller.animator.Play("Idle", 0, 0f);
+            controller.animator.Update(0f);
+        }
+        normalWeaponBuffer.Reset();
+        secondaryWeaponBuffer.Reset();
+        RefreshNormalWeapon();
+    }
+
+    private void HandlePlayerLanded()
+    {
+        if (activeAttackRunner != null && activeAttackRunner.IsActive)
+        {
+            activeAttackRunner.OnLanded();
+            if (activeAttackRunner.ActiveKind != WeaponCommandKind.AirPlunge)
+                airComboUsed = false;
+        }
+        else
+        {
+            airComboUsed = false;
+        }
+    }
+
+    private IWeaponAttackRunner GetOrCreateRunner(WeaponBaseSO weapon)
+    {
+        if (attackRunners.TryGetValue(weapon.attackKit, out var existing)) return existing;
+        var created = weapon.attackKit.CreateRunner(this, weapon);
+        attackRunners[weapon.attackKit] = created;
+        return created;
+    }
+
+    private WeaponCommandContext BuildCommandContext(bool downHeld, bool isFreshPress)
+    {
+        bool runnerActive = activeAttackRunner != null && activeAttackRunner.IsActive;
+        return new WeaponCommandContext(
+            controller,
+            controller.IsGrounded,
+            VerificationHorizontalInput.HasValue ? new Vector2(VerificationHorizontalInput.Value, controller.MoveInput.y) : controller.MoveInput,
+            controller.Facing,
+            downHeld,
+            isFreshPress,
+            airComboUsed,
+            runnerActive,
+            runnerActive ? activeAttackRunner.ActiveKind : WeaponCommandKind.None,
+            runnerActive ? activeAttackRunner.ActiveStepIndex : -1,
+            abilityState);
+    }
+
+    private void TickActiveAttackRunner()
+    {
+        WeaponAttackKitSO kit = selectedWeapon != null ? selectedWeapon.attackKit : null;
+        if (kit != null)
+        {
+            if (normalWeaponBuffer.ConsumeIfValid())
+            {
+                bool downHeld = primaryPressRawDown || IsDownHeld();
+                primaryPressRawDown = false;
+                var ctx = BuildCommandContext(downHeld, true);
+                WeaponCommandKind cmd = kit.ResolveCommand(ctx);
+                if (cmd != WeaponCommandKind.None && cmd != WeaponCommandKind.Blocked)
+                    activeAttackRunner.TryStartOrChain(ctx, cmd);
+            }
+            else if (CanRepeatPrimary && !IsDownHeld())
+            {
+                var ctx = BuildCommandContext(false, false);
+                activeAttackRunner.TryQueueHoldRepeat(ctx);
+            }
+            else if (!InputManager.Held(Button.Attack) && activeAttackRunner is WeaponComboAttackRunner comboRunner)
+            {
+                comboRunner.CancelHoldQueueIfReleased();
+            }
+        }
+
+        if (activeAttackRunner != null && activeAttackRunner.IsActive)
+        {
+            activeAttackRunner.Tick(SwordFinisherCinematic.DeltaFor(controller));
+        }
+
+        if (activeAttackRunner != null && activeAttackRunner.IsActive)
+        {
+            abilityState = activeAttackRunner.Phase;
+        }
+    }
+
+    /// <summary>자동 Play Mode 검증 전용: 현재 입력·접지 상태에서 무기 공격 키트 입력을 1회 주입한다.</summary>
+    internal bool SimulateNormalAttackForVerification(bool downHeld, bool isFreshPress = true)
+    {
+        if (normalWeapon == null || normalWeapon.attackKit == null) return false;
+        // 저장된 기어 스킬 최우선 규칙을 동일하게 적용한다.
+        if (isFreshPress && downHeld && UseStorageChord && gearState == GearState.Inactive && storedSkills.Count > 0)
+        {
+            TryUseStoredSkill();
+            return IsActive;
+        }
+
+        var ctx = BuildCommandContext(downHeld, isFreshPress);
+        WeaponCommandKind cmd = normalWeapon.attackKit.ResolveCommand(ctx);
+        if (cmd == WeaponCommandKind.None || cmd == WeaponCommandKind.Blocked) return false;
+
+        if (activeAttackRunner != null && activeAttackRunner.IsActive)
+        {
+            bool handled = activeAttackRunner.TryStartOrChain(ctx, cmd);
+            if (handled) abilityState = activeAttackRunner.Phase;
+            return handled;
+        }
+
+        selectedWeapon = normalWeapon;
+        var runner = GetOrCreateRunner(normalWeapon);
+        activeAttackRunner = runner;
+        if (!runner.TryStartOrChain(ctx, cmd))
+        {
+            activeAttackRunner = null;
+            return false;
+        }
+        abilityState = runner.Phase;
+        return true;
     }
     #endregion
 }

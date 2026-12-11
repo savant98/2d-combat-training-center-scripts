@@ -38,6 +38,11 @@ public class MoveAbility : PlayerAbility
     {
         if (manager.DashAbility.IsActive) return;
 
+        // 공격 키트(전진 콤보·급강하 등)가 직접 이동 속도를 제어하는 동안에는 가로 속도를 덮어쓰지 않는다.
+        if (manager.StateMachine.CurrentState == PlayerState.Attack
+            && manager.AttackAbility != null && manager.AttackAbility.ControlsAttackMovement)
+            return;
+
         // 기관총 연사 중에는 공격 상태여도 평소 속도로 움직인다(2026-11-21 사용자 지시: 이동 속도 감소·방향 전환 제한 완전 해제).
         bool firingMachineGun = manager.StateMachine.CurrentState == PlayerState.Attack
             && manager.AttackAbility.IsMachineGunAttacking;
