@@ -325,6 +325,13 @@ public static class MineRailNetwork
     /// 장치가 붙은 막다른 끝에 닿으면 Stopped(stop = 그 장치, 자리는 끝), 장치 없는 막다른 끝이면 OpenEnd(자리는 끝, 남은 거리는 버린다).
     /// </summary>
     public static MineRailStep Advance(ref MineRailCursor cursor, float distance, int lane, out IMineRailStop stop, ref int switches)
+        => Advance(ref cursor, distance, lane, null, out stop, ref switches);
+
+    /// <summary>
+    /// Advance와 같고 차선 계획(plan — 폐광 3차 G8 조합 광차)을 따른다: 마디에 적힌 갈래가 있으면(그리고 그 마디에서 되돌아가는 갈래가 아니면) 그 갈래로,
+    /// 없으면 lane으로 고른다. 지난 마디의 기록은 지운다(핀이 지났다). plan이 null이면 기존 Advance와 같다.
+    /// </summary>
+    public static MineRailStep Advance(ref MineRailCursor cursor, float distance, int lane, MineRailLanePlan plan, out IMineRailStop stop, ref int switches)
     {
         stop = null;
         if (!cursor.IsValid) return MineRailStep.OpenEnd;
@@ -354,7 +361,10 @@ public static class MineRailNetwork
             distance -= room;
             cursor.Distance = next != null ? nodeAt : (cursor.Direction > 0 ? track.Length : 0f);
             if (next == null) return MineRailStep.OpenEnd;
-            if (!Choose(next, cursor, lane, out var chosen))
+            MineRailCursor chosen = default;
+            bool planned = plan != null && plan.TryGet(next, out chosen) && Continues(next, cursor, chosen);
+            plan?.Remove(next);
+            if (!planned && !Choose(next, cursor, lane, out chosen))
             {
                 stop = next.Stop;
                 return stop != null ? MineRailStep.Stopped : MineRailStep.OpenEnd;
@@ -446,6 +456,13 @@ public static class MineRailNetwork
             probe = chosen;
         }
         return false;
+    }
+
+    /// <summary>적힌 갈래 chosen이 마디 node에서 arriving에 이어 갈 수 있는 갈래인지(그 마디의 선로이고 들어온 선로를 되돌아가지 않음 — 차선 계획 검사).</summary>
+    public static bool Continues(Node node, MineRailCursor arriving, MineRailCursor chosen)
+    {
+        if (node == null || !chosen.IsValid || !node.Has(chosen.Track)) return false;
+        return !(chosen.Track == arriving.Track && chosen.Direction == -arriving.Direction && Mathf.Abs(chosen.Distance - arriving.Distance) < 1e-3f);
     }
 
     /// <summary>마디 node에서 arriving 방향으로 이어 갈 갈래를 고른다(없으면 false). 고르기 규칙은 클래스 설명.</summary>
@@ -553,6 +570,36 @@ public static class MineRailNetwork
             var port = candidate.Ports[0];
             inward = new MineRailCursor { Track = port.Track, Distance = port.Distance, Direction = port.AtStart ? 1 : -1 };
             return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// rail의 처음(last = false)·마지막(last = true) 끝이 다른 레일의 '가운데'에 합류하면 그 합류 지점(상대 레일 위, 월드)을 준다(2026-12-10 걷는 면 합류 끝 맞춤).
+    /// Build가 이미 계산한 마디(끝점 → 상대 선로 위 거리)를 읽어 상대 선로의 그 자리 점을 돌려준다. 끝점끼리만 묶인 마디·합류 없는 끝은 false. 할당 없음.
+    /// </summary>
+    public static bool TryGetEndJoin(PropMineRail rail, bool last, out Vector2 world)
+    {
+        EnsureBuilt();
+        world = default;
+        if (rail == null) return false;
+        foreach (var track in tracks)
+        {
+            if (track.Rail != rail) continue;
+            float end = last ? track.Length : 0f;
+            for (int i = 0; i < track.NodeCount; i++)
+            {
+                var node = track.NodeAt(i, out float at);
+                if (Mathf.Abs(at - end) > 1e-3f) continue;
+                foreach (var port in node.Ports)
+                {
+                    if (port.Track == track || port.AtStart || port.AtEnd) continue;
+                    world = port.Track.PointAt(port.Distance);
+                    return true;
+                }
+                return false;
+            }
+            return false;
         }
         return false;
     }

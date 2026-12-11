@@ -62,8 +62,10 @@ public sealed class MineCartAggro
         if (clock > 0f) return;
         clock = Interval;
         carts.Clear();
+        // 후보 = 적재 광차만(폐광 3차 G3, 사용자 결정 D2 — 빈 광차는 피해 면제라 노리지 않는다. 조준점도 꺼져 있어 이중으로 막힌다).
+        // 노리던 광차가 빈 광차가 되면 아래 valid 판정에서 빠져 다시 고르거나(후보가 없으면) Release로 Player에게 돌아간다.
         foreach (var cart in MineCart.Active)
-            if (cart != null && cart.Usable && cart.AimPoint != null && cart.AimPoint.gameObject.activeInHierarchy) carts.Add(cart);
+            if (cart != null && cart.Vulnerable && cart.AimPoint != null && cart.AimPoint.gameObject.activeInHierarchy) carts.Add(cart);
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         bool playerOk = player != null && player.isActiveAndEnabled;
         for (int i = entries.Count - 1; i >= 0; i--)
@@ -92,6 +94,47 @@ public sealed class MineCartAggro
             }
             Apply(e);
         }
+    }
+
+    /// <summary>
+    /// 탑승 반응(폐광 3차 G5c X12): 등록된 적 전부가 holdTime초 동안 cart를 노리게 한다. cart가 적재 광차(Vulnerable)이고 조준점이 켜져 있을 때만
+    /// 광차 조준점으로 바꾸고, 아니면(빈 광차 — 피해 면제·조준 후보 아님) 아무것도 덮어쓰지 않는다(빈 광차에 탄 Player가 기본 대상이라 결과적으로 광차 쪽으로 몰린다).
+    /// 다른 장치가 정한 대상은 건드리지 않는다. 바꾼 적 수를 돌려준다.
+    /// </summary>
+    public int Prefer(MineCart cart, float holdTime)
+    {
+        if (!Preferable(cart)) return 0;
+        int changed = 0;
+        for (int i = entries.Count - 1; i >= 0; i--)
+        {
+            var e = entries[i];
+            if (e.enemy == null || !e.enemy.isActiveAndEnabled) { entries.RemoveAt(i); continue; }
+            if (PreferEntry(e, cart, holdTime)) changed++;
+        }
+        return changed;
+    }
+
+    /// <summary>적 하나만 Prefer(등록된 적이 아니면 먼저 등록한다). 바꿨으면 true.</summary>
+    public bool Prefer(EnemyController enemy, MineCart cart, float holdTime)
+    {
+        if (enemy == null || !Preferable(cart)) return false;
+        Register(enemy);
+        foreach (var e in entries)
+            if (e.enemy == enemy) return PreferEntry(e, cart, holdTime);
+        return false;
+    }
+
+    private static bool Preferable(MineCart cart)
+        => cart != null && cart.Vulnerable && cart.AimPoint != null && cart.AimPoint.gameObject.activeInHierarchy;
+
+    private bool PreferEntry(Entry e, MineCart cart, float holdTime)
+    {
+        // 다른 장치가 정한 대상(서버 조준점 등)은 건드리지 않는다.
+        if (e.enemy.TargetOverride != null && (e.target == null || e.enemy.TargetOverride != e.target.AimPoint)) return false;
+        e.target = cart;
+        e.hold = Mathf.Max(e.hold, holdTime);
+        Apply(e);
+        return true;
     }
 
     // 가까운 쪽(광차는 CartBias 가중). Player가 없으면 가장 가까운 광차.

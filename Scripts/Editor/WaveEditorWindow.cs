@@ -1485,6 +1485,7 @@ public partial class WaveEditorWindow : EditorWindow
         GUILayout.Label("세부 설정", EditorStyles.miniBoldLabel);
         foreach (var parameter in device.Parameters)
         {
+            if (DungeonMineRailPaths.IsRail(prefab) && MineRailPath.IsPointKey(parameter.Key)) continue; // 레일 점은 레일 경로 패널에서 편집
             float value = WaveDeviceSettings.Value(current, parameter);
             bool custom = WaveDeviceSettings.Has(current, parameter.Key);
             using (new EditorGUILayout.HorizontalScope())

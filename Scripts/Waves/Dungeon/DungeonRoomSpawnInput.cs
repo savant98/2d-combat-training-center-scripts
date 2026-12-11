@@ -19,6 +19,14 @@ public static class DungeonRoomSpawnInput
     /// emptyCells = 실내 칸 − 고체 지형 칸 − 고체 Prop이 덮는 칸(적 수 공식의 A).
     /// </summary>
     public static DungeonSpawnMapInput Build(DungeonRoomData room, DungeonRoomStage stage, DungeonObjectiveSO objective, Vector2 playerFeet, float clearance, out int emptyCells)
+        => Build(room, stage, objective, playerFeet, clearance, false, out emptyCells);
+
+    /// <summary>
+    /// 레일 받침 오버로드(폐광 3차 G5c X24·D62·D77): railSupport면 방 Prop 중 레일(PropMineRail)의 걷는 구간을 입력의 railSurfaces에 넣는다
+    /// (칸 격자·빈 칸 수·제외는 그대로 — 가중 TryPick의 지상 몸만 쓴다). railSupport가 false면 기존 오버로드와 같다.
+    /// </summary>
+    public static DungeonSpawnMapInput Build(DungeonRoomData room, DungeonRoomStage stage, DungeonObjectiveSO objective, Vector2 playerFeet, float clearance,
+        bool railSupport, out int emptyCells)
     {
         var input = new DungeonSpawnMapInput();
         emptyCells = 0;
@@ -55,10 +63,20 @@ public static class DungeonRoomSpawnInput
         if (room.HasExit) input.exclusions.Add(DungeonSpawnBlockers.FootprintRect(room.exit, DungeonExitSlot.Size));
         // 시작 좌표(템플릿 맵 층 시작 위치 — 발 기준 3×3)
         input.exclusions.Add(new Rect(room.entry.x - 1.5f, room.entry.y, 3f, 3f));
+        // 레일 걷는 면(폐광 루프 — 레일 Prop은 장식 종류라 위 제외·고체에 들지 않는다)
+        if (railSupport)
+            foreach (var info in room.props ?? Array.Empty<WaveSpawnInfo>()) input.AddRailSurface(info);
 
         emptyCells = EmptyCells(room, input.interior, input.solidProps);
         return input;
     }
+
+    /// <summary>
+    /// 폐광 3차 G5c(X25·D77): 출입구 앞 생성 제외 구역(실내 벽면에서 DoorFrontWidth칸 — 이 Build의 4칸 폭)의 실내 쪽 가장자리 바닥 점(방 로컬).
+    /// 남은 잔해 출입구 가중의 기준점이다: 오른쪽 출입구 = (wallFaceX − 4, floorY), 왼쪽 = (wallFaceX + 4, floorY).
+    /// </summary>
+    public static Vector2 DoorFrontEdge(DungeonDoorSocket door)
+        => new Vector2(door.side == DungeonDoorSide.Right ? door.wallFaceX - DoorFrontWidth : door.wallFaceX + DoorFrontWidth, door.floorY);
 
     /// <summary>실내 외접 범위(Rect, 칸 경계)를 칸 범위로.</summary>
     public static RectInt InteriorCells(Rect interior)

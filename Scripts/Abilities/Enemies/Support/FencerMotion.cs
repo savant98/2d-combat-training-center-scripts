@@ -91,6 +91,7 @@ public static class FencerMotion
     /// 벽은 rayOrigin에서 수평 광선으로 찾고, 막는 점(앞 끝)이 frontOffset만큼 앞에 있다고 보고 wallMargin을 남긴다.
     /// 바닥은 몸 앞 끝 아래를 probeStep 간격으로 확인해, floorDepth보다 깊게 끊기기 직전까지로 줄인다(공중이면 바닥은 보지 않는다).
     /// floorDepth는 실행 중 발판 끝 판정(HasFloorAhead 깊이)과 같게 줘야 계획과 실제 멈춤이 맞는다.
+    /// 경사·레일 바닥은 앞 탐침의 바닥에서 이어 보는 사슬(RaycastMotor2D.SlopeFloorAt의 from)로 실행 중 판정과 같은 이음 규칙을 쓴다.
     /// hitsWall은 벽이 최종 제한일 때만 true다(발판 끝이 먼저 막으면 false).
     /// </summary>
     public static float ClearDistance(EnemyController controller, int direction, float wanted, Vector2 rayOrigin, float frontOffset,
@@ -120,15 +121,25 @@ public static class FencerMotion
             ? controller.transform.position.y + (box.offset.y - box.size.y * .5f) * Mathf.Abs(controller.transform.lossyScale.y)
             : controller.transform.position.y;
         Vector2 feet = new(controller.transform.position.x, feetY);
+        // [경사] 경사·레일 바닥은 앞 탐침이 찾은 바닥에서 사슬로 이어 본다(실행 중 HasFloorAhead와 같은 규칙). 사슬에 들어서면 처음 발 높이의 광선은 쓰지 않는다.
+        RaycastHit2D link = default;
+        bool chained = false;
         for (float s = probeStep; s <= limit + .001f; s += probeStep)
         {
-            var floor = motor.RaycastFloorBelow(feet + dir * (halfWidth + s), .1f, Mathf.Max(.05f, floorDepth));
+            var floor = chained ? default : motor.RaycastFloorBelow(feet + dir * (halfWidth + s), .1f, Mathf.Max(.05f, floorDepth));
+            // [경사] 경사·레일이 있는 장면에서만 이어 본다(평지 장면에서는 질의 없이 빈 결과라 기존과 같다).
+            if (floor.collider == null)
+            {
+                floor = motor.SlopeFloorAt(feet.x + dir.x * (halfWidth + s), Mathf.Max(.05f, floorDepth), link);
+                if (floor.collider != null) chained = true;
+            }
             if (floor.collider == null)
             {
                 limit = Mathf.Max(0f, s - probeStep);
                 hitsWall = false;
                 break;
             }
+            link = floor;
         }
         return limit;
     }

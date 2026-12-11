@@ -62,10 +62,10 @@ using UnityEngine.UI;
 /// - 연구소 7차(2026-12-02, 사용자 '수류탄 방어시설은 이제 삭제하고, 그 자리를 게틀링건이나 레이저포로'): 전격 수류탄(LabDefenseKind 값 2) 번개 글리프를 지웠다.
 ///   삭제된 값 2를 포함해 모르는 종류는 게틀링 글리프로 그린다(콘솔·방어 장치 공통). 범례는 그대로 11칸(콘솔·방어 장치 칩의 대표 글리프 = 게틀링).
 /// </summary>
-public static class DungeonMapMesh
+public static partial class DungeonMapMesh
 {
     /// <summary>색·두께. 1080p 기준 UI 단위(= px).</summary>
-    public sealed class Style
+    public sealed partial class Style
     {
         // 판(상황판과 같은 값)
         public Color32 plateFill = new Color32(8, 17, 29, 219);          // #08111d α.86
@@ -1216,6 +1216,7 @@ public static class DungeonMapMesh
     public struct RoomMarkStats
     {
         public int vertices;
+        /// <summary>출입구 수(열림·잠김·봉인). 잔해 막힘(Blocked)은 잠김과 같은 모양으로 그려 lockedDoors에 센다.</summary>
         public int doors, openDoors, lockedDoors, sealedDoors;
         public int teleports, repairs, objectives, objectivesDone, facilities;
         /// <summary>4차: 출구 문 표식 수·그중 열린 것.</summary>
@@ -1235,6 +1236,8 @@ public static class DungeonMapMesh
         /// <summary>연구소 2차: 같은 방 안 다른 배지와 겹쳐 옆으로 비킨 배지 수.</summary>
         public int moved;
         public int clipped;
+        /// <summary>폐광 3차 G7b: 폐광 배지(소환·경유지·하역장) 수·상태·램프.</summary>
+        public MineBadgeStats mine;
     }
 
     /// <summary>
@@ -1284,7 +1287,7 @@ public static class DungeonMapMesh
                 DoorGlyph(ref ctx, c, door.side, state, cell, style);
                 stats.doors++;
                 if (state == DungeonDoor.DoorState.Open) stats.openDoors++;
-                else if (state == DungeonDoor.DoorState.Locked) stats.lockedDoors++;
+                else if (state == DungeonDoor.DoorState.Locked || state == DungeonDoor.DoorState.Blocked) stats.lockedDoors++;
                 else stats.sealedDoors++;
                 if (rooms != null) NeighborDot(ref ctx, DoorRect(c, cell), Find(rooms, door.toRoom), style, ref stats);
             }
@@ -1363,6 +1366,12 @@ public static class DungeonMapMesh
                         drawn = JumpPadBadge(ref ctx, c, side, style);
                         if (drawn) stats.jumpPads++;
                         break;
+                    // 폐광 3차 G7b: 소환 지점·경유지·하역장(상태는 원본 IDungeonMineMapSource — DungeonMapMesh.Mine)
+                    case DungeonDetailMarkerKind.MineSummon:
+                    case DungeonDetailMarkerKind.MineWaypoint:
+                    case DungeonDetailMarkerKind.MineUnload:
+                        drawn = MineSiteBadge(ref ctx, c, side, point, states, style, ref stats.mine);
+                        break;
                 }
                 if (drawn) NoteBadge(ref stats.minBadge, side);
             }
@@ -1374,12 +1383,14 @@ public static class DungeonMapMesh
 
     // 출입구 관 한 개(점유 2×3칸 — 최소 6×10px, 가운데 c). 위·아래 플랜지(몸통보다 양옆으로 조금 나온 테)는 모든 상태에 그린다.
     // 열림 = 밝은 청록 몸통 + 바깥 겹 꺾쇠(»), 잠김 = 빨강 몸통 + 어두운 셔터 줄 2개 + 가운데 볼트, 봉인 = 빨강 테두리 + 대각 경고 줄무늬 2개.
+    // 잔해 막힘(Blocked)은 전용 글리프를 정하기 전까지 잠김과 같은 모양으로 그린다(지나갈 수 없는 출입구 — 꺾쇠 없음).
     private static void DoorGlyph(ref Ctx ctx, Vector2 c, DungeonDoorSide side, DungeonDoor.DoorState state, float cell, Style style)
     {
         var rect = DoorRect(c, cell);
         float hw = rect.width * .5f;
         float flange = Mathf.Max(1.2f, cell * .35f), lip = DoorLip(rect);
-        Color32 main = state == DungeonDoor.DoorState.Open ? style.doorOpen : state == DungeonDoor.DoorState.Locked ? style.doorLocked : style.doorSealed;
+        bool lockedLook = state == DungeonDoor.DoorState.Locked || state == DungeonDoor.DoorState.Blocked;
+        Color32 main = state == DungeonDoor.DoorState.Open ? style.doorOpen : lockedLook ? style.doorLocked : style.doorSealed;
         AddClipped(ref ctx, Rect.MinMaxRect(rect.xMin - lip, rect.yMax - flange, rect.xMax + lip, rect.yMax), main);
         AddClipped(ref ctx, Rect.MinMaxRect(rect.xMin - lip, rect.yMin, rect.xMax + lip, rect.yMin + flange), main);
         if (state == DungeonDoor.DoorState.Sealed)
@@ -1396,7 +1407,7 @@ public static class DungeonMapMesh
             return;
         }
         AddClipped(ref ctx, rect, main);
-        if (state == DungeonDoor.DoorState.Locked)
+        if (lockedLook)
         {
             float line = Mathf.Max(1f, cell * .25f);
             for (int k = 1; k <= 2; k++)
@@ -1713,6 +1724,9 @@ public static class DungeonMapMesh
             case DungeonDetailMarkerKind.RemoteConsole:
             case DungeonDetailMarkerKind.DefenseWeapon:
             case DungeonDetailMarkerKind.ShieldField:
+            case DungeonDetailMarkerKind.MineSummon:
+            case DungeonDetailMarkerKind.MineWaypoint:
+            case DungeonDetailMarkerKind.MineUnload:
                 return true;
             default:
                 return false;
@@ -2479,6 +2493,8 @@ public static class DungeonMapMesh
         /// <summary>연구소 2차: 같은 방 안 다른 배지와 겹쳐 옆으로 비킨 배지 수(모든 방 합).</summary>
         public int moved;
         public int clipped;
+        /// <summary>폐광 3차 G7b: 폐광 배지(소환·경유지·하역장) 수·상태·램프(모든 방 합).</summary>
+        public MineBadgeStats mine;
     }
 
     /// <summary>
@@ -2630,6 +2646,12 @@ public static class DungeonMapMesh
                         case DungeonDetailMarkerKind.ShieldField:
                             if (ShieldFieldBadge(ref ctx, c, side, style)) stats.shieldFields++;
                             break;
+                        // 폐광 3차 G7b: 소환 지점·경유지·하역장
+                        case DungeonDetailMarkerKind.MineSummon:
+                        case DungeonDetailMarkerKind.MineWaypoint:
+                        case DungeonDetailMarkerKind.MineUnload:
+                            MineSiteBadge(ref ctx, c, side, p, states, style, ref stats.mine);
+                            break;
                     }
                 }
             }
@@ -2726,8 +2748,9 @@ public static class DungeonMapMesh
 
     /// <summary>
     /// 범례 칩 수(연구소 5차 11칸: 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·원격 콘솔·방어 장치·방어막·현재 위치 — 3차 9칸에 방어 장치·방어막을 더했다).
+    /// 폐광 3차 G7b: 15칸(광차·소환 지점·경유지·하역장 11~14). 이전 11칸 '전부'는 <see cref="LegendBase"/>이고, 한 던전이 15칸을 함께 쓰지는 않는다.
     /// </summary>
-    public const int LegendChips = 11;
+    public const int LegendChips = 15;
 
     /// <summary>연구소 2차: 범례 칩 한 변(px) — 큰 지도 배지 최소 한 변과 같다(사용자 2차 지적 9 — 범례도 같은 크기로). 범례 사각형 높이 − 4로 자른다.</summary>
     public const float LegendChipSize = 20f;
@@ -2738,7 +2761,9 @@ public static class DungeonMapMesh
     // 연구소: 칩 칸 폭 비율(평균 1 = spacing, 합 = 칩 수). 글자 길이가 '잠긴 출입구' 5자 ~ '레버' 2자로 달라 칸 폭을 글자 길이 비율로 나눈다
     // (12pt esamanru 한글 11.1px·여백 4.2px — 2차: 칩 20px·글자 칩 가운데 + 15에서 칸 폭 − 글자 폭 ≥ 33px가 되게 나눈 판단값, 샘플 칸 삭제).
     // 3차: '원격 콘솔'(4자 + 여백)은 '현재 위치'와 같은 비율(1.21). 5차: '방어 장치' 1.21·'방어막'(3자) .98 — 11칸이 폭 820 안에 들게 평균 간격 72 → 68(생성 도구).
-    private static readonly float[] LegendWeights = { 1.04f, 1.35f, 1.14f, .98f, .83f, .83f, .83f, 1.21f, 1.21f, .98f, 1.21f };
+    // 폐광 3차: '광차'(2자) .83·'소환 지점'(4자 + 여백) 1.21·'경유지'·'하역장'(3자) .98.
+    private static readonly float[] LegendWeights = { 1.04f, 1.35f, 1.14f, .98f, .83f, .83f, .83f, 1.21f, 1.21f, .98f, 1.21f,
+                                                       .83f, 1.21f, .98f, .98f };
 
     /// <summary>범례 칩 전부(비트 i = 칩 i).</summary>
     public const int LegendAll = (1 << LegendChips) - 1;
@@ -2768,15 +2793,24 @@ public static class DungeonMapMesh
     /// <summary>연구소: 범례 칸 i의 폭(px) = spacing × 비율.</summary>
     public static float LegendSlotWidth(int i, float spacing) => spacing * LegendWeights[Mathf.Clamp(i, 0, LegendChips - 1)];
 
-    /// <summary>연구소: 범례 전체 폭(마지막 칸 글자 오른쪽 끝, 범례 사각형 왼쪽 기준).</summary>
-    public static float LegendWidth(float spacing) => LegendChipX(LegendChips - 1, spacing) + LegendLabelOffset + LegendSlotWidth(LegendChips - 1, spacing) - LegendLabelTrim;
+    /// <summary>연구소: 범례 전체 폭(마지막 칸 글자 오른쪽 끝, 범례 사각형 왼쪽 기준). 폐광 3차: 기존 호출의 의미대로 <see cref="LegendBase"/>(11칸) 기준.</summary>
+    public static float LegendWidth(float spacing) => LegendWidth(spacing, LegendBase);
+
+    /// <summary>폐광 3차: mask에서 보이는 칸만 늘어놓을 때의 범례 폭(보이는 마지막 칸 글자 오른쪽 끝). 보이는 칸이 없으면 0.</summary>
+    public static float LegendWidth(float spacing, int mask)
+    {
+        int last = -1;
+        for (int i = 0; i < LegendChips; i++) if ((mask & (1 << i)) != 0) last = i;
+        if (last < 0) return 0f;
+        return LegendChipX(last, spacing, mask) + LegendLabelOffset + LegendSlotWidth(last, spacing) - LegendLabelTrim;
+    }
 
     /// <summary>
     /// 큰 지도 범례 칩(연구소 5차 11칸 — 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·원격 콘솔·방어 장치·방어막·현재 위치)을 왼쪽부터 쓴다.
     /// 칩 가운데 = 왼쪽 + <see cref="LegendChipX"/>(i, spacing)(글자는 생성 도구가 같은 자리에 둔 TMP). 오른쪽 끝을 넘는 칩은 그리지 않는다. 그린 칩 수.
     /// 7차 V4: 현재 방 칩 = 주황 공기 + 주황 벽 + 흰 꺾쇠 4개(큰 지도 지금 방과 같은 모양). 연구소 2차: 칩 한 변 = <see cref="LegendChipSize"/>(지도 배지와 같은 모양·크기).
     /// </summary>
-    public static int WriteLegend(VertexHelper vh, Rect rect, float spacing, Style style = null, int mask = LegendAll)
+    public static int WriteLegend(VertexHelper vh, Rect rect, float spacing, Style style = null, int mask = LegendBase)
     {
         style ??= Style.Default;
         var ctx = new Ctx(vh, rect, default);
@@ -2821,9 +2855,12 @@ public static class DungeonMapMesh
                 case 7: drew = ConsoleBadge(ref ctx, c, s, (int)LabDefenseKind.Gatling, false, style); break;   // 원격 콘솔(대표 글리프 = 게틀링 — 바깥 깎인 사각이 콘솔 표시)
                 case 8: drew = DefenseBadge(ref ctx, c, s, (int)LabDefenseKind.Gatling, style); break;          // 방어 장치(대표 글리프 = 게틀링 — 끊긴 흰 조준경 고리가 장치 표시)
                 case 9: drew = ShieldFieldBadge(ref ctx, c, s, style); break;                                    // 방어막 장치(돔)
-                default:   // 10: 현재 위치(Player 표식)
+                case LegendHere:   // 10: 현재 위치(Player 표식)
                     WritePlayerMarker(vh, c, s * .5f / 1.75f * 1.2f, style, true);
                     drew = true;
+                    break;
+                default:   // 폐광 3차 11~14: 광차·소환 지점·경유지·하역장(DungeonMapMesh.Mine)
+                    drew = MineLegendChip(ref ctx, i, c, s, style);
                     break;
             }
             if (drew) count++;

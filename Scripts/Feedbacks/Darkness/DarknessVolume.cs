@@ -31,6 +31,8 @@ public sealed class DarknessVolume : VolumeComponent, IPostProcessComponent
     [Header("발광 보존")]
     [Tooltip("이 값을 넘는 HDR 성분은 어둠 속에서도 남긴다: c' = c·k + max(c − T, 0)·(1 − k)")]
     public MinFloatParameter emissionThreshold = new(1.1f, 0f);
+    [Tooltip("배경 발광(BackdropGlow 재질 · BackdropGlowLayer 층)을 어둠 속에서 남기는 정도. 0 = 끔(지금과 같은 결과), 1 = 화면 기여분 그대로(앞 물체가 가리면 남기지 않음)")]
+    public ClampedFloatParameter backdropGlowKeep = new(0f, 0f, 1f);
 
     [Header("어둠 속 색")]
     [Tooltip("어두운 곳일수록 채도를 낮추는 정도(0~1)")]

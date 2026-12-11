@@ -32,7 +32,7 @@ using UnityEngine;
 /// Prefab은 tools/Unity/DungeonMinimapSetup.cs가 만든다.
 /// </summary>
 [DisallowMultipleComponent]
-public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDetailView, IDungeonObjectiveView
+public sealed partial class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDetailView, IDungeonObjectiveView
 {
     public const string ResourcePath = "UI/DungeonMinimap";
     public static readonly Vector2 HudSize = new Vector2(300f, 210f);
@@ -210,6 +210,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
                 if (playerLayer != null && playerLayer.transform.parent == guideLayer.transform.parent)
                     guideLayer.transform.SetSiblingIndex(playerLayer.transform.GetSiblingIndex());
             }
+            EnsureMineLayers();   // 폐광 3차 G7b: 광차 표식 층(DungeonMinimap.Mine)
         }
         if (map != null) map.ClearMap();
         if (highlight != null) highlight.ClearMap();
@@ -292,6 +293,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
             guideLayer.ClearRoom();
             guideLayer.canvasRenderer.SetAlpha(0f);
         }
+        HideMineCarts();
     }
 
     private void OnDestroy() => Unbind();
@@ -314,6 +316,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
         if (mapSource is IDungeonObjectiveSource objectives) BindObjectives(objectives, false);
         if (mapSource is IDungeonExitSource exits) BindExit(exits, false);
         if (mapSource is IDungeonRemoteDefenseSource remote) BindRemote(remote, false);
+        if (mapSource is IDungeonMineMapSource mine) BindMine(mine);
         if (headingSource == null && mapSource is IDungeonPlayerHeadingSource heading) headingSource = heading;
         Refresh(true);
     }
@@ -331,6 +334,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
         UnbindObjectives();
         UnbindExit();
         UnbindRemote();
+        UnbindMine();
         headingSource = null;
         source = null;
         floorKey = 0;
@@ -749,6 +753,7 @@ public sealed class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDungeonDet
             }
             guideLayer.canvasRenderer.SetAlpha(guide);
         }
+        UpdateMineCarts();
         UpdatePlayerMarker();
     }
 

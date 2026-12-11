@@ -9,8 +9,10 @@ using UnityEngine;
 /// - 화물 목표(P2 3단계 — MineCargoObjectiveSO): 기록이 화물 하역을 알리면 목표 완료 공통 경로(CompleteObjectiveAt)를 도크 방 기준으로 부른다.
 /// - HUD(IDungeonMineSource — 선택 인터페이스): 방 상태 HUD가 'is'로 확인해 광차 판에 넘긴다. 줄 번호 = 목표 진행 번호, 값은 기록(MineCartFleet.InfoFor)에서 읽는다.
 /// - 적재 광차 습격(2차 재설계 R5): 화물을 실은 광차가 있는 방의 동적 구성은 비행 위주다(ApplyMineEscort — 화물 목표 SO의 배율).
+/// - 폐광 3차 루프(G5b): 소환 도크의 조립 단계(IMineSummonHost)를 기록에 넘기고, 루프 경유지 호퍼는 재고 없는 호퍼로 맡긴다(ClaimLoopHopper).
+///   HUD 광차 줄은 소환 수(= 필요 수 Total)만큼이다(경유지 호퍼 줄은 내지 않는다).
 /// </summary>
-public sealed partial class DungeonManager : IMineCartDockHost, IMineHopperHost, IMineFleetHost, IDungeonMineSource
+public sealed partial class DungeonManager : IMineCartDockHost, IMineHopperHost, IMineSummonHost, IMineFleetHost, IDungeonMineSource
 {
     private MineCartFleet mineFleet;
     // 광차 방 넘기기 연출: 던전 설정(cartPassage — 폐광 갱도 화면)의 실행 사본, 비면 기본값으로 하나 만든다(2026-12-09 R4c).
@@ -27,34 +29,51 @@ public sealed partial class DungeonManager : IMineCartDockHost, IMineHopperHost,
     {
         Fleet.Begin();
         Fleet.EnterRoom();
+        // 폐광 3차 G5a: 루프 층이면 시작 방의 막힌 출입구에 잔해 실물을 세운다(시작 방에 닿는 연결은 막지 않으므로 보통 없음).
+        SpawnRubbleFor(ActiveStage);
     }
 
-    // EndFloor: 살아 있는 광차·잔해를 거두고 포트를 내린다.
-    private void EndMineFloor() => mineFleet?.End();
+    // EndFloor: 살아 있는 광차·잔해를 거두고 포트를 내린다. 폐광 3차 G5a: 출입구 잔해 실물을 거두고 잔해 장부를 비운다.
+    private void EndMineFloor()
+    {
+        mineFleet?.End();
+        EndLoop();
+    }
 
     // Update(관 통과 감지보다 먼저): 잔해 정리·무인 터널 이동·탑승 광차 방 넘기기·기다리던 광차 출발.
+    // 폐광 3차 G5a: 미리보기 동안 출입구 잔해 실물을 숨긴다(TickLoop).
     private void TickMine()
     {
-        if (floor != null) mineFleet?.Tick(Time.deltaTime);
+        if (floor == null) return;
+        mineFleet?.Tick(Time.deltaTime);
+        TickLoop();
+        PollMineMap();   // 폐광 3차 G7c: 지도 상태가 바뀐 프레임에 한 번 MineMapChanged
     }
 
-    // SwapRoom이 방 번호를 바꾸기 전(무대는 아직 떠나는 방).
+    // SwapRoom이 방 번호를 바꾸기 전(무대는 아직 떠나는 방). 폐광 3차 G5a: 떠나는 방의 출입구 잔해 실물을 거둔다(체력은 장부에 남는다).
     private void LeaveMineRoom()
     {
-        if (floor != null) mineFleet?.LeaveRoom();
+        if (floor == null) return;
+        mineFleet?.LeaveRoom();
+        ReturnLoopRubble();
     }
 
-    // SwapRoom이 새 방을 세운 뒤.
+    // SwapRoom이 새 방을 세운 뒤. 폐광 3차 G5a: 새 방의 막힌 출입구에 잔해 실물을 세운다(장부의 남은 체력으로).
     private void EnterMineRoom()
     {
-        if (floor != null) mineFleet?.EnterRoom();
+        if (floor == null) return;
+        mineFleet?.EnterRoom();
+        SpawnRubbleFor(ActiveStage);
     }
 
     // AfterArrival(도착 연출이 끝나 Player가 섰다).
     private void MineAfterArrival() => mineFleet?.AfterArrival();
 
-    /// <summary>폐광 습격형 던전인지(DungeonWaveSettings.raidRooms — 전투 방을 잠그지 않는다).</summary>
-    public bool RaidRooms => floor != null && floor.settings != null && floor.settings.raidRooms;
+    /// <summary>
+    /// 폐광 습격형 던전인지(DungeonWaveSettings.raidRooms — 전투 방을 잠그지 않는다). 폐광 3차 G5a: 루프 층(LoopActive)은 설정과 무관하게 습격형이다
+    /// (루프 방은 적 전멸로 클리어되지 않으므로 잠그면 풀 길이 없다).
+    /// </summary>
+    public bool RaidRooms => floor != null && (LoopActive || (floor.settings != null && floor.settings.raidRooms));
 
     /// <summary>
     /// 습격형 방에서 전투 시작과 함께 켤 시설인지: 이동 수단(고정·경로 크레인, 운반대)만. 잠그지 않는 방이라 클리어 전에도 위층 출입구로
@@ -114,8 +133,16 @@ public sealed partial class DungeonManager : IMineCartDockHost, IMineHopperHost,
     }
 
     // ── IMineHopperHost(2차 재설계 '빈 광차로 왕복') ──
-    bool IMineHopperHost.ClaimHopper(PropMineCartDock hopper) => floor != null && Fleet.ClaimHopper(hopper);
+    // 폐광 3차 루프: 경유지 호퍼는 재고가 없다(D24) — 기록이 '배달하지 않은 빈 소환 광차에만 싣기'를 넘기고 늘 false(실려 나가지 않음)를 돌려준다.
+    bool IMineHopperHost.ClaimHopper(PropMineCartDock hopper)
+        => floor != null && (LoopActive ? Fleet.ClaimLoopHopper(hopper) : Fleet.ClaimHopper(hopper));
     bool IMineHopperHost.WantsEmptyCarts => MineWantsEmptyCarts;
+
+    // ── IMineSummonHost(폐광 3차 X21 — 소환 도크 조립 시작·완료·취소) ──
+    void IMineSummonHost.SummonStageChanged(PropMineCartDock dock)
+    {
+        if (floor != null && LoopActive) Fleet.SummonStageChanged(dock);
+    }
 
     // 하역장 출발대가 새 빈 광차를 낼 때: 던전 진행 중이고, 화물 목표가 있으면 아직 다 채우지 않음(화물 목표가 없는 시험 층이면 늘 낸다).
     private bool MineWantsEmptyCarts => floor != null && !floorCleared && (!MineCargoActive || !objectives.IsComplete);
@@ -138,16 +165,21 @@ public sealed partial class DungeonManager : IMineCartDockHost, IMineHopperHost,
     // 이 층의 화물 목표(슬롯 정차 자리의 기하 — 2026-12-09 P4).
     MineCargoObjectiveSO IMineFleetHost.MineCargo => floor != null && floor.settings != null ? floor.settings.objective as MineCargoObjectiveSO : null;
     bool IMineFleetHost.MineWantsEmptyCarts => MineWantsEmptyCarts;
+    // 폐광 3차 G5b: 루프 목표(floor.objective 기준 — X23)와 시작 방(하역장) 번호.
+    MineHaulObjectiveSO IMineFleetHost.MineLoop => LoopObjective;
+    int IMineFleetHost.MineStartRoom => floor != null && floor.layout != null ? floor.layout.startRoom : -1;
 
     // ── IDungeonMineSource(HUD 광차 판 — 읽기 전용, 할당 없음) ──
     // 화물 목표(MineCargoObjectiveSO)가 있는 던전만 광차 줄을 낸다. 줄 번호 = 목표 진행 번호(시작 방에서 가까운 도크부터).
+    // 폐광 3차 루프: 줄 = 소환 진행 번호 0..count−1(= 필요 수 Total). 경유지 호퍼(진행 번호 count)는 배치 수(Placed)에만 들고 줄은 없다.
     private bool MineCargoActive => floor != null && objectives.HasObjective && objectives.Objective is MineCargoObjectiveSO;
+    private int MineCartRows => MineCargoActive ? (LoopActive ? objectives.Total : objectives.Placed) : 0;
     bool IDungeonMineSource.HasMine => MineCargoActive;
-    int IDungeonMineSource.CartCount => MineCargoActive ? objectives.Placed : 0;
+    int IDungeonMineSource.CartCount => MineCartRows;
 
     DungeonMineCartInfo IDungeonMineSource.CartAt(int index)
     {
-        if (!MineCargoActive || index < 0 || index >= objectives.Placed) return default;
+        if (!MineCargoActive || index < 0 || index >= MineCartRows) return default;
         bool done = objectives.IsDone(index);
         if (mineFleet != null) return mineFleet.InfoFor(index, done);
         return done ? new DungeonMineCartInfo(DungeonMineCartStatus.Delivered, 0f, false) : default;

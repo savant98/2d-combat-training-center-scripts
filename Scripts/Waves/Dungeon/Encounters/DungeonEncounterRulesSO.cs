@@ -30,6 +30,11 @@ public class DungeonEncounterRulesSO : ScriptableObject
     [Header("난이도 단계")]
     [Tooltip("단계가 되는 첫 클리어 방 수(훈련 한 판 누적, 오름차순). 기본 0·2·4·6·8 → 입문·하급·중급·상급·특급.")]
     public int[] thresholds = { 0, 2, 4, 6, 8 };
+    [Tooltip("단계를 무엇으로 잴지. RoomClears = 첫 클리어 방 수(기존), HaulProgress = 폐광 루프 운송 진행(적재 + 하역 0~6점 — 폐광 3차 G5c D22·D23, 방 클리어는 넣지 않음).")]
+    public DungeonThreatMeasure threatMeasure = DungeonThreatMeasure.RoomClears;
+    [Tooltip("운송 진행 측정(HaulProgress)일 때만 쓰는 문턱(적재 + 하역 점수 0~6, 오름차순). 기본 0·1·2·4·5(폐광 3차 G5c D22). 비었으면 위 문턱을 쓴다. " +
+             "방 클리어 측정이면 쓰지 않는다 — 같은 규칙을 쓰는 옛 화물 목표 층은 위 방 클리어 문턱 그대로(옛 목표 동작 무변화).")]
+    public int[] progressThresholds = { 0, 1, 2, 4, 5 };
 
     [Header("동시 생존·파도")]
     [Tooltip("단계별 동시 생존 상한(마리). 살아 있는 적이 상한 이상이면 다음 파도를 기다립니다.")]
@@ -91,6 +96,12 @@ public class DungeonEncounterRulesSO : ScriptableObject
     public int MinCount(DungeonThreatLevel level) => Mathf.Max(0, At(minCounts, level, 0));
     /// <summary>단계 동시 생존 상한.</summary>
     public int ConcurrentCap(DungeonThreatLevel level) => Mathf.Max(1, At(concurrentCaps, level, 8));
+    /// <summary>
+    /// 측정 방식의 단계 문턱(폐광 3차 G5c): HaulProgress면 progressThresholds(비었으면 thresholds), 그 밖은 thresholds(기존).
+    /// 방 클리어 문턱(thresholds)을 운송 진행 점수와 나눠, 같은 규칙을 쓰는 방 클리어 측정 층의 문턱이 바뀌지 않게 한다.
+    /// </summary>
+    public int[] ThresholdsFor(DungeonThreatMeasure measure)
+        => measure == DungeonThreatMeasure.HaulProgress && progressThresholds != null && progressThresholds.Length > 0 ? progressThresholds : thresholds;
 
     /// <summary>
     /// 면적 항(빈 칸 100칸 단위): 기준 면적 R ÷ 100 × (빈 칸 ÷ R)^α. α = 1이면 빈 칸 ÷ 100(옛 공식과 같음).

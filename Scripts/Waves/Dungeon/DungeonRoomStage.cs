@@ -234,17 +234,18 @@ public sealed class DungeonRoomStage
     /// objective가 있으면 배정된 목표 슬롯에 objective.PrefabFor(index)를 세우고 RoomId·Slot·Index를 채운다(state.completedObjectives면 완료 모습).
     /// exitPrefab이 있고 방에 출구 자리(room.exit)가 있으면 그 자리에 출구 문을 세우고 RoomId를 채운다(4차 — 진행은 부르는 쪽이 SetProgress로 밀어 넣는다).
     /// </summary>
-    /// <remarks>6차: arrivalPrefab이 있고 방에 도착 자리(room.arrival)가 있으면 그 자리에 출구 문을 도착 모드(닫히고 흐림)로 세운다(<see cref="Arrival"/>).</remarks>
+    /// <remarks>6차: arrivalPrefab이 있고 방에 도착 자리(room.arrival)가 있으면 그 자리에 출구 문을 도착 모드(닫히고 흐림)로 세운다(<see cref="Arrival"/>).
+    /// 폐광 3차 G5a(6차 D31): hazardsAlwaysOn이면 함정을 클리어 여부와 무관하게 작동 자세로 세운다(폐광 루프 층 — 함정이 늘 작동).</remarks>
     public void Enter(DungeonRoomData room, DungeonRoomState state, bool showCells, Vector2 roomPoint, Func<DungeonDoorPlacement, DungeonDoor.DoorState> doorState,
-        DungeonObjectiveSO objective = null, GameObject exitPrefab = null, GameObject arrivalPrefab = null)
+        DungeonObjectiveSO objective = null, GameObject exitPrefab = null, GameObject arrivalPrefab = null, bool hazardsAlwaysOn = false)
     {
         Leave(true);
-        Build(room, state, showCells, roomPoint, doorState, objective, exitPrefab, arrivalPrefab);
+        Build(room, state, showCells, roomPoint, doorState, objective, exitPrefab, arrivalPrefab, hazardsAlwaysOn);
     }
 
     // 방 하나를 지금 목록에 세운다(Enter·미리보기 공용 — 먼저 거두지 않는다).
     private void Build(DungeonRoomData room, DungeonRoomState state, bool showCells, Vector2 roomPoint, Func<DungeonDoorPlacement, DungeonDoor.DoorState> doorState,
-        DungeonObjectiveSO objective, GameObject exitPrefab, GameObject arrivalPrefab)
+        DungeonObjectiveSO objective, GameObject exitPrefab, GameObject arrivalPrefab, bool hazardsAlwaysOn)
     {
         if (room == null) return;
         Room = room;
@@ -286,7 +287,8 @@ public sealed class DungeonRoomStage
         foreach (var part in powered) Apply(part, on, true);
         // 6차 T9: 함정은 이 방의 클리어 여부로 바로 맞춘다(클리어한 방 = 처음부터 정지 자세 — 재입장 순찰 중에도 멈춰 있다. 신호가 없으면 던전 밖처럼 작동).
         // 7차 V5: 레버 대기 방(objectiveHold — 적 전멸 순간 이미 멈춤)도 정지 자세로 세운다(안전장치 — 대기 중에는 방을 떠날 수 없다).
-        foreach (var part in hazards) ApplyHazard(part, on || (state != null && state.objectiveHold));
+        // 폐광 3차 G5a(6차 D31): 함정이 늘 작동하는 층(hazardsAlwaysOn)이면 클리어·레버 대기와 무관하게 작동 자세로 세운다.
+        foreach (var part in hazards) ApplyHazard(part, !hazardsAlwaysOn && (on || (state != null && state.objectiveHold)));
         // 이미 적을 내보낸 앵커는 '내보낸 뒤' 모습으로 세운다(처치한 로봇이 거치대에 다시 잠든 채 보이지 않게).
         if (state != null && state.spentAnchors.Count > 0)
             foreach (var entry in anchors)
@@ -486,7 +488,7 @@ public sealed class DungeonRoomStage
     /// 세운 방이 없거나 이미 미리보기 중이면 false(아무것도 바꾸지 않는다).
     /// </summary>
     public bool BeginPreview(DungeonRoomData room, DungeonRoomState state, Vector2 roomPoint, Func<DungeonDoorPlacement, DungeonDoor.DoorState> doorState,
-        DungeonObjectiveSO objective = null, GameObject exitPrefab = null, GameObject arrivalPrefab = null)
+        DungeonObjectiveSO objective = null, GameObject exitPrefab = null, GameObject arrivalPrefab = null, bool hazardsAlwaysOn = false)
     {
         if (room == null || Room == null || suspended != null) return false;
         var held = new SuspendedRoom();
@@ -521,7 +523,8 @@ public sealed class DungeonRoomStage
         Room = null;
         State = null;
         buildingPreview = true;
-        try { Build(room, state, true, roomPoint, doorState, objective, exitPrefab, arrivalPrefab); }
+        // 폐광 3차 G5a: 함정이 늘 작동하는 층(hazardsAlwaysOn)이면 미리보기 방도 실제 방처럼 함정을 작동 자세로 세운다(그 밖은 기존 그대로).
+        try { Build(room, state, true, roomPoint, doorState, objective, exitPrefab, arrivalPrefab, hazardsAlwaysOn); }
         finally { buildingPreview = false; }
         return true;
     }

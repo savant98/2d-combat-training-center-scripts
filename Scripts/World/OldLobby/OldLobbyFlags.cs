@@ -4,11 +4,14 @@
 ///   테스트 버튼 '테스트 · 관리자 카드키 획득'(CombatSecretTestButton, 2026-12-09 사용자 요청), Editor 메뉴 Tools/OldLobby,
 ///   OldLobbySettingsSO.grantKeycardForTesting)으로만 얻는다.
 /// - Sector02Opened: Pioneer 결투장 오른쪽 승강기 홀 끝의 SECTOR 02 문을 열었다. 다시 오면 열린 채로 선다.
+/// - MineCartCallSeen(2026-12-11 폐광 3차 G6b): 광차 호출 컷씬을 끝까지 보았거나 건너뛰었다. 이 기록이 있으면 다음 호출부터 짧은 판을 재생한다
+///   (사용자 10차 결정 D47). 개발 메뉴 Tools/OldLobby에서 지울 수 있다.
 /// </summary>
 public static class OldLobbyFlags
 {
     public const string AdminKeycard = "OldLobby.AdminKeycard";
     public const string Sector02Opened = "OldLobby.Sector02Opened";
+    public const string MineCartCallSeen = "OldLobby.MineCartCallSeen";
 
     public static bool Has(string id)
     {

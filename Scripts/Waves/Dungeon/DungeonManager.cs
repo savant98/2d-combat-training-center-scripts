@@ -389,7 +389,14 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         for (int i = 0; i < states.Length; i++) states[i] = new DungeonRoomState();
         // 4차 실시간 난이도: 훈련의 첫 던전이면 처음부터, 동적 구성 던전이면 그 규칙의 문턱·배율을 쓴다(클리어 수는 W1 → W2로 이어진다).
         if (next == FirstDungeonFloor()) threat.Reset();
-        if (next.Dynamic) threat.Configure(next.EncounterRules.thresholds, next.EncounterRules.multipliers);
+        // 폐광 3차 G5c(D22·D23): 측정 방식도 규칙 SO에서 받는다(폐광 루프 규칙 = 운송 진행, 그 밖 = 방 클리어 — 기존).
+        // 운송 진행은 루프 층(목표 = MineHaulObjectiveSO)에서만 쓴다 — 같은 규칙 SO를 쓰는 옛 화물 목표 층은 방 클리어 측정·방 클리어 문턱(thresholds) 그대로
+        // (옛 목표 동작 무변화). 운송 진행 문턱은 규칙 SO의 progressThresholds(ThresholdsFor)라 방 클리어 문턱과 섞이지 않는다.
+        if (next.Dynamic)
+        {
+            var measure = next.objective is MineHaulObjectiveSO ? next.EncounterRules.threatMeasure : DungeonThreatMeasure.RoomClears;
+            threat.Configure(next.EncounterRules.ThresholdsFor(measure), next.EncounterRules.multipliers, measure);
+        }
         threat.HasThreat = RunUsesThreat();
         BuildMap();
         var start = next.Room(next.layout.startRoom);
@@ -402,6 +409,10 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         state.visited = state.discovered = state.cleared = true;
         state.visits = 1;
         Discover(currentRoom);
+        // 폐광 3차 G5a: 루프 층이면 잔해 장부를 새로 만든다(시작 방을 세우기 전 — 출입구 Blocked 규칙이 장부를 읽는다). 루프가 아니면 비우기만 한다.
+        BeginLoop(next);
+        // 폐광 3차 G7c: 지도 지점 표(소환·경유지·하역장)를 만들고, 켜져 있으면 지점 방을 '알게 된 방'으로 둔다(목표 진행 시작 전 — 목표 표식 known에도 반영).
+        BeginMineMap(next);
         // 목표 진행을 시작한다(알게 된 방 = 미니맵 discovered). 클리어 조건이 목표인데 배치가 없으면 모든 방 클리어로 대신한다.
         objectives.Begin(next, id => id >= 0 && id < states.Length && states[id].discovered);
         if (next.settings != null && next.settings.clearCondition == DungeonClearCondition.Objective && !objectives.HasObjective)
@@ -417,7 +428,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         SetWaveStart(start.entry);
         startMoved = false;
         // 시작 방 셀은 WaveManager의 지형 준비(PrepareWave)가 이미 깔았다. Prop·출입구·시설만 세운다(시작 방은 시차 배경 방 — 덮개가 없다).
-        ActiveStage.Enter(start, state, false, start.entry, DoorStateFor, next.objective, ExitPrefabFor(start), ArrivalPrefabFor(start));
+        ActiveStage.Enter(start, state, false, start.entry, DoorStateFor, next.objective, ExitPrefabFor(start), ArrivalPrefabFor(start), HazardsAlwaysOn);
         ApplyRoomCamera(start);
         // 출구 문에 지금 진행(시작이므로 0)을 바로 맞춘다.
         PushExit(false);
@@ -501,7 +512,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
         if (CheckSecretPassage()) return;
         var state = RoomState(currentRoom);
-        if (state == null || !(state.cleared || ChaseOpened(currentRoom)) || state.locked) return;
+        if (!CanWalkOut(state)) return;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         if (player == null || !player.isActiveAndEnabled || player.Health == null || player.Health.IsDead) return;
         // 크레인·다른 연출이 Player를 붙잡고 있는 동안에는 들어가지 않는다.
@@ -517,6 +528,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 목록을 다 읽은 뒤에 시작한다(연출이 첫 프레임에 방을 바꾸면 출입구 목록이 바뀐다).
         if (entered != null) BeginPassage(entered, player);
     }
+
+    // 걸어서 출입구로 나갈 수 있는 방인지(출입구마다 열려 있는지는 Update가 door.State == Open으로 따로 본다). 잠긴 방은 늘 막는다.
+    // 클리어한 방, 폐광 습격형 방(RaidRooms — 잠그지 않으므로 미클리어여도 열린 출입구로 나간다. 남은 습격 구성은 떠날 때 거둔다),
+    // 최종훈련 추적자가 문을 부순 방(ChaseOpened — 미클리어여도 통과).
+    private bool CanWalkOut(DungeonRoomState state) => state != null && !state.locked && (state.cleared || RaidRooms || ChaseOpened(currentRoom));
 
     private void BeginPassage(DungeonDoor door, PlayerController player)
     {
@@ -693,7 +709,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 4차: 방문 순번(순찰 구성 시드).
         state.visits++;
         if (teleport) state.teleportArrivals++;
-        if (!HasFight(room)) state.cleared = true;
+        // 폐광 3차 G5a(X20): 루프 층은 닿는 잔해가 모두 치워진 방만 들어오면서 클리어된다(적 구성 유무와 무관).
+        if (LoopActive ? rubble.RoomClear(target) : !HasFight(room)) state.cleared = true;
         Discover(target);
         // 셀 공간을 찾지 못할 때의 대체 범위·적 방향 기준을 이 방 실내로 맞춘다(실행 사본만 바꾼다).
         SetWaveBounds(room);
@@ -722,6 +739,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var room = floor.Room(currentRoom);
         var state = RoomState(currentRoom);
         if (room == null || state == null) return;
+        // 폐광 3차 G5a: 루프 층은 이동 시설을 바로 켜고 습격형 전투로 간다(DungeonManager.MineLoop).
+        if (LoopActive) { LoopArrival(room, state, serial); return; }
         if (state.cleared)
         {
             // 4차: 출구 방(시작 방)에 돌아오면 아직 보이지 않은 풀림(볼트)과 해금을 재생한다.
@@ -812,6 +831,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     // 방 상태(클리어)·미니맵·출입구(보스 봉인 해제)·목표 대상·시설 전원·던전 조건만 맞춘다. 경고는 ComposeDynamic이 남긴다.
     private void ClearWithoutFight(DungeonRoomData room, DungeonRoomState state, int serial)
     {
+        // 폐광 3차 G5a(X20·D31): 루프 층은 구성이 비어도 클리어하지 않는다(클리어 = 잔해 치움). 함정도 멈추지 않는다.
+        if (LoopActive) return;
         // 7차 V5: 적 없이 끝난 레버 방도 레버를 요구한다 — 문을 잠그고 레버 대기로 간다(레버 뒤에는 기존 방 클리어 흐름, 난이도 첫 클리어 없음).
         if (NeedsObjective(room.Id)) { HoldForObjective(room.Id, serial, null); return; }
         state.cleared = true;
@@ -832,6 +853,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     // 7차 V5: 적 전멸 순간. 이 방에 당기지 않은 레버가 남았으면 레버 대기(문 잠김 유지), 아니면 바로 방 클리어(FinishRoomClear).
     private void OnRoomCleared(int id, int serial, DungeonEncounter fight)
     {
+        // 폐광 3차 G5a(X20): 루프 층은 적 전멸이 방 클리어가 아니다(잔해를 모두 치워야 클리어 — EnsureLoopClear).
+        // 방 상태·클리어·난이도는 그대로 두고 전투 상태만 None으로 되돌린다(순찰 전멸과 같음 — 상태 띠가 HOSTILES 0에 남지 않게).
+        if (LoopActive) { OnPatrolCleared(id, serial, fight); return; }
         if (serial == floorSerial && RoomState(id) is { cleared: false, objectiveHold: false } && NeedsObjective(id)) HoldForObjective(id, serial, fight);
         else FinishRoomClear(id, serial, fight, false);
     }
@@ -1203,9 +1227,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     // ── 출입구 상태 ──
     private DungeonDoor.DoorState DoorStateFor(DungeonDoorPlacement placement) => DoorStateIn(currentRoom, placement);
 
-    // roomId 방의 출입구 상태 규칙(잠금 → 보스 방 봉인 → 열림). 지금 방은 세울 때·잠금·해제 때 이 값으로 맞춘다.
+    // roomId 방의 출입구 상태 규칙(잔해 → 잠금 → 보스 방 봉인 → 열림). 지금 방은 세울 때·잠금·해제 때 이 값으로 맞춘다.
+    // 폐광 3차 G5a(D79): 잔해가 남은 출입구는 잠금·봉인보다 먼저 Blocked다(루프 층만 — 그 밖의 층은 장부가 비어 있다).
     private DungeonDoor.DoorState DoorStateIn(int roomId, DungeonDoorPlacement placement)
     {
+        if (LoopBlocks(roomId, placement)) return DungeonDoor.DoorState.Blocked;
         var state = RoomState(roomId);
         if (state != null && state.locked) return DungeonDoor.DoorState.Locked;
         if (placement != null && floor != null && placement.toRoom == floor.layout.bossRoom && roomId != floor.layout.bossRoom && BossSealed())
@@ -1386,6 +1412,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             for (int k = 0; k < room.props.Length; k++)
             {
                 var info = room.props[k];
+                // 폐광 3차 G7c: 하역 단말기·적재 호퍼 Prop은 폐광 배지 점(일반 시설 점으로 새지 않게).
+                if (info != null && TryMineSitePoint(i, k, -1, out var minePropPoint)) { points.Add(minePropPoint); continue; }
                 int kind = info != null ? FacilityKind(info.prefab, kinds) : -1;
                 if (kind < 0) continue;
                 if (remoteOnlyDevices && IsHiddenLabDevice(kind)) continue;
@@ -1432,7 +1460,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             if (floor.objective != null)
                 foreach (var slot in room.objectives ?? Array.Empty<DungeonObjectivePlacement>())
                     if (slot != null && slot.Assigned && slot.info != null)
-                        points.Add(new DungeonRoomDetailPoint { local = slot.info.spawnPosition, kind = DungeonDetailMarkerKind.Objective, index = slot.index, toRoom = -1 });
+                        // 폐광 3차 G7c: 운송 목표의 소환·경유지 슬롯은 폐광 배지 점(그 밖의 목표는 기존 목표 점).
+                        points.Add(TryMineSitePoint(i, -1, slot.slot, out var mineSlotPoint) ? mineSlotPoint
+                            : new DungeonRoomDetailPoint { local = slot.info.spawnPosition, kind = DungeonDetailMarkerKind.Objective, index = slot.index, toRoom = -1 });
             // 4차: 시작 방 출구 문(출구를 쓰는 던전만).
             if (objectives.UsesExit && i == objectives.ExitRoom && room.HasExit)
             {
@@ -1721,7 +1751,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         }
         Vector2 point = start.HasExit ? start.exit.spawnPosition + ExitStandOffset : start.entry;
         int startId = start.Id;
-        if (!ActiveStage.BeginPreview(start, states[startId], point, placement => DoorStateIn(startId, placement), floor.objective, ExitPrefabFor(start), ArrivalPrefabFor(start)))
+        if (!ActiveStage.BeginPreview(start, states[startId], point, placement => DoorStateIn(startId, placement), floor.objective, ExitPrefabFor(start), ArrivalPrefabFor(start), HazardsAlwaysOn))
             return false;
         var exit = ActiveStage.Exit;
         if (exit != null)
@@ -1767,6 +1797,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     // T9(traps6): 방을 클리어한 순간(ROOM CLEAR와 같은 프레임). DungeonRoomStage의 함정 정지(판정 즉시 끔 + from에 가까운 순서 정전 물결)를 부른다.
     private void HaltRoomHazards(int roomId, Vector3 from)
     {
+        // 폐광 3차 G5a(D31): 함정이 늘 작동하는 층은 클리어·레버 대기에도 멈추지 않는다(부르는 세 곳 모두).
+        if (HazardsAlwaysOn) return;
         if (currentRoom == roomId && ActiveStage != null) ActiveStage.HaltHazards(from);
     }
 
@@ -1900,6 +1932,12 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     /// 구성기가 실패하면 빈 목록(첫 방문이면 바로 클리어된다 — 알림을 남긴다).
     /// </summary>
     private WaveSpawnInfo[] ComposeDynamic(DungeonRoomData room, DungeonRoomState state, bool patrol, out DungeonEncounterPacing pacing)
+        => ComposeDynamic(room, state, patrol, null, out pacing);
+
+    // 폐광 3차 G5c: loop가 있으면(루프 입장 생성 — DungeonManager.MineLoop.LoopRequest가 채운 요청) 그 요청에 기본 필드를 채워 쓴다.
+    // 레일 받침(railSupport)을 맵 입력에 넣고, Focus 요청이면 맵·첫 파도·생성 직전 대기의 Player 거리를 focusPlayerClearance로 두며(D74)
+    // 생성 직전 다시 고르기도 같은 가중·같은 쪽 규칙으로 한다(균일 재배치 금지). loop가 null이면 기존 동작과 같다.
+    private WaveSpawnInfo[] ComposeDynamic(DungeonRoomData room, DungeonRoomState state, bool patrol, DungeonEncounterRequest loop, out DungeonEncounterPacing pacing)
     {
         pacing = null;
         lastComposeNotes.Clear();
@@ -1913,21 +1951,23 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         WaveSpawnInfo[] result = Array.Empty<WaveSpawnInfo>();
         DungeonSpawnPointMap map = null;
         int seed = EncounterSeedFor(run != null ? run.Seed : 1, floor.waveIndex, room.Id, state != null ? state.visits : 0);
+        // focusRequest = 탑승 Focus 요청(생성 직전 다시 고르기를 같은 가중으로 — D74), focus = 그중 Player 최소 거리를 focusPlayerClearance로 바꾸는 경우(0 이하면 규칙 SO 값).
+        bool focusRequest = loop != null && loop.placement == DungeonSpawnPlacement.Focus;
+        bool focus = focusRequest && loop.focusPlayerClearance > 0f;
         try
         {
-            var input = DungeonRoomSpawnInput.Build(room, stage, floor.objective, feet, rules.firstWaveClearance, out int empty);
+            var input = DungeonRoomSpawnInput.Build(room, stage, floor.objective, feet, focus ? loop.focusPlayerClearance : rules.firstWaveClearance,
+                loop != null && loop.railSupport, out int empty);
             map = DungeonSpawnPointMap.Build(input);
-            var request = new DungeonEncounterRequest
-            {
-                rules = rules,
-                map = map,
-                level = threat.ThreatLevel,
-                patrol = patrol,
-                emptyCells = empty,
-                interiorHeight = input.interior.height,
-                orientation = room.node != null && room.node.template != null ? room.node.template.orientation : DungeonRoomOrientation.Mixed,
-                seed = seed,
-            };
+            var request = loop ?? new DungeonEncounterRequest();
+            request.rules = rules;
+            request.map = map;
+            request.level = threat.ThreatLevel;
+            request.patrol = patrol;
+            request.emptyCells = empty;
+            request.interiorHeight = input.interior.height;
+            request.orientation = room.node != null && room.node.template != null ? room.node.template.orientation : DungeonRoomOrientation.Mixed;
+            request.seed = seed;
             // 폐광 적재 광차 습격(2차 재설계 R5): 화물을 실은 광차가 이 방에 있으면 비행 위주로 짠다(DungeonManager.Mine).
             ApplyMineEscort(room.Id, request);
             LastComposeRequest = request;
@@ -1943,18 +1983,22 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             result = copy.ToArray();
         }
         catch (Exception e) { Debug.LogException(e, this); result = Array.Empty<WaveSpawnInfo>(); }
-        if (result.Length == 0 && !patrol)
+        if (result.Length == 0 && !patrol && loop == null)
             Debug.LogWarning($"[DungeonManager] Wave {floor.waveIndex + 1} 방 {room.Id}: 동적 구성이 적을 만들지 못해 바로 클리어됩니다. {string.Join(" / ", lastComposeNotes)}", this);
-        float clearance = Mathf.Max(0f, rules.playerClearance);
+        else if (result.Length == 0 && loop != null)
+            Debug.LogWarning($"[DungeonManager] Wave {floor.waveIndex + 1} 방 {room.Id}: 루프 입장 생성이 적을 만들지 못했습니다(방 클리어와 무관). {string.Join(" / ", lastComposeNotes)}", this);
+        float clearance = Mathf.Max(0f, focus ? loop.focusPlayerClearance : rules.playerClearance);
         // 4차 검토: 가까움 대기 한도를 넘긴 파도는 같은 방의 후보 맵(이 구성이 쓴 것)으로 먼 자리를 다시 고른다(결정적 난수).
-        var relocateMap = map != null && map.Count > 0 && clearance > 0f ? map : null;
+        var relocateMap = map != null && (map.Count > 0 || (loop != null && map.RailCandidates.Count > 0)) && clearance > 0f ? map : null;
+        // 폐광 3차 G5c(D74): Focus 요청은 같은 Focus 가중·같은 한쪽 규칙으로 다시 고른다(Player 최소 거리 값과 무관 — 그 밖은 기존 균일 가중).
+        var spots = focusRequest && loop.Weights != null && loop.Weights.Placement == DungeonSpawnPlacement.Focus ? loop.Weights : null;
         pacing = new DungeonEncounterPacing
         {
             concurrentCap = rules.ConcurrentCap(threat.ThreatLevel),
             tooClose = clearance > 0f ? (Func<Vector3, bool>)(position => PlayerNear(position, clearance)) : null,
             closeWaitLimit = SpawnCloseWaitLimit,
             relocate = relocateMap != null
-                ? (DungeonWaveRelocator)((list, from, to, attempt, positions) => RelocateWave(rules, relocateMap, seed, origin, clearance, list, from, to, attempt, positions))
+                ? (DungeonWaveRelocator)((list, from, to, attempt, positions) => RelocateWave(rules, relocateMap, seed, origin, clearance, list, from, to, attempt, positions, spots))
                 : null,
             soloPrefab = rules.bulwark != null ? rules.bulwark.prefab : null,
             soloWaitLimit = rules.bulwark != null ? rules.bulwark.secondDelay : 6f,
@@ -1979,6 +2023,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     // '가까움'은 DungeonEncounter의 대기 판정(PlayerNear — 생성 위치와 Player 기준점 거리)과 같은 식으로 본다. 맵의 Player 설정은 되돌려 둔다.
     private bool RelocateWave(DungeonEncounterRulesSO rules, DungeonSpawnPointMap map, int seed, Vector2 origin, float clearance,
         IReadOnlyList<WaveSpawnInfo> list, int from, int to, int attempt, Vector2[] positions)
+        => RelocateWave(rules, map, seed, origin, clearance, list, from, to, attempt, positions, null);
+
+    // 폐광 3차 G5c(D74): spots(Focus 가중)가 있으면 지금 탄 광차 자리로 차체 선분·진행 레일을 갱신한 뒤(못 찾으면 구성 때 자리) 같은 쪽 규칙으로 다시 고른다.
+    private bool RelocateWave(DungeonEncounterRulesSO rules, DungeonSpawnPointMap map, int seed, Vector2 origin, float clearance,
+        IReadOnlyList<WaveSpawnInfo> list, int from, int to, int attempt, Vector2[] positions, DungeonSpawnWeights spots)
     {
         if (floor == null || rules == null || map == null) return false;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
@@ -1992,7 +2041,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         try
         {
             var rng = new System.Random(RelocateSeedFor(seed, from, attempt));
-            return DungeonEncounterComposer.RelocateWave(rules, map, rng, list, from, to, positions, p => (p - pivot).sqrMagnitude < clearSq);
+            if (spots == null) return DungeonEncounterComposer.RelocateWave(rules, map, rng, list, from, to, positions, p => (p - pivot).sqrMagnitude < clearSq);
+            RefreshLoopFocus(spots, origin);
+            return DungeonEncounterComposer.RelocateWave(rules, map, rng, list, from, to, positions, p => (p - pivot).sqrMagnitude < clearSq, spots);
         }
         finally { map.SetPlayer(savedFeet, savedClearance); }
     }

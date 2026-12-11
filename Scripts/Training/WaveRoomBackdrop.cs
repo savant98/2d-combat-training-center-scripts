@@ -96,6 +96,8 @@ public sealed class WaveRoomBackdrop : MonoBehaviour
         if (old != null) old.enabled = false;
         var pattern = art.GetComponent<WaveBackdropPattern>();
         AddLayer("FarStructure", pattern != null ? pattern.FarFollow : .92f, pattern != null ? pattern.Repeat : new Vector2(60, 34));
+        // 폐광 배경의 4번째 층(중원경). 원본에 이 층이 없으면 AddLayer가 바로 돌아가므로 다른 배경은 그대로다.
+        AddLayer("HaulageGallery", .8f, new Vector2(40, 21));
         AddLayer("TrainingChambers", pattern != null ? pattern.FrameFollow : .68f, pattern != null ? pattern.Repeat : new Vector2(24, 17.5f));
         AddLayer("RecoveryMachinery", pattern != null ? pattern.EquipmentFollow : .4f, pattern != null ? pattern.Repeat : new Vector2(32, 17.5f));
         foreach (var constraint in art.GetComponentsInChildren<PositionConstraint>(true)) constraint.enabled = false;

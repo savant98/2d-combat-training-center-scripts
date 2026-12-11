@@ -8,7 +8,8 @@ using UnityEngine;
 /// <remarks>
 /// 표시(영역 passage): 표시 묶음(Visual)은 오른쪽 벽 기준으로 만들어 두고, 왼쪽 벽(180° 회전)에서는 Visual을 상하 반전해
 /// 위아래가 뒤집히지 않고 좌우 대칭으로 보이게 한다. 셔터는 판 4장이 관 위쪽에 겹쳐 수납됐다가 미끄러져 내려와 입구를 막는
-/// 기계 동작이다(크기 변경 없음). 잠김·봉인 동안에는 파인 칸 2×3(점유 칸 전체, 셀 경계 정렬)에 Platform 고체를 켜서 입구로 못 들어오게 한다.
+/// 기계 동작이다(크기 변경 없음). 잠김·봉인·잔해 막힘 동안에는 파인 칸 2×3(점유 칸 전체, 셀 경계 정렬)에 Platform 고체를 켜서 입구로 못 들어오게 한다.
+/// 잔해 막힘(Blocked — 폐광 잔해가 입구를 막음)은 고체만 켜고 셔터·빗장·열림↔닫힘 효과음을 쓰지 않는다(잔해 자체가 입구를 막아 보이고, 치울 때는 잔해 파괴 소리가 난다).
 /// 실내 쪽 면은 벽면(실내 쪽 파인 칸 1열의 바깥 면)과 같다. 점유 칸 전체로 둔 것은 기존 회귀(WavePlatformDeviceRegression: 환경 장치의
 /// 고체는 점유 칸 양옆 경계에 맞춘다)를 지키기 위해서다.
 /// 물리 질의는 하지 않는다(Player 몸통 사각형과 고체 사각형의 단순 비교만).
@@ -16,7 +17,8 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public class DungeonDoor : WorldEntityBase, IDungeonPassagePoint
 {
-    public enum DoorState { Open = 0, Locked = 1, Sealed = 2 }
+    /// <summary>출입구 상태. 번호를 바꾸지 않는다(끝에만 덧붙인다). Blocked = 잔해 막힘(고체만 — 셔터·효과음 없음).</summary>
+    public enum DoorState { Open = 0, Locked = 1, Sealed = 2, Blocked = 3 }
 
     /// <summary>벽 안쪽으로 파는 깊이(칸).</summary>
     public const int Depth = 2;
@@ -81,7 +83,7 @@ public class DungeonDoor : WorldEntityBase, IDungeonPassagePoint
     [SerializeField] private ParticleSystem streams;
 
     [Header("고체")]
-    [Tooltip("잠김·봉인 동안 켜는 파인 칸 2×3의 Platform 고체(셀 경계 정렬, 실내 쪽 면 = 벽면). 열리면 끈다.")]
+    [Tooltip("잠김·봉인·잔해 막힘 동안 켜는 파인 칸 2×3의 Platform 고체(셀 경계 정렬, 실내 쪽 면 = 벽면). 열리면 끈다.")]
     [SerializeField] private BoxCollider2D blocker;
 
     [Header("동작")]
@@ -121,8 +123,19 @@ public class DungeonDoor : WorldEntityBase, IDungeonPassagePoint
     /// 셔터가 향하는 닫힘 정도. 닫힌 상태여도 Player가 파인 칸에 있어 고체를 미뤄 둔 동안에는 열린 자세를 유지한다
     /// (닫힌 셔터가 Player 몸 위로 내려와 표시와 고체가 어긋나지 않게 한다). Player가 빠져 고체가 켜지면 그때 닫힌다.
     /// </summary>
-    private float ShutterTarget => State == DoorState.Open || BlockerDeferred ? 0f : 1f;
+    private float ShutterTarget => !ShowsShutter(State) || BlockerDeferred ? 0f : 1f;
     private bool BlockerDeferred => blockWanted && blocker != null && !blocker.enabled;
+
+    /// <summary>이 상태에서 셔터를 내리는지(잠김·봉인). 열림과 잔해 막힘(Blocked — 고체만 켠다)은 셔터를 올려 두므로 빗장도 나오지 않는다.</summary>
+    public static bool ShowsShutter(DoorState state) => state == DoorState.Locked || state == DoorState.Sealed;
+
+    /// <summary>
+    /// previous → next 전환에서 열림↔닫힘 효과음을 내는지. 열림과 잠김·봉인 사이를 오갈 때만 낸다.
+    /// 잔해 막힘(Blocked)으로 들어가거나 나올 때는 내지 않는다(막힐 때는 잔해가 보이고, 풀릴 때는 잔해 파괴 소리가 대신한다).
+    /// </summary>
+    public static bool PlaysToggleSound(DoorState previous, DoorState next)
+        => previous != next && previous != DoorState.Blocked && next != DoorState.Blocked
+           && (previous == DoorState.Open) != (next == DoorState.Open);
 
     /// <summary>Player 몸통이 파인 칸 2×3(잠그면 고체가 켜질 자리)과 겹치는지. 물리 질의 없이 Collider 경계만 비교한다.</summary>
     public bool IsPlayerInRecess(PlayerController player) => player != null && player.isActiveAndEnabled && BodyRect(player).Overlaps(BlockerRect());
@@ -130,6 +143,7 @@ public class DungeonDoor : WorldEntityBase, IDungeonPassagePoint
     /// <summary>
     /// 상태를 바꾼다. instant면 셔터를 바로 그 자세로 둔다(방을 세우는 순간 등).
     /// silent면 열림↔닫힘 효과음을 내지 않는다(방 전체를 한꺼번에 잠그거나 풀 때 DungeonManager가 Player 위치에서 한 번만 낸다).
+    /// 잔해 막힘(Blocked)은 고체만 켜고 셔터는 열린 자세 그대로 두며, 들어가거나 나올 때 효과음이 없다(<see cref="ShowsShutter"/>·<see cref="PlaysToggleSound"/>).
     /// </summary>
     public virtual void SetState(DoorState state, bool instant = false, bool silent = false)
     {
@@ -147,7 +161,7 @@ public class DungeonDoor : WorldEntityBase, IDungeonPassagePoint
             closed = ShutterTarget;
             ApplyPose();
         }
-        else if (!silent && previous != state && (previous == DoorState.Open) != (state == DoorState.Open))
+        else if (!silent && PlaysToggleSound(previous, state))
         {
             var rules = DungeonRulesSO.Default;
             if (rules != null) PlayFeedback(shut ? rules.doorLockFeedback : rules.doorUnlockFeedback);

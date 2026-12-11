@@ -57,7 +57,7 @@ public partial class WaveEditorWindow
     private static readonly Dictionary<string, string> dungeonEncounterRuleLabels = new()
     {
         { "baseDensity", "기준 밀집도 D0 (빈 칸 100칸당)" }, { "multipliers", "단계 배율 (입문→특급)" }, { "minCounts", "단계 최소 수" }, { "maxCount", "방당 최대 수" }, { "areaExponent", "면적 지수 α (1 = 빈 칸 정비례)" }, { "referenceArea", "기준 면적 (빈 칸)" },
-        { "thresholds", "단계 문턱 (첫 클리어 방 수)" }, { "concurrentCaps", "동시 생존 상한" }, { "firstWaveRatio", "첫 파도 비율" }, { "waveInterval", "파도 간격 (초)" },
+        { "thresholds", "단계 문턱 (첫 클리어 방 수)" }, { "threatMeasure", "난이도 측정 (방 클리어 · 운송 진행)" }, { "concurrentCaps", "동시 생존 상한" }, { "firstWaveRatio", "첫 파도 비율" }, { "waveInterval", "파도 간격 (초)" },
         { "species", "적 종류" }, { "orientationBias", "방 방향 보정 배율" }, { "bulwark", "Bulwark 조건" },
         { "patrolRatio", "재입장 순찰 배율" }, { "patrolMin", "순찰 최소 수" }, { "patrolDelay", "순찰 생성 지연 (초)" },
         { "playerClearance", "Player 거리 (칸)" }, { "firstWaveClearance", "첫 파도 Player 거리 (칸)" },
@@ -304,6 +304,8 @@ public partial class WaveEditorWindow
             return;
         }
         DungeonObjectiveInspector(objective);
+        // 폐광 3차 G10: 운송 목표면 광차 규칙(빈·적재 주행 프로필 등)도 여기서 고친다(목표의 도크 → 광차 Prefab → MineCart.Rules).
+        if (objective is MineCargoObjectiveSO cargo) DrawMineCartRules(cargo.dockPrefab);
         var issues = DungeonTemplateMeta.ObjectiveIssues(Current?.dungeon, objective);
         foreach (var issue in issues) EditorGUILayout.HelpBox(issue.Message, issue.Error ? MessageType.Error : MessageType.Warning);
         string line = DungeonTemplateMeta.ObjectiveCandidateLine(Current?.dungeon, objective);

@@ -9,8 +9,11 @@ using UnityEngine;
 /// - Outbound(출발): 정거장 광차에 올라탐(구속 상자를 차체 안쪽 바닥으로 옮김) → 전조등·경적·구동음 → 오른쪽으로 가속(구 로비 오른쪽 벽의 갱도로)
 ///   → 구 로비가 화면을 벗어나면 어두운 갱도 돌진(지나가는 갱도 골조·레일 침목·붉은 표지등·잔상) → 갱도가 화면을 가리는 동안 훈련 방 준비(host.Stage)
 ///   → 방 전환(Wave 자동 시작 막음·로딩 표시 숨김) → 훈련 방 시작 지점 왼쪽 어둠 속에서 최고 속도로 들어와 감속·정지(제동 불꽃)
-///   → Player가 오른쪽으로 뛰어내림(시작 지점) → 구속 해제·Wave 시작 → 빈 광차는 왼쪽 갱도로 되돌아감 → 장치를 끄고 광차를 구 로비 정박대로.
-/// - Return(귀환): 훈련 방에서 화면을 어둡게 → 구 로비로 방 전환 → 오른쪽 갱도 어둠 속에서 들어와 정거장에 정지 → 승강장으로 뛰어내림 → 해제.
+///   → Player가 오른쪽으로 뛰어내림(시작 지점) → 구속 해제·Wave 시작 → 빈 광차는 왼쪽 갱도로 되돌아감 → 장치를 끄고 광차를 구 로비 정거장에 돌려 둔다
+///   (MineCartStation.ReceiveCar — 호출이 풀렸으므로 갱도 대기 자리, Away).
+/// - Return(귀환): 훈련 방에서 화면을 어둡게 → 구 로비로 방 전환 → 오른쪽 갱도 어둠 속에서 들어와 정거장에 정지 → 승강장으로 뛰어내림 → 해제
+///   → 빈 광차는 다시 오른쪽 갱도로 떠난다(2026-12-11 사용자 10차 결정 D48 — 정박대는 비고, 다음 호출은 언제나 '도착').
+/// - 전조등은 진행 방향 쪽을 켠다(MineCartTransitCar.SetLead — 오른쪽으로 달리면 +1, 왼쪽이면 −1).
 /// - Player는 위치를 직접 바꾸지 않는다: 모터 구속(ConfineAroundBody)을 물리 틱마다 ShiftConfinement로 옮긴다(지형보다 구속이 우선이라 벽 속 갱도를 지난다).
 ///   방을 옮길 때만 ResetPlayerPosition(구속도 같이 옮겨진다)을 쓴다(FieldElevatorRide와 같음).
 /// - 표시: 광차·카메라 기준점은 LateUpdate(98, Brain 갱신 직전)에서 직전 두 물리 틱의 구속 영역을 보간해 놓는다.
@@ -196,10 +199,12 @@ public sealed class MineCartTransitRide : MonoBehaviour
         var targetHost = target.GetComponent<TrainingRoomHost>();
         var dockStation = fromStation != null ? fromStation : OldLobbyRoom.Find()?.Station;
         if (dockStation == null || dockStation.Car == null || dockStation.Dock == null) return false;
-        // 지난 이동의 빈 광차가 아직 떠나는 중이면 멈추고 정박대로 돌려 둔다(멈춘 코루틴의 finally는 돌지 않는다).
+        // 지난 이동의 빈 광차가 아직 떠나는 중이면 멈추고 정거장에 돌려 둔다(멈춘 코루틴의 finally는 돌지 않는다).
         if (departRoutine != null) { StopCoroutine(departRoutine); departRoutine = null; }
         ParkRig();
-        if (mode == Mode.Outbound && (targetHost == null || targetHost.entryPoint == null || !dockStation.HoldsCar)) return false;
+        // 출발은 정박한 광차에만 탄다(탑승 안내 MineCartStation.ShowFacilityHint와 같은 판정 — 어긋나면 MineCartTransitSO가 암전 전환으로 대신한다).
+        // 귀환은 비어 있는(Away) 정거장에서도 광차를 가져가므로 이 조건을 보지 않는다.
+        if (mode == Mode.Outbound && (targetHost == null || targetHost.entryPoint == null || !dockStation.IsDocked)) return false;
 
         CurrentMode = mode;
         station = dockStation;
@@ -257,7 +262,8 @@ public sealed class MineCartTransitRide : MonoBehaviour
             following = true;
             PlaySound(hopSound, car.transform.position);
 
-            // 2. 출발 준비: 전조등·경고등·경적·구동음·흔들림, 지금 방 BGM은 멀리 들리게.
+            // 2. 출발 준비: 전조등·경고등·경적·구동음·흔들림, 지금 방 BGM은 멀리 들리게. 전조등은 진행 방향(오른쪽 = 원점 +x 끝).
+            car.SetLead(1f);
             car.SetPowered(true);
             car.SetBeacons(true);
             PlaySound(hornSound, car.transform.position);
@@ -349,7 +355,7 @@ public sealed class MineCartTransitRide : MonoBehaviour
             yield return Alight(new Vector2(host.entryPoint.position.x, StopPoint.y));
             Release(true);
             completed = true;
-            departRoutine = StartCoroutine(DepartRoutine());
+            departRoutine = StartCoroutine(DepartRoutine(-1f));
         }
         finally
         {
@@ -436,6 +442,7 @@ public sealed class MineCartTransitRide : MonoBehaviour
             SetExteriorOpacity(1f);
             TakeoverCamera(null);
             following = true;
+            car.SetLead(-1f);   // 왼쪽(정박대 쪽)으로 달리므로 광석차 끝 전조등
             car.SetPowered(true);
             car.SetBeacons(true);
             StartMotor(motorLoop, car.transform);
@@ -446,7 +453,8 @@ public sealed class MineCartTransitRide : MonoBehaviour
             yield return Alight(station.AlightStand.position);
             Release(false);
             completed = true;
-            ParkRig();
+            // 하차 순간까지는 정박대에 서 있다가 빈 광차는 다시 오른쪽 갱도로 떠난다(D48 — 끝나면 ParkRig → ReceiveCar → Away).
+            departRoutine = StartCoroutine(DepartRoutine(1f));
         }
         finally
         {
@@ -520,12 +528,15 @@ public sealed class MineCartTransitRide : MonoBehaviour
         if (station != null) station.ClearCall();
     }
 
-    // 승객이 내리면 빈 광차는 왼쪽 갱도로 되돌아가 화면 밖에서 구 로비 정박대로 돌아간다.
-    private IEnumerator DepartRoutine()
+    // 승객이 내리면 빈 광차는 dir 쪽 갱도로 떠나(−1 = 훈련 방 왼쪽 갱도, +1 = 구 로비 오른쪽 갱도 — 귀환 뒤 D48) 화면 밖에서 구 로비 정거장에 돌아간다(ReceiveCar).
+    // 광차 외형은 충돌체가 없는 표시 전용 개체라 Transform으로 옮긴다(물리 판정 없음). 오른쪽 화면 밖 판정의 반 차체는 외형 값 car.HalfLength(X6).
+    private IEnumerator DepartRoutine(float dir)
     {
         try
         {
             CurrentPhase = Phase.Departing;
+            float sign = dir < 0f ? -1f : 1f;
+            if (car != null) car.SetLead(sign);   // 진행 방향 전조등
             for (float t = 0f; t < departDelay; t += Time.deltaTime) yield return null;
             if (car == null || car.transform.parent != carHolder) yield break;
             car.SetBeacons(true);
@@ -537,11 +548,12 @@ public sealed class MineCartTransitRide : MonoBehaviour
                 if (car == null || car.transform.parent != carHolder) yield break;
                 float dt = Time.deltaTime;
                 speed = Mathf.Min(departSpeed, speed + departAcceleration * dt);
-                float step = speed * dt;
-                car.transform.position += Vector3.left * step;
-                car.AddTravel(-step);
+                float step = speed * dt * sign;
+                car.transform.position += Vector3.right * step;
+                car.AddTravel(step);
                 CarSpeed = speed;
-                bool outOfView = view == null || car.transform.position.x + 3f < ViewRect(view).xMin;
+                float x = car.transform.position.x;
+                bool outOfView = view == null || (sign < 0f ? x + 3f < ViewRect(view).xMin : x - car.HalfLength - .5f > ViewRect(view).xMax);
                 if (outOfView && Time.time - started > blendOutWait) break;
                 if (Time.time - started > 12f) break;
                 yield return null;
@@ -554,7 +566,18 @@ public sealed class MineCartTransitRide : MonoBehaviour
         }
     }
 
-    // 장치를 끄고 광차를 구 로비 정박대로 돌려 둔다. 여러 번 불러도 같다. hierarchy가 거짓이면(개체째 꺼지는 중) 계층은 다음 LateUpdate로 미룬다.
+    /// <summary>
+    /// 빈 광차가 떠나는 중이면(출발 연출 DepartRoutine) 멈추고 곧바로 정거장에 돌려 둔다 — 호출 도착 직전에 정거장·감독이 부른다
+    /// (도착 실행자와 출발 연출이 같은 광차를 함께 움직이지 않게. 멈춘 코루틴의 finally는 돌지 않으므로 ParkRig를 직접 부른다). 탑승 이동 중이거나 떠나는 광차가 없으면 아무것도 하지 않는다.
+    /// </summary>
+    internal void SettleDeparture()
+    {
+        if (IsRiding) return;
+        if (departRoutine != null) { StopCoroutine(departRoutine); departRoutine = null; }
+        if (parkPending || (car != null && carHolder != null && car.transform.parent == carHolder)) ParkRig();
+    }
+
+    // 장치를 끄고 광차를 구 로비 정거장에 돌려 둔다(ReceiveCar가 호출 상태로 정박대·대기 자리를 정한다). 여러 번 불러도 같다. hierarchy가 거짓이면(개체째 꺼지는 중) 계층은 다음 LateUpdate로 미룬다.
     private void ParkRig(bool hierarchy = true)
     {
         StopMotor();
@@ -567,7 +590,7 @@ public sealed class MineCartTransitRide : MonoBehaviour
         if (!IsRiding) CurrentPhase = Phase.Idle;
         if (!hierarchy) { parkPending = true; return; }
         parkPending = false;
-        if (car != null && carHolder != null && car.transform.parent == carHolder && station != null) station.DockCar();
+        if (car != null && carHolder != null && car.transform.parent == carHolder && station != null) station.ReceiveCar();
         car = null;
         if (rig != null && rig.activeSelf) rig.SetActive(false);
     }

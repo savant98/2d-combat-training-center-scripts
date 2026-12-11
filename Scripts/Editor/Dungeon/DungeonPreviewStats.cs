@@ -97,7 +97,8 @@ public static class DungeonPreviewStats
         if (layout.objectives.Count == 0 && !expected) return null;
         int placed = layout.objectives.Count;
         var objective = settings?.objective;
-        int wanted = objective is LeverObjectiveSO lever ? lever.count : placed;
+        // 폐광 3차 루프: 놓아야 할 수 = 소환 count + 경유지 1(필요 수는 count).
+        int wanted = objective is LeverObjectiveSO lever ? lever.count : objective is MineHaulObjectiveSO haulWanted ? haulWanted.SummonCount + 1 : placed;
         int required = placed;
         try { if (objective != null) required = objective.RequiredCount(placed); } catch (Exception) { /* 파생 SO 계산 실패는 놓은 수로 본다. */ }
         if (placed == 0) return $"목표 0/{wanted}개 — 목표를 놓지 못했습니다(생성 알림 확인). 실행 때는 '모든 전투 방 클리어'로 대신합니다.";
@@ -113,7 +114,14 @@ public static class DungeonPreviewStats
         }
         string spacingText = rooms.Count < 2 ? "" : $" · 목표 방 최소 간격 {(spacing == int.MaxValue ? "닿지 않음" : spacing.ToString())}";
         string sameRoom = rooms.Count < placed ? $" · 같은 방에 {placed - rooms.Count}개 더" : "";
-        return $"목표 {placed}/{wanted}개(필요 {required}) · 시작 거리 {starts}{spacingText}{sameRoom}";
+        return $"목표 {placed}/{wanted}개(필요 {required}) · 시작 거리 {starts}{spacingText}{sameRoom}" + HaulSuffix(layout, objective);
+    }
+    // 폐광 3차 루프 목표 문구: ' · 소환 3 · 경유지 1(거리 d) · 잔해 링크 N · 경유지→하역 경로 k갈래 · 노선 선택 ✓/✗'(루프 목표가 아니거나 경유지가 없으면 빈 문자열).
+    private static string HaulSuffix(DungeonLayout layout, DungeonObjectiveSO objective)
+    {
+        if (!(objective is MineHaulObjectiveSO haul)) return "";
+        try { return haul.TryDescribeLine(layout, out var line) ? " · " + line : ""; }
+        catch (Exception) { return ""; /* 미리보기 문구 계산 실패는 문구만 뺀다(배치 자체는 생성기가 검사했다). */ }
     }
 
     // ───────── 4차: 시작 방 출구·동적 구성 예상 ─────────

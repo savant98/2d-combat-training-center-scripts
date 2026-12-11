@@ -146,7 +146,8 @@ public static class DungeonObjectiveRoomPicker
     private static int Branch(int[] branch, int id) => id >= 0 && id < branch.Length ? branch[id] : -1;
 
     // 시작 방 BFS 트리에서 방마다 '시작 방 바로 옆 조상'(가지). 시작 방 자신과 닿지 않는 방은 -1.
-    private static int[] Branches(DungeonLayout layout)
+    // 폐광 3차 루프 목표(MineHaulObjectiveSO — 소환 '새 가지' 점수)도 쓰므로 어셈블리 안에 연다.
+    internal static int[] Branches(DungeonLayout layout)
     {
         var branch = new int[layout.rooms.Count];
         for (int i = 0; i < branch.Length; i++) branch[i] = -1;

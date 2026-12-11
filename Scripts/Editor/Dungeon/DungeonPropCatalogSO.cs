@@ -502,14 +502,15 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
     /// </summary>
     public static List<Entry> MineEntries()
     {
-        const int R0 = Rotation0, R02 = Rotation0And180;
+        const int R0 = Rotation0, R02 = Rotation0And180, RA = RotationAll;
         var list = new List<Entry>
         {
             E("DungeonPropMineRail", "폐광 레일", Kind.Mobility, Mount.Any, Collision.None, 1, 1, R0, 'v'),
-            E("DungeonPropMineCartDock", "광차 도크", Kind.Interactive, Mount.Any, Collision.None, 4, 3, R0, ')'),
-            E("DungeonPropMineCartTerminal", "광차 하역 단말기", Kind.Interactive, Mount.Any, Collision.None, 4, 4, R0, '?'),
-            E("DungeonPropMineCartHopper", "적재 호퍼", Kind.Interactive, Mount.Any, Collision.None, 4, 3, R0, ']'),
-            E("DungeonPropMineCart", "광차(실물)", Kind.Mobility, Mount.Any, Collision.None, 3, 2, R0, '`'),
+            // 폐광 3차 G9: 조합 광차 6.89칸(앞 3.44·뒤 3.45) — 광차 7×3, 도크·호퍼 8×3, 하역 단말기 8×4(완충기 ±3.5·핀 = 가운데).
+            E("DungeonPropMineCartDock", "광차 도크", Kind.Interactive, Mount.Any, Collision.None, 8, 3, R0, ')'),
+            E("DungeonPropMineCartTerminal", "광차 하역 단말기", Kind.Interactive, Mount.Any, Collision.None, 8, 4, R0, '?'),
+            E("DungeonPropMineCartHopper", "적재 호퍼", Kind.Interactive, Mount.Any, Collision.None, 8, 3, R0, ']'),
+            E("DungeonPropMineCart", "광차(실물)", Kind.Mobility, Mount.Any, Collision.None, 7, 3, R0, '`'),
             E("DungeonPropMineGrinderFloor", "분쇄기 바닥", Kind.Trap, Mount.Floor, Collision.None, 2, 2, R0, 's'),   // 2차 재설계 R2(12-09)
             E("DungeonPropMineLamp", "폐광 전등", Kind.Interactive, Mount.Floor, Collision.None, 2, 4, R0, 'B'),           // 2차 재설계 R3(12-09)
             E("DungeonPropMineFlareBeacon", "조명탄 발사대", Kind.Interactive, Mount.Floor, Collision.None, 2, 3, R0, 'W'),  // 2차 재설계 R3(12-09)
@@ -517,6 +518,10 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             E("DungeonPropMinePathCrane", "폐광 경로 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'h'),
             E("DungeonPropMineFixedCrane", "폐광 고정 크레인", Kind.Mobility, Mount.Any, Collision.None, 2, 4, R0, 'N'),
             E("DungeonPropMineTunnelDoor", "갱도 출입구", Kind.Door, Mount.Any, Collision.None, 2, 3, R02, 'D'),
+            // 폐광 3차 B5: 회전 톱날 폐광 Variant(받침·기어·팔·허브만 최종 아트 — 기능·설정 키·판정·지도 글자는 RotatingSawCell 그대로).
+            E("MineRotatingSawCell", "폐광 회전 톱날", Kind.Trap, Mount.Any, Collision.None, 1, 1, RA, '*'),
+            // 폐광 3차 G5a: 출입구 잔해 — 루프 운송 목표(MineHaulObjectiveSO)가 잠긴 출입구 홈에 세운다(체력제 — 고체는 출입구 blocker, 서거나 막히는 충돌체 없음).
+            E("DungeonPropMineDoorRubble", "출입구 잔해", Kind.Destructible, Mount.Any, Collision.None, 2, 3, R0, '#'),
         };
         Entry Of(string name) => list.First(e => e.prefabName == name);
         Of("DungeonPropMineRail").note = "점 0 = 놓은 칸의 바닥선(레일 윗면). 레일 끝이 다른 레일 위(0.3칸 안)에 닿으면 갈림길·합류(탑승자 ↑/↓로 선택), 장치 없는 끝은 끊긴 레일(광차가 튀어 나감). "
@@ -527,6 +532,8 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             + "화물을 실은 광차가 부서지면 화물이 호퍼로 돌아온다. 레일 막다른 끝을 완충기 자리에 맞추고 슈트 위 2칸은 비운다. 배치 설정 없음(방향은 레일 쪽을 스스로 찾음).";
         Of("DungeonPropMineCartTerminal").note = "던전 시작 방(하역장)에 둔다. 화물 광차가 완충기 앞에 서면 화물을 내린다. 방향(terminalSide) 설정.";
         Of("DungeonPropMineCart").templateAllowed = false;
+        Of("DungeonPropMineDoorRubble").note = "루프 운송 목표가 층을 만들 때 잠긴 출입구 홈에 세운다(템플릿에 직접 두지 않음). 체력은 목표 SO의 rubbleHealth(Tool에서 편집)이고 Player 출처 피해만 깎인다.";
+        Of("DungeonPropMineDoorRubble").templateAllowed = false;
         // 2차 재설계 R2(사용자 결정 2026-12-09 '피해 + 위로 튕김'): 금고 갱도 바닥을 채우는 분쇄 띠(폭 4~48 — 왼쪽 변 고정·오른쪽으로 늘어남, 윗줄이 위험).
         var grinder = Of("DungeonPropMineGrinderFloor");
         grinder.lengthKey = "grinderWidth";
@@ -546,6 +553,10 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             + "분쇄기 바닥 위 구조용 — 튕김 정점에서 닿는 높이에 둔다.";
         Of("DungeonPropMineTunnelDoor").note = "DungeonPipeDoor Variant(2차 재설계 R4d — 갱도 입구 문, 기능 동일). 폐광 템플릿 빌더가 출입구로 자동 선택한다. "
             + "좌우 바깥 벽 3칸 중 안쪽 2칸(회전 0 = 오른쪽 벽, 180° = 왼쪽 벽).";
+        var saw = Of("MineRotatingSawCell");
+        saw.danger = Danger.Circle; saw.dangerKey = "length"; saw.dangerBase = 3f; saw.dangerExtra = .4f; saw.phaseKey = "sawStartAngle";
+        saw.note = "RotatingSawCell Variant(폐광 3차 B5 — 기능·설정 키 동일: length·sawStartAngle). 받침·구동 기어·팔·허브만 폐광 최종 아트 Sprite로 바꿨다(칼날·원판 그대로). "
+            + "팔 길이에 맞춰 팔 타일·팔 끝이 늘고 줄며, 팔 1칸이면 받침 발광이 짧은 그림으로 바뀐다.";
         return list;
     }
 

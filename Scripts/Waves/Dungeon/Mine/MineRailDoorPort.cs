@@ -6,15 +6,16 @@ using UnityEngine;
 /// 레일의 막다른 끝이 출입구 파인 칸 바닥(출입구 가운데 x, 바닥선)에서 Reach칸 안이면 이 포트에 붙는다.
 /// - 열린 출입구(PortalOpen): 광차는 감속 없이 달려가 차체 앞이 파인 칸 바깥 가장자리에 닿기 전(가운데에서 바깥쪽 −0.25칸)에 터널로 들어간다(Transit).
 ///   그 너머는 방 밖 벽이라 끝까지 가면 차체 앞이 벽에 부딪혀 폭발한다.
-/// - 잠긴·봉인된 출입구, 연결되지 않은 자리(출입구 대신 벽 — Sealed): 막다른 끝처럼 감속해 파인 칸(잠그면 고체) 앞에서 선다(Parked).
+/// - 잠긴·봉인된 출입구, 잔해로 막힌 출입구(DoorState.Blocked — 열림이 아니므로 PortalOpen false), 연결되지 않은 자리(출입구 대신 벽 — Sealed):
+///   막다른 끝처럼 감속해 파인 칸(잠그면 고체) 앞에서 선다(Parked).
 /// 정차 간격은 실제 레일 끝 위치(BindEnd — 레일 망이 붙일 때 알려 준다)에서 잰다. 파인 칸 안 레일은 수평으로 둔다(가로 거리로 잰다).
 /// </summary>
 public sealed class MineRailDoorPort : IMineRailPortal
 {
     /// <summary>레일 끝을 붙이는 거리(칸 — 출입구 파인 칸 2칸 너비를 덮는다).</summary>
     public const float Reach = 1.25f;
-    /// <summary>광차 차체 반 길이(칸 — MineCart 모터 몸통 폭 2.3의 절반).</summary>
-    public const float HalfBody = 1.15f;
+    /// <summary>광차 차체 반 길이(칸 — 폐광 3차 G9: 조합 광차 앞 3.44·뒤 3.45 중 긴 쪽. 핀에서 차체 앞끝까지 — 어느 쪽이 앞장서도 벽에 닿지 않게).</summary>
+    public const float HalfBody = 3.45f;
     /// <summary>차체 앞과 벽 사이에 남기는 틈(칸).</summary>
     public const float TipMargin = .1f;
 

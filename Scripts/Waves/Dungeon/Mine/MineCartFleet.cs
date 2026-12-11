@@ -25,6 +25,12 @@ internal interface IMineFleetHost
     MineCargoObjectiveSO MineCargo { get; }
     /// <summary>자동 재출고 차고가 새 빈 광차를 낼 때인지(던전 진행 중이고 화물 목표가 남음 — 2차 재설계).</summary>
     bool MineWantsEmptyCarts { get; }
+    /// <summary>폐광 3차 G5b: 이 층의 루프 목표(층 목표가 MineHaulObjectiveSO가 아니면 null — floor.objective 기준, X23). null이면 모든 소환 갈래가 꺼진다.</summary>
+    MineHaulObjectiveSO MineLoop { get; }
+    /// <summary>이 층의 시작 방(하역장) 번호(던전 밖이면 −1) — 루프 층 시작 방 출발대 억제(X18)에 쓴다.</summary>
+    int MineStartRoom { get; }
+    /// <summary>폐광 3차 G5c(D22): 루프 운송 진행 하나(kind = "load"·"drop", index = 광차의 집 소환 번호). 위협 측정이 같은 키를 한 번만 센다.</summary>
+    void LoopProgress(string kind, int index);
 }
 
 /// <summary>
@@ -63,8 +69,15 @@ internal sealed class MineRailSlotStop : IMineRailStop
 ///   (호퍼 방·목표 슬롯·진행 번호)를 적고(MineCart.CargoLoaded), 하역하면 그 출처로 목표를 채운다. 실은 광차가 부서지면 화물은 호퍼로 돌아간다
 ///   (지금 방이면 바로, 다른 방이면 방을 다시 세울 때 ClaimHopper가 '실려 나가지 않음'을 돌려준다). 하역장 출발대(자동 재출고 차고)는 운송을 마친
 ///   것으로 적지 않고, 빈 광차가 승강기로 거둬지면 화물 목표가 남은 동안 새 빈 광차를 낸다. 12-08 화물 도크(광차를 낼 때 화물을 실음)는 그대로 동작한다.
+/// - 폐광 3차 루프(G5b — 층 목표가 MineHaulObjectiveSO, 6차 D14·D24·D73): 진행 번호 0..count−1 슬롯의 도크는 '소환 도크'다(ClaimDock이 AssignSummon).
+///   층 시작에는 기록이 없고 도크는 휴면(Dormant)이다. '광차 호출'로 조립을 마친 순간 DockSpawnedCart가 집 진행 번호를 적은 새 기록을 만든다.
+///   진행 번호 count 슬롯은 경유지 호퍼(재고 없음 — ClaimLoopHopper)다. 하역하면 화물 출처(경유지)가 아니라 광차의 집 소환 번호로 목표를 채운다
+///   (소환 지점 하나당 한 번 — 진행 점수 중복 없음). 운송을 마친 소환 지점은 퇴역(SetCompleted)이라 새 광차를 내지 않는다.
+///   운송 전에 하역 단말기가 거둔 빈 소환 광차는 집 도크를 휴면으로 돌린다(Retire → MarkDormant, 다른 방이면 ClaimDock이 Dormant).
+///   부서지면 기존처럼 재조립(Wrecked → TryRebuild)이고, 루프는 실은 화물을 호퍼로 되돌리지 않는다(경유지는 재고가 없다).
+///   루프 층은 시작 방 출발대(템플릿 차고)가 광차를 내지 않는다(X18 — 템플릿 정리는 C 단계). 조립 중 표시는 IMineSummonHost로 받는다.
 /// </summary>
-public sealed class MineCartFleet
+public sealed partial class MineCartFleet : IMineSummonHost
 {
     /// <summary>Live 살아 있음 · Stored 방에 보관 · Destroyed 부서짐(재조립 대기) · Retired 하역 뒤 승강기로 거둠(다시 내지 않음).</summary>
     public enum Place { Live, Stored, Destroyed, Retired }
@@ -105,6 +118,11 @@ public sealed class MineCartFleet
         public bool CargoFromHome;
         /// <summary>무인으로 열린 포트에 들어감(다음 Tick에 다음 방으로 옮긴다).</summary>
         public MineRailDoorPort Portal;
+        /// <summary>폐광 3차 G7c: 보관할 때의 지도 자리(광차 기준점 MapPoint − 방 원점)·진행 방향(±1) — 보관 광차 표식을 그 자리에 그린다.</summary>
+        public Vector2 LastLocal;
+        public int LastFacing = 1;
+        /// <summary>폐광 3차 G8: 기관차 끝이 앞장서는지(push-pull 고정 방향 — 보관할 때 적고 되살릴 때 SetOrientation으로 되돌린다).</summary>
+        public bool LocoLeads = true;
 
         public bool Alive => Cart != null && Entity != null && Entity.PoolLease == Lease && Entity.gameObject.activeSelf;
     }
@@ -128,7 +146,7 @@ public sealed class MineCartFleet
     /// <summary>방에 들어온 뒤 기다리던 광차가 출발하기까지(초).</summary>
     public const float DepartDelay = .6f;
     /// <summary>같은 도착 출입구에 기다리는 광차 사이 간격(칸 — 차체 2.3 + 틈).</summary>
-    public const float QueueSpacing = 2.6f;
+    public const float QueueSpacing = 7.2f;   // 폐광 3차 G8: 두 량 차체 6.75칸 + 여유
     /// <summary>탑승 광차가 포트에 이만큼(초 × 지금 속력) 남았을 때 화면 덮기를 시작한다(연출의 덮는 시간과 같게).</summary>
     public const float CoverLead = .15f;
     /// <summary>방 넘기기 화면이 열리고 닫히는 초점: 포트 정지점(레일 높이)에서 이만큼 위(칸 — 2×3 터널 입구의 가운데쯤).</summary>
@@ -149,6 +167,13 @@ public sealed class MineCartFleet
     private float incomingSpeed;
 
     internal MineCartFleet(IMineFleetHost host) { this.host = host; }
+
+    /// <summary>
+    /// 기록한 광차에 Player가 탔다·내렸다(폐광 3차 G4 — 광차마다 MineCart.RiderBoarded·RiderLeft를 다시 알린다). A4 탑승 반응이 구독한다.
+    /// 방 넘기기(RideRoutine) 중에는 탑승이 이어지므로 오지 않는다.
+    /// 탄 채로 기록에서 떨어지면(폭발 튕김·분실·방 넘기기 중 잃음·던전 끝) 광차의 하차 알림은 구독을 끊은 뒤에 나므로 뗄 때 RiderLeft를 한 번 낸다(설계 3.9 — 짝 유지).
+    /// </summary>
+    public event Action<MineCart> RiderBoarded, RiderLeft;
 
     /// <summary>기록(검사용).</summary>
     public IReadOnlyList<Record> Records => records;
@@ -171,6 +196,13 @@ public sealed class MineCartFleet
     public int AutoRespawns { get; private set; }
     // 방을 세워 본 적재 호퍼(진행 번호 → 방 번호) — HUD가 '미확인'과 '대기'를 가른다.
     private readonly Dictionary<int, int> seenHoppers = new Dictionary<int, int>();
+    // 폐광 3차 G5b: 조립 중인 소환 도크(진행 번호 → 방 번호 — IMineSummonHost로 받고 방을 떠나면 지운다)·방을 세워 본 소환 도크(진행 번호 → 방 번호).
+    private readonly Dictionary<int, int> assemblingAt = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> seenSummons = new Dictionary<int, int>();
+    private readonly List<int> keyScratch = new List<int>();
+    /// <summary>소환 도크 단계 알림 수(조립 시작·완료·취소)·루프 층에서 시작 방 출발대를 억제한 수(검사용 — 던전마다 0부터, 폐광 3차 G5b).</summary>
+    public int SummonStageChanges { get; private set; }
+    public int SuppressedGarages { get; private set; }
     /// <summary>습격 적의 대상 고르기(Player·광차). 방 전투 적을 등록하고 Tick이 고른다.</summary>
     public MineCartAggro Aggro { get; } = new MineCartAggro();
 
@@ -182,9 +214,12 @@ public sealed class MineCartFleet
         ReturnEverything();
         records.Clear();
         seenHoppers.Clear();
+        assemblingAt.Clear();
+        seenSummons.Clear();
         Aggro.Clear();
         RidePassages = UnmannedTransfers = Stored = Restored = CargoCompleted = Collected = 0;
         CargoLoads = CargoReturned = AutoRespawns = 0;
+        SummonStageChanges = SuppressedGarages = 0;
     }
 
     /// <summary>던전 끝: 살아 있는 광차·잔해를 거두고 포트를 내린다.</summary>
@@ -193,6 +228,8 @@ public sealed class MineCartFleet
         ReturnEverything();
         records.Clear();
         seenHoppers.Clear();
+        assemblingAt.Clear();
+        seenSummons.Clear();
         UnregisterPorts();
         Aggro.Clear();
     }
@@ -241,6 +278,17 @@ public sealed class MineCartFleet
         departClock = -1f;
         // 방 전투 적은 SwapRoom이 거둔다 — 대상 기록만 비운다.
         Aggro.Clear();
+        // 폐광 3차(D70): 이 방에서 조립 중이던 소환 도크는 방을 떠나면 조립이 취소된다(도크 OnPropReturning) — 표시도 지운다.
+        ForgetAssemblingIn(room);
+    }
+
+    private void ForgetAssemblingIn(int room)
+    {
+        if (assemblingAt.Count == 0) return;
+        keyScratch.Clear();
+        foreach (var pair in assemblingAt) if (pair.Value == room) keyScratch.Add(pair.Key);
+        foreach (int key in keyScratch) assemblingAt.Remove(key);
+        keyScratch.Clear();
     }
 
     /// <summary>화물을 실은 광차가 방 room에 살아 있는지(탑승해 넘어온 광차 포함 — 방 넘기기는 방을 바꾼 순간 Room을 새 방으로 적는다). 적재 광차 습격 구성이 묻는다.</summary>
@@ -277,6 +325,7 @@ public sealed class MineCartFleet
         var cursor = cart.Cursor;
         record.Health = cart.Health;
         record.Cargo = cart.HasCargo;
+        record.LocoLeads = cart.LocoLeads;
         record.Speed = 0f;
         record.Socket = -1;
         switch (cart.Mode)
@@ -305,6 +354,7 @@ public sealed class MineCartFleet
         record.Distance = cursor.Distance;
         record.Direction = cursor.Direction >= 0 ? 1 : -1;
         record.Room = room;
+        NoteMapPoint(record, cart);
         var entity = record.Entity;
         uint lease = record.Lease;
         Unbind(record);
@@ -340,6 +390,7 @@ public sealed class MineCartFleet
         if (cart == null) { Lose(record); return; }
         if (record.Mode == MineCart.State.Docked) cart.Place(HomeDock(record, stage, room), at, record.Cargo);
         else cart.WarpTo(at, record.Speed, record.Mode == MineCart.State.Parked ? MineCart.State.Parked : MineCart.State.Waiting);
+        cart.SetOrientation(record.LocoLeads);   // 폐광 3차 G8: 앞장선 차량 되돌리기(설계 3.11-8)
         Bind(record, cart);
         record.Where = Place.Live;
         record.Room = room;
@@ -416,8 +467,10 @@ public sealed class MineCartFleet
         var cart = record.Cart;
         record.Health = cart.Health;
         record.Cargo = cart.HasCargo;
+        record.LocoLeads = cart.LocoLeads;
         record.Speed = cart.RailSpeed;
         record.Mode = MineCart.State.Waiting;
+        NoteMapPoint(record, cart);
         record.Room = placement.toRoom;
         record.Socket = placement.toSocket;
         record.RailProp = -1;
@@ -437,7 +490,8 @@ public sealed class MineCartFleet
         var cart = record.Cart;
         MineRailDoorPort port = null;
         if (cart.Mode == MineCart.State.Transit) port = record.Portal;
-        else if (cart.TryPortalAhead(cart.MaxSpeed * CoverLead + 1f, out var ahead, out float distance) && distance <= cart.Speed * CoverLead + .05f)
+        // 앞 보기(폐광 3차 G3): 적재 광차의 순항은 7이지만 내리막에서는 14로 문에 닿으므로 지금 속력과 순항 중 큰 값으로 내다본다.
+        else if (cart.TryPortalAhead(Mathf.Max(cart.Speed, cart.MaxSpeed) * CoverLead + 1f, out var ahead, out float distance) && distance <= cart.Speed * CoverLead + .05f)
             port = ahead as MineRailDoorPort;
         if (port == null || port.Door == null || !port.PortalOpen || port.RoomId != host.MineRoom) return false;
         var data = host.MineRoomData(port.RoomId);
@@ -614,10 +668,21 @@ public sealed class MineCartFleet
 
     // ── 도크 접점(IMineCartDockHost를 DungeonManager가 넘긴다) ─────────────────────────────
 
-    /// <summary>도크가 처음 광차를 내기 전에 묻는다. 기록이 없으면 Spawn, 광차가 다른 곳에 있으면 Away(이 방에 되살아 있으면 도크가 붙든다), 부서졌으면 Wrecked.</summary>
+    /// <summary>
+    /// 도크가 처음 광차를 내기 전에 묻는다. 기록이 없으면 Spawn, 광차가 다른 곳에 있으면 Away(이 방에 되살아 있으면 도크가 붙든다), 부서졌으면 Wrecked.
+    /// 폐광 3차 루프(G5b): 소환 슬롯 도크는 소환 갈래(ClaimSummon — 기록 없음·운송 전 회수 = Dormant)이고, 시작 방 출발대는 광차를 내지 않는다(Away — X18).
+    /// </summary>
     public MineDockClaim ClaimDock(PropMineCartDock dock)
     {
         int room = host.MineRoom;
+        if (IsSummonDock(dock)) return ClaimSummon(dock, room);
+        // X18: 루프 층은 시작 방 출발대(템플릿에 놓은 차고)가 빈 광차를 내지 않는다(빈 광차는 소환 지점에서만 — 템플릿 정리는 C 단계).
+        // Away로 답해 재조립 안내도 열지 않는다. 비루프 층(옛 고정물)은 아래 기존 갈래 그대로다.
+        if (Loop != null && dock != null && !dock.IsObjective && room >= 0 && room == host.MineStartRoom)
+        {
+            SuppressedGarages++;
+            return MineDockClaim.Away;
+        }
         var record = FindHome(dock, room);
         if (record == null) return MineDockClaim.Spawn;
         // 운송을 마친 도크는 완료 모습(목표 도크는 방 무대도 같은 값을 준다)으로 서고, 광차가 부서졌거나 승강기로 거둬졌어도 새 광차를 내지 않는다.
@@ -636,6 +701,86 @@ public sealed class MineCartFleet
                 return record.Delivered ? MineDockClaim.Away : MineDockClaim.Wrecked;
         }
     }
+
+    // 폐광 3차 소환 갈래(3.3 — 6차 D14·D73): 도크에 소환 역할을 주고 기록으로 단계를 정한다.
+    // 기록 없음(층 시작부터 호출 전까지) = 휴면, 운송 전에 거둠(Retired·미배달) = 휴면, 부서짐 = 재조립 대기, 운송 완료 = 퇴역(SetCompleted)·Away.
+    private MineDockClaim ClaimSummon(PropMineCartDock dock, int room)
+    {
+        dock.AssignSummon();
+        seenSummons[dock.Index] = dock.RoomId >= 0 ? dock.RoomId : room;
+        var record = FindHome(dock, room);
+        if (record == null) return MineDockClaim.Dormant;
+        if (record.Delivered)
+        {
+            dock.SetCompleted(true, true);
+            return MineDockClaim.Away;
+        }
+        switch (record.Where)
+        {
+            case Place.Live:
+                if (record.Alive && record.Room == room) dock.Adopt(record.Cart);
+                return MineDockClaim.Away;
+            case Place.Stored:
+                return MineDockClaim.Away;
+            case Place.Retired:
+                return MineDockClaim.Dormant;
+            default:
+                return MineDockClaim.Wrecked;
+        }
+    }
+
+    /// <summary>
+    /// 폐광 3차 루프 경유지 호퍼(G5b — 6차 D24 '재고 없음'): 방이 세워진 뒤 호퍼가 처음 묻는다. 본 호퍼를 적고, 호퍼에 '배달하지 않은 빈 소환 광차에만 싣기'
+    /// 판정을 넘긴 뒤 늘 false(실려 나간 재고가 없다)를 돌려준다. 목표 슬롯이 아닌 호퍼는 기록하지 않는다(false).
+    /// </summary>
+    public bool ClaimLoopHopper(PropMineCartDock hopper)
+    {
+        if (hopper == null || !hopper.IsObjective) return false;
+        int room = hopper.RoomId >= 0 ? hopper.RoomId : host.MineRoom;
+        seenHoppers[hopper.Index] = room;
+        hopper.AssignLoopHopper(IsHaulCart);
+        return false;
+    }
+
+    // 루프 경유지 호퍼가 실어도 되는 광차: 기록된 살아 있는 소환 광차이고, 아직 운송을 마치지 않았고, 비어 있다.
+    private bool IsHaulCart(MineCart cart)
+    {
+        if (cart == null || cart.HasCargo) return false;
+        var record = Find(cart);
+        return record != null && record.Where == Place.Live && !record.Delivered && IsSummonRecord(record);
+    }
+
+    /// <summary>
+    /// IMineSummonHost(X21): 소환 도크의 조립이 시작·완료·취소됐다. 조립 중이면 진행 번호별 '조립 중' 표시를 켜고(그 도크의 방), 아니면 지운다.
+    /// 소환 도크가 아니거나 진행 번호가 없으면 무시한다. 지도 버전(TouchMap)도 올린다(G7c).
+    /// </summary>
+    public void SummonStageChanged(PropMineCartDock dock)
+    {
+        if (dock == null || !dock.IsSummon || dock.Index < 0) return;
+        SummonStageChanges++;
+        if (dock.Rebuilding) assemblingAt[dock.Index] = dock.RoomId >= 0 ? dock.RoomId : host.MineRoom;
+        else assemblingAt.Remove(dock.Index);
+        TouchMap();   // 폐광 3차 G7c: 지도 소환 배지(조립 중 ↔ 휴면·대기)
+    }
+
+    /// <summary>진행 번호 index의 소환 도크가 지금 조립 중인지(호출·재조립 공통 — 검사·HUD용).</summary>
+    public bool SummonAssembling(int index) => assemblingAt.ContainsKey(index);
+
+    // ── 루프 판정(폐광 3차 G5b) ─────────────────────────────
+
+    private MineHaulObjectiveSO Loop => host.MineLoop;
+
+    // 루프 소환 진행 번호(0..count−1)인지. 루프가 아니면 늘 false(모든 소환 갈래가 꺼진다).
+    private bool IsSummonIndex(int index)
+    {
+        var loop = Loop;
+        return loop != null && index >= 0 && index < loop.SummonCount;
+    }
+
+    private bool IsSummonRecord(Record record) => record != null && record.HomeSlot >= 0 && IsSummonIndex(record.ObjectiveIndex);
+
+    // 목표 슬롯에 선 소환 진행 번호의 도크(적재 호퍼 Prefab은 소환 역할을 받지 않는다).
+    private bool IsSummonDock(PropMineCartDock dock) => dock != null && dock.IsObjective && !dock.IsHopper && IsSummonIndex(dock.Index);
 
     /// <summary>
     /// 적재 호퍼가 방이 세워진 뒤 처음 묻는다(2차 재설계): 이 호퍼의 화물이 이미 광차에 실려 나갔는지(실은 광차가 살아 있거나 보관 중).
@@ -659,7 +804,10 @@ public sealed class MineCartFleet
         return null;
     }
 
-    /// <summary>도크가 광차를 냈다(처음·재조립): 기록을 만들거나 새 광차를 잇는다.</summary>
+    /// <summary>
+    /// 도크가 광차를 냈다(처음·재조립): 기록을 만들거나 새 광차를 잇는다. 폐광 3차 소환 도크는 '광차 호출' 조립을 마친 이때 처음 기록을 만든다
+    /// (집 = 소환 방·목표 슬롯·진행 번호 — 6차 D14). 운송 전에 거둬 휴면이었다가 다시 호출하면 같은 기록이 새 광차를 잇는다.
+    /// </summary>
     public void DockSpawnedCart(PropMineCartDock dock, MineCart cart, bool rebuilt)
     {
         if (cart == null) return;
@@ -704,16 +852,24 @@ public sealed class MineCartFleet
     }
 
     // 적재 호퍼가 화물을 다 실었다(2차 재설계): 출처(호퍼 방·목표 슬롯·진행 번호)를 기록에 적는다 — 보관·복원·부서짐·하역이 이 값을 쓴다.
+    // 폐광 3차 루프: 출처는 경유지 호퍼(진행 번호 count)로 적지만 진행 점수는 하역 때 광차의 집 소환 번호로 센다(OnCargoUnloaded).
+    // 루프 호퍼는 배달하지 않은 소환 광차에만 싣는다(IsHaulCart) — 그 밖의 광차가 실렸으면 알린다(운송만 하고 목표는 채우지 않는다).
     private void OnCargoLoaded(MineCart cart)
     {
         var record = Find(cart);
         if (record == null) return;
+        if (Loop != null && (!IsSummonRecord(record) || record.Delivered))
+            Debug.LogWarning($"[MineCartFleet] 루프 층에서 소환 광차가 아닌(또는 운송을 마친) 광차에 화물이 실렸습니다(집 방 {record.HomeRoom}·번호 {record.ObjectiveIndex}) — 하역해도 목표를 채우지 않습니다.");
         record.Cargo = true;
         record.CargoFromHome = false;
         record.CargoRoom = cart.CargoRoom;
         record.CargoSlot = cart.CargoSlot;
         record.CargoIndex = cart.CargoIndex;
         CargoLoads++;
+        // 폐광 3차 G5c(D22): 배달 전 소환 광차가 경유지 호퍼에서 실으면 운송 진행 'load:{집 소환 번호}'(같은 번호는 한 번만 센다 — 부서져 다시 실어도 그대로).
+        var loop = Loop;
+        if (loop != null && IsSummonRecord(record) && !record.Delivered && cart.CargoIndex == loop.WaypointIndex)
+            host.LoopProgress("load", record.ObjectiveIndex);
     }
 
     // 하역 단말기가 화물을 내렸다(팔이 화물을 잡은 순간 — 그 뒤 광차가 부서져도 운송은 끝났다).
@@ -729,6 +885,22 @@ public sealed class MineCartFleet
         record.Cargo = false;
         record.CargoFromHome = false;
         ClearCargoSource(record);
+        if (Loop != null)
+        {
+            // 폐광 3차 루프(3.11-4): 화물 출처(경유지)가 아니라 광차의 집 소환 번호로 목표를 채운다(소환 지점 하나당 한 번 — 진행 점수 중복 없음).
+            // 소환 광차가 아니거나 이미 운송을 마쳤거나 경유지 호퍼에서 실은 화물이 아니면(템플릿에 직접 놓은 호퍼 등) 운송만 끝난다.
+            // 퇴역(SetCompleted)은 승강기 회수가 끝날 때 Retire가 한다.
+            if (!IsSummonRecord(record) || record.Delivered || fromHome || sourceIndex != Loop.WaypointIndex) return;
+            if (host.CompleteCargo(record.HomeRoom, record.HomeSlot, record.ObjectiveIndex))
+            {
+                record.Delivered = true;
+                CargoCompleted++;
+                // 폐광 3차 G5c(D22): 운송 진행 'drop:{집 소환 번호}'.
+                host.LoopProgress("drop", record.ObjectiveIndex);
+            }
+            else Debug.LogWarning($"[MineCartFleet] 방 {record.HomeRoom} 슬롯 {record.HomeSlot} 소환 광차(목표 {record.ObjectiveIndex})의 화물을 하역했지만 던전 목표가 받아들이지 않았습니다(던전이 끝났거나 배정이 다름).");
+            return;
+        }
         if (!fromHome)
         {
             if (sourceIndex < 0) return;   // 목표가 아닌 호퍼의 화물 — 운송만 끝났다
@@ -764,7 +936,8 @@ public sealed class MineCartFleet
         uint lease = record.Lease;
         Unbind(record);
         record.Where = Place.Retired;
-        if (record.Cargo) ReturnCargoToHopper(record);   // 하역 전에 거둬지는 일은 없지만 화물이 남았으면 호퍼로 돌린다
+        // 하역 전에 거둬지는 일은 없지만 화물이 남았으면 호퍼로 돌린다(루프 경유지는 재고가 없어 되돌리지 않는다 — D24).
+        if (record.Cargo && Loop == null) ReturnCargoToHopper(record);
         record.Cargo = false;
         record.CargoFromHome = false;
         ClearCargoSource(record);
@@ -777,6 +950,14 @@ public sealed class MineCartFleet
         // 그 밖의 도크는 운송하지 않은 광차(빈 차)를 거뒀으면 다시 조립할 수 있다(부서진 것과 같다 — 다른 방이면 돌아왔을 때 ClaimDock이 Wrecked를 돌려준다).
         var dock = HomeDock(record, host.MineStage, host.MineRoom);
         if (dock == null) return;
+        // 폐광 3차 소환 갈래(D73): 운송을 마친 광차면 집 도크 퇴역(꺼진 장치), 운송 전에 거둔 빈 광차면 휴면 복귀(다시 '광차 호출').
+        // 다른 방이면 기록만 남고, 돌아왔을 때 ClaimSummon이 Away(퇴역)·Dormant를 돌려준다.
+        if (IsSummonRecord(record))
+        {
+            if (record.Delivered) dock.SetCompleted(true, false);
+            else dock.MarkDormant();
+            return;
+        }
         if (dock.AutoRespawn) dock.BeginAutoRespawn();
         else if (!record.Delivered) dock.MarkWrecked();
     }
@@ -804,8 +985,8 @@ public sealed class MineCartFleet
     {
         record.Where = Place.Destroyed;
         record.Health = 0f;
-        // 호퍼에서 실은 화물은 호퍼로 돌아간다(2차 재설계 — 다시 빈 광차로 가지러 간다).
-        if (record.Cargo) ReturnCargoToHopper(record);
+        // 호퍼에서 실은 화물은 호퍼로 돌아간다(2차 재설계 — 다시 빈 광차로 가지러 간다). 루프 경유지는 재고가 없어 되돌리지 않는다(D24·3.11-5).
+        if (record.Cargo && Loop == null) ReturnCargoToHopper(record);
         record.Cargo = false;
         record.CargoFromHome = false;
         ClearCargoSource(record);
@@ -847,6 +1028,7 @@ public sealed class MineCartFleet
         if (done) return new DungeonMineCartInfo(DungeonMineCartStatus.Delivered, 0f, false);
         if (index < 0) return default;
         int room = host.MineRoom;
+        if (Loop != null) return LoopInfoFor(index, room);
         Record record = null;
         for (int i = 0; i < records.Count; i++)
         {
@@ -865,23 +1047,53 @@ public sealed class MineCartFleet
         if (record.Delivered) return new DungeonMineCartInfo(DungeonMineCartStatus.Delivered, 0f, false);
         // 거둔 광차가 운송 전이면(화물 목표 광차는 늘 화물을 싣고 하역부터 하므로 실제로는 없다) 부서진 것처럼 재조립할 도크를 가리킨다.
         if (record.Where == Place.Destroyed || record.Where == Place.Retired) return new DungeonMineCartInfo(DungeonMineCartStatus.Destroyed, 0f, record.HomeRoom == room);
+        return CartInfo(record, room);
+    }
+
+    // 폐광 3차 루프 매핑(3.10): 줄 = 소환 진행 번호. 기록은 집 진행 번호로 찾는다(화물 출처는 경유지라 쓰지 않는다).
+    // 살아 있는 광차가 없을 때만 조립 중(Assembling)·휴면(Dormant)이 나온다. 휴면은 층 시작부터 호출 전까지(소환 방을 세웠든 아니든 — 6차 D14)와
+    // 운송 전에 거둔 뒤(D73)다. 지도 드러내기(revealSitesOnMap)가 꺼져 있으면 소환 방을 세워 보기 전에는 미확인이다.
+    private DungeonMineCartInfo LoopInfoFor(int index, int room)
+    {
+        Record record = null;
+        foreach (var candidate in records)
+            if (candidate.HomeSlot >= 0 && candidate.ObjectiveIndex == index) { record = candidate; break; }
+        if (record != null && record.Delivered) return new DungeonMineCartInfo(DungeonMineCartStatus.Delivered, 0f, false);
+        if (record != null && (record.Where == Place.Live || record.Where == Place.Stored)) return CartInfo(record, room);
+        if (assemblingAt.TryGetValue(index, out int assemblyRoom))
+            return new DungeonMineCartInfo(DungeonMineCartStatus.Assembling, 0f, assemblyRoom == room);
+        if (record != null && record.Where == Place.Destroyed)
+            return new DungeonMineCartInfo(DungeonMineCartStatus.Destroyed, 0f, record.HomeRoom == room);
+        bool seen = seenSummons.TryGetValue(index, out int summonRoom);
+        if (record == null && !seen && !Loop.revealSitesOnMap) return default;
+        int home = record != null ? record.HomeRoom : seen ? summonRoom : -1;
+        return new DungeonMineCartInfo(DungeonMineCartStatus.Dormant, 0f, home >= 0 && home == room);
+    }
+
+    // 살아 있거나 보관 중인 광차 기록의 표시 상태(비루프·루프 공통 — 우선순위 Blocked > Riding > Running > Docked·Stopped).
+    private DungeonMineCartInfo CartInfo(Record record, int room)
+    {
+        // 폐광 3차 G4: 화물 노출(exposed)은 살아 있는 광차면 피해 대상 여부(Vulnerable), 보관 중이면 기록한 화물, 파괴·운송 완료면 false(위 갈래).
         if (record.Where == Place.Stored)
             return new DungeonMineCartInfo(record.Mode == MineCart.State.Docked ? DungeonMineCartStatus.Docked : DungeonMineCartStatus.Stopped,
-                Ratio(record.Health, record.MaxHealth), false);
+                Ratio(record.Health, record.MaxHealth), false, record.Cargo);
         var cart = record.Cart;
-        if (!record.Alive || cart == null) return new DungeonMineCartInfo(DungeonMineCartStatus.Stopped, Ratio(record.Health, record.MaxHealth), false);
+        if (!record.Alive || cart == null) return new DungeonMineCartInfo(DungeonMineCartStatus.Stopped, Ratio(record.Health, record.MaxHealth), false, record.Cargo);
         DungeonMineCartStatus status;
         switch (cart.Mode)
         {
             case MineCart.State.Docked: status = DungeonMineCartStatus.Docked; break;
-            case MineCart.State.Running: status = cart.Held ? DungeonMineCartStatus.Stopped : DungeonMineCartStatus.Running; break;   // 줄 서서 멈춤 = 정차
+            // 막힌 출입구 앞(Barred) = Blocked(탑승 여부와 무관 — 우선순위 Destroyed > Delivered > Blocked > Riding > Running > Docked·Stopped). 줄 서서 멈춤 = 정차.
+            case MineCart.State.Running:
+                status = cart.Barred ? DungeonMineCartStatus.Blocked : cart.Held ? DungeonMineCartStatus.Stopped : DungeonMineCartStatus.Running;
+                break;
             case MineCart.State.Airborne:
             case MineCart.State.Transit: status = DungeonMineCartStatus.Running; break;
             case MineCart.State.Destroyed: return new DungeonMineCartInfo(DungeonMineCartStatus.Destroyed, 0f, record.HomeRoom == room);
             default: status = DungeonMineCartStatus.Stopped; break;   // Parked(정차 장치)·Waiting(터널 대기)
         }
-        if (record.Ride != null && record.Ride.IsRiding) status = DungeonMineCartStatus.Riding;
-        return new DungeonMineCartInfo(status, Ratio(cart.Health, cart.MaxHealth), record.Room == room);
+        if (status != DungeonMineCartStatus.Blocked && record.Ride != null && record.Ride.IsRiding) status = DungeonMineCartStatus.Riding;
+        return new DungeonMineCartInfo(status, Ratio(cart.Health, cart.MaxHealth), record.Room == room, cart.Vulnerable);
     }
 
     private static float Ratio(float value, float max) => max > 0f ? Mathf.Clamp01(value / max) : 0f;
@@ -904,22 +1116,101 @@ public sealed class MineCartFleet
         cart.CargoLoaded += OnCargoLoaded;
         cart.Retired -= OnRetired;
         cart.Retired += OnRetired;
+        cart.RiderBoarded -= OnRiderBoarded;
+        cart.RiderBoarded += OnRiderBoarded;
+        cart.RiderLeft -= OnRiderLeft;
+        cart.RiderLeft += OnRiderLeft;
+        // 이미 탄 광차를 잇는 경우(지금 경로에는 없다 — 복원·도크 광차는 풀에서 갓 나와 탑승 표시가 없다)도 짝이 맞게 탑승을 알린다.
+        if (cart.HasRider) Relay(RiderBoarded, cart);
     }
 
     private void Unbind(Record record)
     {
-        if (record.Cart != null)
+        var cart = record.Cart;
+        if (cart != null)
         {
-            record.Cart.Exploded -= OnExploded;
-            record.Cart.CargoUnloaded -= OnCargoUnloaded;
-            record.Cart.CargoLoaded -= OnCargoLoaded;
-            record.Cart.Retired -= OnRetired;
+            cart.Exploded -= OnExploded;
+            cart.CargoUnloaded -= OnCargoUnloaded;
+            cart.CargoLoaded -= OnCargoLoaded;
+            cart.Retired -= OnRetired;
+            cart.RiderBoarded -= OnRiderBoarded;
+            cart.RiderLeft -= OnRiderLeft;
         }
         record.Cart = null;
         record.Ride = null;
         record.Entity = null;
         record.Lease = 0;
         record.Portal = null;
+        // 탄 채로 떼면(폭발 튕김 — OnExploded가 폭발 알림 안에서 떼고 탑승 해제는 다음 Update, 분실·LoseCarried·던전 끝) 광차의 RiderLeft는
+        // 구독을 끊은 뒤에 나므로 여기서 한 번 낸다. 광차 쪽 알림은 이미 떨어져 있어 두 번 오지 않는다. 넘기기 중 함께 옮기는 광차는 떼지 않으므로 0회 규칙과 겹치지 않는다.
+        if (cart != null && cart.HasRider) Relay(RiderLeft, cart);
+    }
+
+    // 광차 탑승 알림을 층 이벤트로 다시 알린다(폐광 3차 G4).
+    private void OnRiderBoarded(MineCart cart) => RiderBoarded?.Invoke(cart);
+    private void OnRiderLeft(MineCart cart) => RiderLeft?.Invoke(cart);
+
+    // 기록을 잇고 떼는 중에 내는 탑승 알림: 구독자 예외가 기록 정리(ReturnEverything 반복 등)를 끊지 않게 받아 기록만 남긴다.
+    private static void Relay(Action<MineCart> handler, MineCart cart)
+    {
+        try { handler?.Invoke(cart); }
+        catch (Exception e) { Debug.LogException(e, cart); }
+    }
+
+    // ── 탑승 광차 조회(폐광 3차 G5c X14·X26 — 6차 D28: 앞 예측 없이 지금 핀) ─────────────────────────────
+
+    /// <summary>차체 외형(MineCartTransitCar)을 찾지 못했을 때의 차체 반길이(칸 — 외형 기본 frontReach 1.54·rearReach 1.45 중 큰 값).</summary>
+    public const float DefaultHalfLength = 1.54f;
+    /// <summary>빈 광차 진행 레일 점 간격(칸).</summary>
+    public const float LaneStep = 1f;
+
+    /// <summary>
+    /// 지금 방에서 Player가 탄 광차(살아 있는 기록)의 핀(월드 — 광차 기준점 = 레일 위 자리)·진행 방향·적재 여부. 없으면 false.
+    /// lane이 있으면 비운 뒤 빈 광차일 때만 핀에서 제동 거리 v²/(2·brakeDecel) + HalfLength까지 1칸 간격 레일 점(월드)을 채운다
+    /// (지금 노선 입력 LaneInput으로 MineRailNetwork.Advance를 굴린다 — 광차 상태는 바꾸지 않음). 속도 &lt; 1이거나 잔해 앞 정지(Barred)·실은 광차면 비운 채 둔다.
+    /// </summary>
+    public bool TryGetRideCart(List<Vector2> lane, out Vector2 pin, out Vector2 forward, out bool loaded)
+        => TryGetRideCart(lane, out _, out pin, out forward, out loaded, out _);
+
+    /// <summary>TryGetRideCart와 같고 광차와 차체 반길이(MineCartTransitCar.HalfLength)도 돌려준다.</summary>
+    public bool TryGetRideCart(List<Vector2> lane, out MineCart cart, out Vector2 pin, out Vector2 forward, out bool loaded, out float halfLength)
+    {
+        lane?.Clear();
+        cart = null;
+        pin = default;
+        forward = Vector2.right;
+        loaded = false;
+        halfLength = DefaultHalfLength;
+        if (host.MineRoom < 0) return false;
+        foreach (var record in records)
+        {
+            if (record.Where != Place.Live || !record.Alive) continue;
+            if ((record.Ride != null && record.Ride.IsRiding) || record.Cart.HasRider) { cart = record.Cart; break; }
+        }
+        if (cart == null) return false;
+        pin = cart.transform.position;
+        loaded = cart.HasCargo;
+        var view = cart.GetComponentInChildren<MineCartTransitCar>(true);
+        if (view != null) halfLength = view.HalfLength;
+        var cursor = cart.Cursor;
+        var velocity = cart.WorldVelocity;
+        if (cart.Mode == MineCart.State.Airborne && velocity.sqrMagnitude > 1e-4f) forward = velocity.normalized;
+        else if (cursor.IsValid) forward = cursor.Heading;
+        else forward = new Vector2(cart.TravelSign, 0f);
+        if (lane == null || loaded || cart.Barred || !cursor.IsValid) return true;
+        float speed = cart.Mode == MineCart.State.Waiting ? cart.RailSpeed : cart.Speed;
+        if (speed < 1f) return true;
+        float reach = speed * speed / (2f * Mathf.Max(1f, cart.Profile.brakeDecel)) + halfLength;
+        lane.Add(cursor.Position);
+        var probe = cursor;
+        int switches = 0;
+        for (float travelled = LaneStep; travelled <= reach + 1e-3f; travelled += LaneStep)
+        {
+            var step = MineRailNetwork.Advance(ref probe, LaneStep, cart.LaneInput, out _, ref switches);
+            lane.Add(probe.Position);
+            if (step != MineRailStep.Moving) break;
+        }
+        return true;
     }
 
     private Record Find(MineCart cart)
@@ -1021,7 +1312,8 @@ public sealed class MineCartFleet
         // 목표가 배정되지 않은 슬롯의 레일 끝(2026-12-09 P4 — 슬롯 정차). 완충기 두 자리 모두 올린다 — 레일 끝이 닿는 쪽만 붙는다.
         var cargo = host.MineCargo;
         if (data.objectives == null || cargo == null) return;
-        cargo.TryGetDockGeometry(out var offset, out var bufferLocal, out float gap);
+        // X16: 진행 번호판 기하(0번 = 옛 화물 목표의 도크·루프의 소환 도크 — 옛 목표는 index 없는 판과 같은 값).
+        cargo.TryGetDockGeometry(0, out var offset, out var bufferLocal, out float gap);
         foreach (var slot in data.objectives)
         {
             if (slot == null || slot.Assigned || slot.info == null) continue;

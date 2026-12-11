@@ -278,7 +278,10 @@ public class EnemyController : CharacterController2D
     private void ApplyGroundBody()
     {
         if (motor != null)
+        {
             motor.SupportsOneWayPlatforms = baseOneWayLanding || breakFalling || oneWayLandingRequested;
+            motor.SupportsSlopes = motor.SupportsOneWayPlatforms;   // [경사] 통과 발판에 서는 동안(브레이크 낙하 포함)만 경사·레일을 걷는다
+        }
         floorDetectionSpeedControl = baseFloorDetection || breakFalling;
     }
     public void CanTouchDamageActive(bool value)

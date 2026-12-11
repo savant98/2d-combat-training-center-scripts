@@ -26,6 +26,10 @@ public sealed class OldLobbySettingsSO : ScriptableObject
     [Min(.05f)] public float passageFadeIn = .75f;
     [Tooltip("통로를 지날 때(어두운 복도 발소리·바람)")] public SoundOptions passageSound;
 
+    [Header("광차 호출 컷씬")]
+    [Tooltip("훈련 메뉴에서 광차를 부를 때의 컷씬 설정(시간표·카메라·건너뛰기·소리). 비우면 컷씬 없이 광차만 도착한다(조작 유지)")]
+    public MineCartCallCutsceneSO callCutscene;
+
     private static OldLobbySettingsSO cached;
     private static bool missingReported;
 

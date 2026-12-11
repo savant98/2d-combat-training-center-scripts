@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.RenderGraphModule.Util;
@@ -13,6 +14,9 @@ using UnityEngine.Rendering.Universal;
 // - 화면 위치는 카메라 투영(뷰포트 좌표)을 그대로 Blit UV로 쓴다(ScreenDistortionPass 머리 주석 — GL.GetGPUProjectionMatrix를 쓰면
 //   D3D에서 상하가 뒤집힌다). 반경은 화면 높이 비율로 넘기고, 셰이더는 (UV 차이 × (가로세로비, 1))로 월드에서 둥근 원을 만든다.
 // - 원뿔 방향은 (빛 위치 + 월드 방향)을 투영한 화면 방향(가로세로비를 곱한 공간, 길이 1)이다.
+// - 배경 발광 보호(폐광 3차 B6): Volume의 backdropGlowKeep > 0이고 BackdropGlowLayer가 켜져 있을 때만 반 해상도 RT(R11G11B10)에
+//   메인 카메라 컬링 결과의 BackdropGlowProtect 패스(Default 레이어·투명 정렬)를 그려 어둠 Material에 넘긴다. 아니면 검정 텍스처와 세기 0을
+//   넘겨 지금과 같은 결과다(RT를 만들지 않음). RT는 이 패스가 들고 있는 RTHandle(크기가 바뀔 때만 다시 만듦)을 Render Graph에 가져와 쓴다.
 public sealed class DarknessPass : ScriptableRenderPass
 {
     public const string ShaderName = "Hidden/2DCTC/ScreenDarkness";
@@ -26,6 +30,10 @@ public sealed class DarknessPass : ScriptableRenderPass
     private static readonly int AmbientId = Shader.PropertyToID("_DarknessAmbient");
     private static readonly int ParamsId = Shader.PropertyToID("_DarknessParams");
     private static readonly int GradeId = Shader.PropertyToID("_DarknessGrade");
+    private static readonly int GlowId = Shader.PropertyToID("_DarknessGlow");
+    private static readonly int GlowTexId = Shader.PropertyToID("_BackdropGlowTex");
+    private static readonly ShaderTagId GlowProtectTag = new("BackdropGlowProtect");
+    private const int DefaultLayerMask = 1 << 0;
 
     // 원형 광원의 원뿔 칸: 방향 0, cos 안쪽 −1.5·cos 바깥 −2라 셰이더의 smoothstep이 모든 방향에서 1이다.
     private static readonly Vector4 CircleCone = new(0f, 0f, -1.5f, -2f);
@@ -37,6 +45,11 @@ public sealed class DarknessPass : ScriptableRenderPass
     }
 
     private static readonly Comparison<Candidate> ByScore = (a, b) => b.score.CompareTo(a.score);
+
+    private sealed class GlowPassData
+    {
+        public RendererListHandle list;
+    }
 
     // 칸별 값. lights = (UV x, UV y, 반경(화면 높이 비율), 세기), cones = (화면 방향 x, y, cos 안쪽 반각, cos 바깥 반각),
     // shapes = (부드러움, 깜박임 배율, 0, 0)
@@ -51,6 +64,7 @@ public sealed class DarknessPass : ScriptableRenderPass
     private int count;
     private float sightMultiplier;
     private float sightRadiusWorld;
+    private RTHandle glowHandle;
 
     public DarknessPass()
     {
@@ -96,6 +110,13 @@ public sealed class DarknessPass : ScriptableRenderPass
         material.SetVector(GradeId, grade);
 
         var desc = renderGraph.GetTextureDesc(resources.cameraColor);
+
+        // 배경 발광 보호(B6): 켠 어둠(backdropGlowKeep > 0)에 배경 발광 층이 있을 때만 보호 RT를 그린다.
+        float glowKeep = volume.backdropGlowKeep.value;
+        bool protect = glowKeep > 0f && BackdropGlowLayer.ActiveCount > 0 && RecordGlowProtect(renderGraph, frameData, desc);
+        material.SetVector(GlowId, new Vector4(protect ? glowKeep : 0f, 0f, 0f, 0f));
+        material.SetTexture(GlowTexId, protect ? (Texture)glowHandle.rt : Texture2D.blackTexture);
+
         desc.name = "_ScreenDarknessSource";
         desc.clearBuffer = false;
         TextureHandle copy = renderGraph.CreateTexture(desc);
@@ -117,13 +138,54 @@ public sealed class DarknessPass : ScriptableRenderPass
             ambient = ambientVector,
             parameters = parameters,
             grade = grade,
+            glowKeep = protect ? glowKeep : 0f,
+            glowProtect = protect,
         };
+    }
+
+    // 반 해상도 보호 RT에 배경 발광 층(BackdropGlowProtect 패스)만 그린다. 앞 물체 가림은 어둠 셰이더가 화면 값과 비교해 판정한다.
+    private bool RecordGlowProtect(RenderGraph renderGraph, ContextContainer frameData, TextureDesc colorDesc)
+    {
+        int width = Mathf.Max(1, colorDesc.width / 2), height = Mathf.Max(1, colorDesc.height / 2);
+        if (glowHandle == null || glowHandle.rt == null || glowHandle.rt.width != width || glowHandle.rt.height != height)
+        {
+            glowHandle?.Release();
+            glowHandle = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.B10G11R11_UFloatPack32,
+                filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "_BackdropGlowTex");
+        }
+
+        if (glowHandle == null || glowHandle.rt == null)
+            return false;
+
+        var renderingData = frameData.Get<UniversalRenderingData>();
+        var cameraData = frameData.Get<UniversalCameraData>();
+        var lightData = frameData.Get<UniversalLightData>();
+        var drawing = CreateDrawingSettings(GlowProtectTag, renderingData, cameraData, lightData, SortingCriteria.CommonTransparent);
+        var filtering = new FilteringSettings(RenderQueueRange.transparent, DefaultLayerMask);
+        TextureHandle target = renderGraph.ImportTexture(glowHandle);
+
+        using (var builder = renderGraph.AddRasterRenderPass<GlowPassData>("Backdrop Glow Protect", out var data))
+        {
+            data.list = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawing, filtering));
+            builder.UseRendererList(data.list);
+            builder.SetRenderAttachment(target, 0, AccessFlags.Write);
+            builder.AllowPassCulling(false);
+            builder.SetRenderFunc((GlowPassData pass, RasterGraphContext context) =>
+            {
+                context.cmd.ClearRenderTarget(false, true, Color.clear);
+                context.cmd.DrawRendererList(pass.list);
+            });
+        }
+
+        return true;
     }
 
     public void Dispose()
     {
         CoreUtils.Destroy(material);
         material = null;
+        glowHandle?.Release();
+        glowHandle = null;
     }
 
     private bool EnsureMaterial()
@@ -314,4 +376,7 @@ public struct DarknessFrameInfo
     public Vector4 parameters;
     // (채도 감소, 푸른 색조)
     public Vector4 grade;
+    // 배경 발광 보호(B6): 넘긴 보호 세기(0 = 끔)와 보호 RT를 그렸는지
+    public float glowKeep;
+    public bool glowProtect;
 }

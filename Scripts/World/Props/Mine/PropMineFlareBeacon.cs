@@ -43,6 +43,8 @@ public sealed class PropMineFlareBeacon : MonoBehaviour, IDungeonPropPart, IDung
     [SerializeField] private ParticleSystem flareTrail;
     [SerializeField] private ParticleSystem igniteBurst;
     [SerializeField] private FacilityInteractPoint interactPoint;
+    [SerializeField, Tooltip("최종 아트 포신 그림(0 닫힘 = 준비 · 1 열림 = 쏜 뒤 재충전 — 통째로 교체, 폐광 3차 B4). 비면 자리 표시 외형.")]
+    private MineArtSprite[] tubeArt = Array.Empty<MineArtSprite>();
 
     [Header("효과(기존 효과음 재사용)")]
     [SerializeField] private FeedbackDataSO launchFeedback;
@@ -280,6 +282,8 @@ public sealed class PropMineFlareBeacon : MonoBehaviour, IDungeonPropPart, IDung
     // 고리 12칸: 재충전 진행만큼 흰빛으로 차고(지금 차는 칸은 진행 비율만큼), 준비면 모두 밝게 + 붉은 준비 점 깜박임.
     private void ApplyGauge()
     {
+        int tubeState = phase == Phase.Ready ? 0 : 1;
+        for (int i = 0; i < tubeArt.Length; i++) if (tubeArt[i] != null) tubeArt[i].State = tubeState;
         if (gaugeLights == null) return;
         int count = gauge.Length;
         if (phase == Phase.Ready)

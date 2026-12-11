@@ -343,6 +343,14 @@ public enum DungeonDetailMarkerKind
     DefenseWeapon = 12,
     /// <summary>연구소 5차: 방어막 장치(PropShieldField). local = 배치 자리, index = Prop 번호, toRoom은 -1.</summary>
     ShieldField = 13,
+    // 20~29 = 폐광 대역(2026-12-10 폐광 3차 G1, 직렬화하지 않는다). index = 지점 번호(소환 = 광차 번호 = 목표 진행 번호 = HUD 광차 판 줄 번호),
+    // toRoom = Prop 번호(목표 슬롯이면 -1). 지금은 형만 있고 이 값을 내는 쪽은 뒤 단계에서 붙는다.
+    /// <summary>폐광: 광차 소환 지점. local = 배치 자리, index = 지점 번호, toRoom = Prop 번호(목표 슬롯이면 -1).</summary>
+    MineSummon = 20,
+    /// <summary>폐광: 화물 경유지(화물을 싣는 곳). local = 배치 자리, index = 지점 번호, toRoom = Prop 번호(목표 슬롯이면 -1).</summary>
+    MineWaypoint = 21,
+    /// <summary>폐광: 하역장. local = 배치 자리, index = 지점 번호, toRoom = Prop 번호(목표 슬롯이면 -1).</summary>
+    MineUnload = 22,
 }
 
 /// <summary>방 상세 지도의 출입구 하나(방 로컬 좌표).</summary>

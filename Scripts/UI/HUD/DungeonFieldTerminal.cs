@@ -48,7 +48,7 @@ using UnityEngine.InputSystem;
 /// Prefab(Assets/Resources/UI/DungeonFieldTerminal.prefab)은 tools/Unity/DungeonFieldTerminalSetup.cs가 만든다.
 /// </summary>
 [DisallowMultipleComponent]
-public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDungeonDetailView, IDungeonObjectiveView, IDungeonThreatView, IWaveTerminalView, IUIInputReceiver
+public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDungeonDetailView, IDungeonObjectiveView, IDungeonThreatView, IWaveTerminalView, IUIInputReceiver
 {
     public const string ResourcePath = "UI/DungeonFieldTerminal";
     public const float OpenDuration = TitlePanelMotion.OpenDuration;
@@ -494,6 +494,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (mapSource is IDungeonExitSource exits) BindExit(exits);
         if (mapSource is IDungeonPlayerHeadingSource heading) headingSource = heading;
         if (mapSource is IDungeonServerSource server) BindServer(server);
+        BindMine(mapSource as IDungeonMineMapSource);   // 폐광 3차 G7b(DungeonFieldTerminal.Mine)
         MarkDirty();
     }
 
@@ -644,6 +645,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         serverSource = null;
         if (cctvView != null) cctvView.Unbind();
         if (waveSource != null) waveSource.WaveStateChanged -= MarkDirty;
+        BindMine(null);
         source = null;
         detailSource = null;
         threatSource = null;
@@ -656,6 +658,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         {
             if (mapGraphic != null) mapGraphic.ClearFloor();
             ClearCurrent();
+            RefreshMineCarts();
             SetActionEnabled(false);
         }
     }
@@ -1478,7 +1481,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
     private void ApplyLegendMask()
     {
         if (legendGraphic == null) return;
-        int mask = DungeonMapMesh.LegendAll;
+        int mask = DungeonMapMesh.LegendBase;
         bool lab = !IsWaveMode && ServerAlive() && serverSource.HasServer;
         // 2026-12-04 사용자: 방어 장치·방어막 장치는 지도에 표시하지 않으므로(원격 콘솔만) 범례 칸도 늘 뺀다.
         mask &= ~((1 << DungeonMapMesh.LegendDefense) | (1 << DungeonMapMesh.LegendShield));
@@ -1488,6 +1491,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             var levers = ObjectiveAlive() && objectiveSource.HasObjective ? objectiveSource.ObjectiveMarkers : null;
             if (levers == null || levers.Count == 0) mask &= ~(1 << DungeonMapMesh.LegendLever);
         }
+        mask = ApplyMineLegend(mask);   // 폐광 3차: 광차·소환 지점·경유지·하역장 칸
         legendGraphic.LegendMask = mask;
         var root = legendGraphic.rectTransform;
         float spacing = legendGraphic.LegendSpacing;
@@ -1823,6 +1827,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
             model = null;
             mapGraphic.ClearFloor();
             ClearCurrent();
+            RefreshMineCarts();
             UpdateControls();
             return;
         }
@@ -1834,6 +1839,7 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         pan = view.center - DungeonMapMesh.FitFloor(model, CurrentRoom, area, mapPadding, minPitch, maxPitch, Vector2.zero, false, zoom).center;
         mapGraphic.SetFloor(model, CurrentRoom, view, detailSource, ObjectiveAlive() ? objectiveSource.ObjectiveMarkers : null);
         RebuildCurrent();
+        RefreshMineCarts();
         UpdateControls();
     }
 
@@ -2165,11 +2171,20 @@ public sealed class DungeonFieldTerminal : MonoBehaviour, IDungeonMapView, IDung
         if (!ThreatAlive() || !threatSource.HasThreat) return false;
         var level = threatSource.ThreatLevel;
         Row(threatRowLabel).AppendColorTag(DungeonThreatText.Color(level)).AppendStatic(DungeonThreatText.Label(level)).Append("</color>");
-        builder.AppendSeparator().AppendStatic("클리어 ").Append(Mathf.Max(0, threatSource.ClearedRooms));
+        // 폐광 3차 G7c: 운송 진행 측정(HaulProgress — 소환 광차마다 적재·하역 각 1점)이면 '운송 N/최대 · 다음 단계까지 N'(방 단위 대신).
+        bool haul = threatSource is IDungeonThreatMeasureSource measure && measure.Measure == DungeonThreatMeasure.HaulProgress;
+        int progress = Mathf.Max(0, threatSource.ClearedRooms);
+        if (haul)
+        {
+            builder.AppendSeparator().AppendStatic("운송 ").Append(progress);
+            int max = threatSource is IDungeonMineSource mine && mine.HasMine ? 2 * mine.CartCount : 0;
+            if (max > 0) builder.Append('/').Append(max);
+        }
+        else builder.AppendSeparator().AppendStatic("클리어 ").Append(progress);
         builder.AppendSeparator();
         int next = threatSource.NextLevelAt;
         if (next < 0) builder.AppendColorTag(Dim).AppendStatic("최고 단계").Append("</color>");
-        else builder.AppendColorTag(Dim).AppendStatic("다음 단계까지 ").Append(Mathf.Max(0, next - threatSource.ClearedRooms)).AppendStatic("방").Append("</color>");
+        else builder.AppendColorTag(Dim).AppendStatic("다음 단계까지 ").Append(Mathf.Max(0, next - progress)).AppendStatic(haul ? string.Empty : "방").Append("</color>");
         return true;
     }
 

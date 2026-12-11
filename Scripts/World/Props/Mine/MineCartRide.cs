@@ -2,7 +2,8 @@ using UnityEngine;
 
 /// <summary>
 /// 광차 탑승(2026-12-08 광차 P2). 경로 크레인과 같은 붙기(↑, FacilityZip)로 타고, FacilityRide의 '보호 없는 구속'(피해는 받고 공격은 된다)으로 차체 바닥에 세운다.
-/// - 탑승 이동: [DefaultExecutionOrder(-55)] — 광차(−60)가 이번 틱에 움직인 양을 Player(0)가 움직이기 전에 RaycastMotor2D.ShiftConfinement로 넘긴다
+/// - 탑승 이동: [DefaultExecutionOrder(-55)] — 광차(−60)의 탑승 발판(cart.Deck — 폐광 3차 G8부터 두 량 기관차 갑판이라 곡선에서 핀과 다르게 움직인다)이
+///   이번 틱에 움직인 양을 Player(0)가 움직이기 전에 RaycastMotor2D.ShiftConfinement로 넘긴다
 ///   (같은 틱에 함께 움직인다 — 위치 직접 대입 없음). 붙기 도착 오차(달리는 광차를 쫓아온 차이)는 한 번 더해 바닥에 맞춘다.
 /// - 내리기(크레인과 같은 규칙): 점프 → 내리며 점프(JumpAbility.Jumped, 못 읽은 프레임엔 InputManager.Pressed(Jump)), 대시 → 그 방향 대시.
 ///   내릴 때 광차 속도의 carryRatio만큼을 가로 외부 힘으로 이어받는다(빠른 광차에서 뛰어내리면 앞으로 밀려 나간다).
@@ -16,6 +17,10 @@ using UnityEngine;
 /// - 방향 전환(사용자 결정 2026-12-09 '반대 방향키 유지'): 탑승 중 가로 방향키를 steerHold초 넘게 누르고 있으면 그 방향을 MineCart.SteerInput으로 넘긴다
 ///   (짧게 눌러 몸만 돌려 뒤를 쏘는 입력은 광차를 세우지 않는다). 진행 반대쪽이면 광차가 제동 → 멈춤 → 반대로 출발한다.
 ///   정차(막다른 끝)한 광차는 끝에서 멀어지는 쪽을 누르고 있으면 출발한다(적재 중에는 기다린다).
+///   막힌 출입구 앞에 선 광차(Barred — 폐광 3차 G4)도 같은 SteerInput으로 반대쪽을 누르고 있으면 곧바로 반대로 출발한다(MineCart가 처리 — 설계 A3 3.2.3).
+/// - 탑승 알림(폐광 3차 G4 — A4 탑승 반응): 탈 때·내릴 때(점프·대시 하차, 부서져 튕김, 탑승 끊김, 풀 반환) MineCart.NotifyRider로 알린다.
+///   방 넘기기(PassageLock) 중에는 탑승이 이어지므로 알리지 않고, 넘기기가 끝난 뒤 실제 탑승 상태와 다르면 그때 알린다(넘기기 중 끊김 보정).
+///   노선 입력(MineCart.LaneInput)은 공개 속성이라 A4가 읽기 전용으로 쓴다.
 /// </summary>
 [DisallowMultipleComponent]
 [DefaultExecutionOrder(-55)]
@@ -32,7 +37,7 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
     [SerializeField] private FeedbackDataSO dropFeedback;
 
     private FacilityRide ride;
-    private Vector3 lastCart;
+    private Vector2 lastDeck;   // 폐광 3차 G8: 지난 틱 탑승 발판(cart.Deck) — 곡선에서 갑판은 핀과 다르게 움직인다
     private Vector2 correction;
     private JumpAbility jumpSource;
     private int lane;
@@ -79,13 +84,15 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
         if (highlight != null) highlight.SetFocus(false);
         PassageLock = false;
         Boardings = Dismounts = Drops = 0;
-        lastCart = cart != null ? cart.transform.position : transform.position;
+        lastDeck = cart != null ? cart.Deck : (Vector2)transform.position;
         Register();
     }
 
     public void OnPropReturning(DungeonProp prop)
     {
         if (IsRiding) EndRide(true);
+        // 풀로 돌아가면 방 넘기기 중(PassageLock)이어도 내린 것으로 알린다(넘기기 중 광차를 잃은 경우 — 다음 생애는 알림 없이 0부터).
+        if (cart != null && cart.HasRider) cart.NotifyRider(false);
         live = false;
         Unregister();
     }
@@ -120,18 +127,18 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
     private void FixedUpdate()
     {
         if (cart == null) return;
-        Vector3 now = cart.transform.position;
+        Vector2 now = cart.Deck;
         if (IsRiding)
         {
             var rider = ride.Rider;
             if (rider != null && rider.Motor != null && rider.Motor.IsConfined)
             {
-                Vector2 delta = (Vector2)(now - lastCart) + correction;
+                Vector2 delta = now - lastDeck + correction;
                 correction = Vector2.zero;
                 if (delta.sqrMagnitude > 0f) rider.Motor.ShiftConfinement(delta);
             }
         }
-        lastCart = now;
+        lastDeck = now;
     }
 
     // ── 매 프레임: 노선 입력·내리기·끊김 ─────────────────────────────
@@ -139,6 +146,7 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
     private void Update()
     {
         if (!live || cart == null) return;
+        SyncRider();   // 방 넘기기 중 끊긴 탑승을 넘기기가 끝난 뒤 알린다(평소에는 탈 때·내릴 때 이미 맞춰져 있다)
         // 방 넘기기 중에는 고른 노선을 그대로 둔다(터널 앞 갈림길에서 갈래가 바뀌지 않게). 방향 전환도 넘기기 중에는 받지 않는다.
         if (!PassageLock) { UpdateLane(); UpdateSteer(); }
         else cart.SteerInput = 0;
@@ -263,7 +271,7 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
     /// <summary>광차와 탑승자를 함께 순간이동한 뒤(방 넘기기) 다음 물리 틱이 광차가 옮겨진 양을 탑승자에게 다시 더하지 않게 기준을 맞춘다.</summary>
     public void Resync()
     {
-        lastCart = cart != null ? cart.transform.position : transform.position;
+        lastDeck = cart != null ? cart.Deck : (Vector2)transform.position;
         correction = Vector2.zero;
     }
 
@@ -272,6 +280,15 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
         WatchJump(null);
         ride?.End(interrupted);
         correction = Vector2.zero;
+        SyncRider();
+    }
+
+    // 실제 탑승 상태가 광차에 알린 상태와 다르면 알린다. 방 넘기기(PassageLock) 중에는 알리지 않는다(설계 A3 3.4 — RideRoutine의 방 교체는 탑승이 이어진다).
+    private void SyncRider()
+    {
+        if (cart == null || PassageLock) return;
+        bool riding = IsRiding;
+        if (cart.HasRider != riding) cart.NotifyRider(riding);
     }
 
     // ── IZipAnchor ─────────────────────────────
@@ -305,10 +322,11 @@ public sealed class MineCartRide : MonoBehaviour, IDungeonPropPart, IZipAnchor, 
         if (!ride.BeginHandoff(player, FacilityUse.Anytime, false, false)) return false;
         // 붙기가 끝난 자리와 차체 바닥의 차이(달리는 광차를 쫓아온 오차)를 다음 틱 이동에 한 번 더한다.
         correction = cart.Deck - ride.Feet;
-        lastCart = cart.transform.position;
+        lastDeck = cart.Deck;
         WatchJump(player.AbilityManager != null ? player.AbilityManager.JumpAbility : null);
         Boardings++;
         if (cart.Mode == MineCart.State.Docked || cart.Mode == MineCart.State.Parked) cart.Depart();
+        SyncRider();
         return true;
     }
 

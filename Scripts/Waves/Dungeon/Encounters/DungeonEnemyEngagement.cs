@@ -33,9 +33,16 @@ public static class DungeonEnemyEngagement
     /// position은 생성 자리(감지 기준점 — 순찰은 이 자리에서 Prefab 감지 거리 안이면 감지).
     /// </summary>
     public static bool Configure(EnemyController enemy, Vector3 position, int floorSerial, int roomId, bool patrol, DungeonEncounterRulesSO rules)
+        => Configure(enemy, position, floorSerial, roomId, patrol, rules, !patrol && EngageOnLock(rules));
+
+    /// <summary>
+    /// 교전 여부를 직접 주는 오버로드(폐광 3차 G5c — 루프 입장 생성). engage면 감지 거리 0(즉시 교전 — 타고 입장·탑승 반응),
+    /// 아니면 Prefab 감지 거리(걸어서 입장). 무리 감지 공유는 기존처럼 patrol과 규칙 SO(patrolShareDetection)로 정한다.
+    /// 기존 오버로드는 engage = !patrol && EngageOnLock(rules)로 이 오버로드를 부른다(결과 같음).
+    /// </summary>
+    public static bool Configure(EnemyController enemy, Vector3 position, int floorSerial, int roomId, bool patrol, DungeonEncounterRulesSO rules, bool engage)
     {
         if (enemy == null || !enemy.TryGetComponent(out EnemyFlockMember member)) return false;
-        bool engage = !patrol && EngageOnLock(rules);
         float radius = engage ? 0f : member.BaseDetectionDistance;
         bool share = patrol && ShareOnPatrol(rules);
         member.ConfigureEncounterGroup(FlockKey(floorSerial, roomId, member.FlockId), position, radius, share);

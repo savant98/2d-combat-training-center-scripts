@@ -49,6 +49,8 @@ public sealed class HeavyFencerPlatformJumpAbility : AiAbility
 
         Collider2D platform = player.Motor.GroundCollider;
         if (platform == null) return false;
+        // [경사] 레일은 발판 점프 대상이 아니다(착지 판정 CastBody가 상자 모서리 기준이라 경사 레일에서 착지 높이가 어긋난다).
+        if (RaycastMotor2D.IsRailSurface(platform)) return false;
         Vector2 origin = transform.position;
         float playerX = player.transform.position.x;
         float offset = playerX - origin.x;

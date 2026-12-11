@@ -14,6 +14,8 @@ using UnityEngine.UI;
 ///   새 층 Controls = 지도 머리줄 오른쪽 조작 버튼 3칸([−] 축소·[+] 확대·[현재 방] 조준 아이콘 — 어두운 칩 + 청록 테두리, 마우스를 올리면 밝게, 못 쓰면 흐림) + 왼쪽 배율 눈금 3칸.
 ///   아이콘은 Mesh(글꼴 기호에 기대지 않음). <see cref="SetControls"/> 값이 바뀔 때만 다시 그린다. 클릭 판정은 생성 도구가 같은 자리(<see cref="ControlRect"/>)에 둔
 ///   투명 hit Image + DungeonFieldTerminalPointer가 맡는다(이 그래픽은 레이 차단 끔).
+/// - 폐광 3차 G7b: 새 층 MineCarts = 광차 실시간 위치(Map과 같은 사각형 — <see cref="DungeonMapMesh.WriteMineCartMarkers"/>). 단말기가 열린 동안은 게임이 멈추므로
+///   지도를 다시 만들 때(SetFloor·SetMineCarts)만 Mesh를 만든다. Legend 기본 마스크는 폐광 칸을 뺀 이전 11칸(<see cref="DungeonMapMesh.LegendBase"/>).
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
@@ -27,6 +29,8 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
         Current = 3,
         /// <summary>7차: 지도 조작 버튼 3칸([−]·[+]·[현재 방]) + 배율 눈금.</summary>
         Controls = 4,
+        /// <summary>폐광 3차 G7b: 광차 실시간 위치(Map과 같은 사각형).</summary>
+        MineCarts = 5,
     }
 
     /// <summary>7차 Controls 버튼 순서(왼쪽부터). 단말기·포인터·생성 도구가 같은 번호를 쓴다.</summary>
@@ -68,6 +72,9 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
     // 7차 Controls 층
     private int controlLevel, controlLevels = 1, controlHover = -1, controlsBuilt;
     private bool controlZoomIn, controlZoomOut;
+    // 폐광 3차 MineCarts 층
+    private IDungeonMineMapSource mineSource;
+    private int lastMineCarts;
 
     public Part DrawPart
     {
@@ -82,7 +89,7 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
     public DungeonMapMesh.FloorMapStats LastStats => lastStats;
     public int LastVertexCount => lastVertexCount;
     public int LastLegendChips => lastLegendChips;
-    private int legendMask = DungeonMapMesh.LegendAll;
+    private int legendMask = DungeonMapMesh.LegendBase;
     /// <summary>Legend: 보이는 칩(비트 i = 칩 i, 실행 중 단말기가 던전에 맞춰 정한다 — 저장하지 않음).</summary>
     public int LegendMask
     {
@@ -107,6 +114,16 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
     public bool ControlZoomInEnabled => controlZoomIn;
     public bool ControlZoomOutEnabled => controlZoomOut;
     public int ControlsBuiltCount => controlsBuilt;
+    /// <summary>폐광 3차 MineCarts 층: 광차 원본이 있는지·마지막으로 그린 광차 수(검증용).</summary>
+    public bool HasMineSource => mineSource != null;
+    public int LastMineCarts => lastMineCarts;
+
+    /// <summary>폐광 3차 MineCarts 층: 광차 원본을 넘기고 다시 그리게 한다(null이면 비운다). 자리는 SetFloor로 받은 모델·보기를 쓴다.</summary>
+    public void SetMineCarts(IDungeonMineMapSource source)
+    {
+        mineSource = source;
+        SetVerticesDirty();
+    }
 
     /// <summary>7차 Controls: 값이 바뀔 때만 다시 그린다(hover = 버튼 번호, −1 = 없음).</summary>
     public void SetControls(int level, int levels, int hover, bool zoomInEnabled, bool zoomOutEnabled)
@@ -195,6 +212,9 @@ public sealed class DungeonFieldTerminalMapGraphic : MaskableGraphic
                 break;
             case Part.Controls:
                 WriteControls(vh, r);
+                break;
+            case Part.MineCarts:
+                lastMineCarts = hasMap && mineSource != null ? DungeonMapMesh.WriteMineCartMarkers(vh, model, view, r, mineSource) : 0;
                 break;
         }
         lastVertexCount = vh.currentVertCount;

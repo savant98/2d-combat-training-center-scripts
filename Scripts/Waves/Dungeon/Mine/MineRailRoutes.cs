@@ -20,6 +20,8 @@ using UnityEngine;
 ///   나가는 길은 이 규칙으로 본다(RiderReachFrom·DispatchRoute — 끊긴 레일 포물선만 한 방향).
 /// - 쓰는 곳: 화물 목표(MineCargoObjectiveSO.TryPlace — 도크에서 시작 방 하역 단말기까지 실제로 갈 수 있는 슬롯만 고름, 호퍼면 출발대에서 갈 수 있는지도),
 ///   폐광 템플릿 검사(DungeonTemplateValidation.RulesMine — M1~M4).
+/// - 폐광 3차(G5b): 끊긴 레일 포물선 속도를 고르는 Analyze 오버로드(X15 — 빈 광차·적재 광차 구간 분리, 옛 경로는 {13, 21} 그대로),
+///   소환 → 경유지 경로(HaulRoute)와 구간 경로 지표(RouteStats — 갈래 수·railHops·walkHops, 노선 선택 필수 조건 X27)를 더했다(루프 목표 MineHaulObjectiveSO).
 /// </summary>
 public sealed class MineRailRoutes
 {
@@ -28,6 +30,17 @@ public sealed class MineRailRoutes
 
     /// <summary>끊긴 레일 포물선에 쓰는 대표 속도(칸/초 — 광차 최고 속도 21과 출발 직후 정도).</summary>
     public static readonly float[] FlightSpeeds = { 13f, 21f };
+
+    /// <summary>
+    /// 광차 규칙의 화물 상태별 끊긴 레일 포물선 대표 속도(폐광 3차 G3 — 설계 A3 3.9). rules가 null이면 옛 FlightSpeeds {13, 21}(옛 회귀 보존).
+    /// 빈 광차 (15.9, 25.7), 적재 광차 (5.1, 8.2). 노선별 호출부 교체는 G5b·G9가 한다(여기서는 함수만 더한다).
+    /// </summary>
+    public static float[] FlightSpeedsFor(MineCartRulesSO rules, bool loaded)
+    {
+        if (rules == null) return (float[])FlightSpeeds.Clone();
+        Vector2 speeds = rules.FlightSpeeds(loaded);
+        return new[] { speeds.x, speeds.y };
+    }
     /// <summary>광차 공중 중력(칸/초² — MineCart.airGravity와 같다).</summary>
     public const float AirGravity = -55f;
     private const float FlightStep = .02f, FlightTime = 3f, MaxFall = 40f;
@@ -162,6 +175,10 @@ public sealed class MineRailRoutes
 
     private readonly List<Track> tracks = new List<Track>();
     private readonly List<Node> nodes = new List<Node>();
+    // 끊긴 레일 포물선 대표 속도(분석할 때 고른다 — 기본은 옛 FlightSpeeds).
+    private float[] flightSpeeds = FlightSpeeds;
+    /// <summary>이 분석이 쓴 끊긴 레일 포물선 대표 속도(칸/초 — 검사용).</summary>
+    public IReadOnlyList<float> Speeds => flightSpeeds;
     public readonly List<DoorInfo> Doors = new List<DoorInfo>();
     public readonly List<SlotInfo> Slots = new List<SlotInfo>();
     public readonly List<TerminalInfo> Terminals = new List<TerminalInfo>();
@@ -192,6 +209,13 @@ public sealed class MineRailRoutes
     /// 맵 층·출입구를 읽지 못하면 null과 사유.
     /// </summary>
     public static MineRailRoutes Analyze(DungeonRoomTemplateSO template, Vector2 dockOffset, Vector2 dockBufferLocal, out string error)
+        => Analyze(template, dockOffset, dockBufferLocal, null, out error);
+
+    /// <summary>
+    /// 템플릿을 분석한다(폐광 3차 X15 — 끊긴 레일 포물선 대표 속도를 고른다). flightSpeeds가 null이거나 비면 옛 FlightSpeeds {13, 21}이다
+    /// (위 오버로드 — 옛 회귀 고정 경로). 빈 광차 구간은 FlightSpeedsFor(rules, false), 적재 구간은 FlightSpeedsFor(rules, true)를 넘긴다.
+    /// </summary>
+    public static MineRailRoutes Analyze(DungeonRoomTemplateSO template, Vector2 dockOffset, Vector2 dockBufferLocal, float[] flightSpeeds, out string error)
     {
         error = null;
         if (template == null) { error = "템플릿이 없습니다."; return null; }
@@ -200,6 +224,7 @@ public sealed class MineRailRoutes
         var sockets = new List<DungeonDoorSocket>();
         if (!template.TryReadDoors(sockets, out error)) return null;
         var routes = new MineRailRoutes();
+        if (flightSpeeds != null && flightSpeeds.Length > 0) routes.flightSpeeds = (float[])flightSpeeds.Clone();
         var objects = map.spawnObjects ?? Array.Empty<WaveSpawnInfo>();
         var stops = new List<(StopKind kind, int index, Vector2 point, float tolerance)>();
 
@@ -444,7 +469,7 @@ public sealed class MineRailRoutes
         Cursor? agreed = null;
         bool consistent = true;
         Vector2 to = origin;
-        foreach (float speed in FlightSpeeds)
+        foreach (float speed in flightSpeeds)
         {
             if (!TryFlight(origin, from.Heading * speed, from.Track, from.Distance, out var landing, out var at))
             {
@@ -677,5 +702,257 @@ public sealed class MineRailRoutes
                 if ((reach.Slots & (1 << k)) != 0) Push((state.room, true, k), cost + 1);
         }
         return -1;
+    }
+
+    // ── 폐광 3차 운송 경로·경로 다양성(G5b — 설계 3.5·X27) ─────────────────────────────
+
+    /// <summary>
+    /// 던전 배치 위에서 '소환 도크 → 경유지 호퍼 슬롯' 경로를 찾는다(폐광 3차 G5b — 빈 광차 구간). CargoRoute와 같은 0-1 너비 우선 탐색이다
+    /// (연결된 출입구 = 이웃 방으로 이어 달림, 벽 출입구·슬롯 정차 자리 = 되돌아 나오기 1회). 보스 방은 지나지 않는다.
+    /// routesOf에는 빈 광차 속도(FlightSpeedsFor(rules, false))로 분석한 결과를 넘긴다(X15). 찾으면 되돌아 나오기 최소 횟수, 못 찾으면 −1.
+    /// </summary>
+    public static int HaulRoute(DungeonLayout layout, int summonRoom, int summonSlot, int hopperRoom, int hopperSlot, Func<DungeonRoomNode, MineRailRoutes> routesOf)
+    {
+        if (hopperSlot < 0) return -1;
+        return ShuntRoute(layout, summonRoom, summonSlot, hopperRoom, hopperSlot, routesOf);
+    }
+
+    /// <summary>운송 구간 하나의 경로 지표(RouteStats — 배치 점수·노선 선택 필수 조건·미리보기 문구·생성 회귀).</summary>
+    public struct RouteStat
+    {
+        /// <summary>레일로 갈 수 있는 경로가 있는지.</summary>
+        public bool Found;
+        /// <summary>출입구 연결(방향별)이 겹치지 않는 경로 수(2까지만 센다, 경로가 없으면 0). 같은 방 안에서 닿으면 1이다.</summary>
+        public int Routes;
+        /// <summary>레일로 가는 최단 방 이동 수(출입구 연결을 넘는 횟수, 경로가 없으면 −1).</summary>
+        public int RailHops;
+        /// <summary>걸어서(연결 BFS) 가는 방 이동 수(닿지 않으면 −1).</summary>
+        public int WalkHops;
+        /// <summary>노선 선택이 있는 구간인지(X27): 경로가 있고, 갈래 ≥ 2이거나 레일 최단이 도보 최단보다 길다(우회).</summary>
+        public bool Choice => Found && (Routes >= 2 || (WalkHops >= 0 && RailHops > WalkHops));
+        /// <summary>레일 최단이 도보 최단보다 긴지(우회 — 배치 점수 routeDetourBonus).</summary>
+        public bool Detour => Found && WalkHops >= 0 && RailHops > WalkHops;
+    }
+
+    /// <summary>
+    /// 운송 구간 하나의 경로 지표를 센다(폐광 3차 G5b — X27·설계 3.5). 출발 = fromRoom 방 fromSlot 슬롯 정차 자리, 도착 = toRoom 방 toSlot 슬롯
+    /// (toSlot &lt; 0이면 toRoom 방의 하역 단말기). 이동 규칙은 CargoRoute와 같다(되돌아 나오기 허용, 보스 방 제외).
+    /// - RailHops: 레일로 가는 최단 방 이동 수(되돌아 나오기는 세지 않는다).
+    /// - Routes: 출입구 연결을 방향별로 한 번씩만 쓰는 경로 수의 최대(최대 유량 — 2까지만 센다).
+    /// - WalkHops: 연결 그래프 BFS 방 이동 수(DungeonGenerator.DistancesFrom).
+    /// routesOf에는 구간의 광차 속도로 분석한 결과를 넘긴다(소환 → 경유지 = 빈 광차, 경유지 → 하역 = 적재 광차 — X15).
+    /// </summary>
+    public static RouteStat RouteStats(DungeonLayout layout, int fromRoom, int fromSlot, int toRoom, int toSlot, Func<DungeonRoomNode, MineRailRoutes> routesOf)
+    {
+        var stat = new RouteStat { Found = false, Routes = 0, RailHops = -1, WalkHops = -1 };
+        if (layout == null || routesOf == null || fromRoom < 0 || fromRoom >= layout.rooms.Count || toRoom < 0 || toRoom >= layout.rooms.Count) return stat;
+        var walk = DungeonGenerator.DistancesFrom(layout, fromRoom);
+        stat.WalkHops = walk[toRoom] == int.MaxValue ? -1 : walk[toRoom];
+
+        // 1) 닿는 상태와 전이를 모은다(상태 = (방, 슬롯에서 출발 | 출입구로 들어옴, 번호)).
+        var ids = new Dictionary<(int room, bool slot, int index), int>();
+        var states = new List<(int room, bool slot, int index)>();
+        var targets = new List<bool>();
+        var moves = new List<List<(int to, int linkRoom, int linkSocket)>>();
+        var frontier = new Queue<int>();
+        int Id((int room, bool slot, int index) state)
+        {
+            if (ids.TryGetValue(state, out int id)) return id;
+            id = states.Count;
+            ids[state] = id;
+            states.Add(state);
+            targets.Add(false);
+            moves.Add(new List<(int to, int linkRoom, int linkSocket)>());
+            frontier.Enqueue(id);
+            return id;
+        }
+        Id((fromRoom, true, fromSlot));
+        int guard = 0;
+        while (frontier.Count > 0 && guard++ < 20000)
+        {
+            int id = frontier.Dequeue();
+            var state = states[id];
+            var room = layout.rooms[state.room];
+            var routes = room != null ? routesOf(room) : null;
+            if (routes == null) continue;
+            bool ok = state.slot ? routes.TrySlotReach(state.index, out var reach) : routes.TryDoorReach(state.index, out reach);
+            if (!ok) continue;
+            if (state.room == toRoom && (toSlot < 0 ? reach.AnyTerminal : toSlot < 31 && (reach.Slots & (1 << toSlot)) != 0)) targets[id] = true;
+            for (int d = 0; d < routes.Doors.Count && d < 31; d++)
+            {
+                if ((reach.Doors & (1 << d)) == 0) continue;
+                bool linked = false;
+                foreach (var link in room.links)
+                {
+                    if (link.socket != d) continue;
+                    linked = true;
+                    if (link.toRoom < 0 || link.toRoom >= layout.rooms.Count || layout.rooms[link.toRoom] == null || layout.rooms[link.toRoom].kind == DungeonRoomKind.Boss) continue;
+                    int next = Id((link.toRoom, false, link.toSocket));
+                    moves[id].Add((next, state.room, d));
+                }
+                if (!linked) moves[id].Add((Id((state.room, false, d)), -1, -1));
+            }
+            for (int k = 0; k < routes.Slots.Count && k < 31; k++)
+                if ((reach.Slots & (1 << k)) != 0) moves[id].Add((Id((state.room, true, k)), -1, -1));
+        }
+
+        // 2) 레일 최단 방 이동 수(0-1 너비 우선 — 출입구 연결 = 1, 되돌아 나오기 = 0).
+        var hops = new int[states.Count];
+        for (int i = 0; i < hops.Length; i++) hops[i] = int.MaxValue;
+        var deque = new LinkedList<int>();
+        hops[0] = 0;
+        deque.AddFirst(0);
+        while (deque.Count > 0)
+        {
+            int id = deque.First.Value;
+            deque.RemoveFirst();
+            foreach (var move in moves[id])
+            {
+                int cost = hops[id] + (move.linkRoom >= 0 ? 1 : 0);
+                if (cost >= hops[move.to]) continue;
+                hops[move.to] = cost;
+                if (move.linkRoom >= 0) deque.AddLast(move.to);
+                else deque.AddFirst(move.to);
+            }
+        }
+        int best = int.MaxValue;
+        for (int i = 0; i < states.Count; i++) if (targets[i] && hops[i] < best) best = hops[i];
+        if (best == int.MaxValue) return stat;
+        stat.Found = true;
+        stat.RailHops = best;
+        if (best == 0) { stat.Routes = 1; return stat; }
+
+        // 3) 갈래 수: 출입구 연결(방향별) 용량 1, 방 안 전이 무한의 최대 유량(2까지).
+        var flow = new FlowGraph();
+        for (int i = 0; i < states.Count; i++) flow.AddNode();
+        int sink = flow.AddNode();
+        var linkNodes = new Dictionary<(int room, int socket), int>();
+        for (int i = 0; i < states.Count; i++)
+        {
+            if (targets[i]) flow.AddEdge(i, sink, FlowGraph.Infinite);
+            foreach (var move in moves[i])
+            {
+                if (move.linkRoom < 0) { flow.AddEdge(i, move.to, FlowGraph.Infinite); continue; }
+                var key = (move.linkRoom, move.linkSocket);
+                if (!linkNodes.TryGetValue(key, out int node))
+                {
+                    node = flow.AddNode();
+                    linkNodes[key] = node;
+                    flow.AddEdge(node, move.to, 1);
+                }
+                flow.AddEdge(i, node, FlowGraph.Infinite);
+            }
+        }
+        stat.Routes = Mathf.Clamp(flow.MaxFlow(0, sink, 2), 1, 2);
+        return stat;
+    }
+
+    // CargoRoute와 같은 0-1 너비 우선 탐색을 일반화했다(목표 = toRoom 방 toSlot 슬롯, toSlot < 0이면 하역 단말기). CargoRoute 자체는 그대로 둔다(옛 회귀 고정).
+    private static int ShuntRoute(DungeonLayout layout, int fromRoom, int fromSlot, int toRoom, int toSlot, Func<DungeonRoomNode, MineRailRoutes> routesOf)
+    {
+        if (layout == null || routesOf == null || fromRoom < 0 || fromRoom >= layout.rooms.Count || toRoom < 0 || toRoom >= layout.rooms.Count) return -1;
+        if (toSlot >= 31) return -1;
+        var best = new Dictionary<(int room, bool slot, int index), int>();
+        var deque = new LinkedList<((int room, bool slot, int index) state, int cost)>();
+        void Push((int room, bool slot, int index) state, int cost)
+        {
+            if (best.TryGetValue(state, out int known) && known <= cost) return;
+            best[state] = cost;
+            if (cost == 0 || (deque.First != null && cost <= deque.First.Value.cost)) deque.AddFirst((state, cost));
+            else deque.AddLast((state, cost));
+        }
+        Push((fromRoom, true, fromSlot), 0);
+        int guard = 0;
+        while (deque.Count > 0 && guard++ < 20000)
+        {
+            var (state, cost) = deque.First.Value;
+            deque.RemoveFirst();
+            if (best.TryGetValue(state, out int recorded) && recorded < cost) continue;
+            var room = layout.rooms[state.room];
+            var routes = room != null ? routesOf(room) : null;
+            if (routes == null) continue;
+            bool ok = state.slot ? routes.TrySlotReach(state.index, out var reach) : routes.TryDoorReach(state.index, out reach);
+            if (!ok) continue;
+            if (state.room == toRoom && (toSlot < 0 ? reach.AnyTerminal : (reach.Slots & (1 << toSlot)) != 0)) return cost;
+            for (int d = 0; d < routes.Doors.Count && d < 31; d++)
+            {
+                if ((reach.Doors & (1 << d)) == 0) continue;
+                bool linked = false;
+                foreach (var link in room.links)
+                {
+                    if (link.socket != d) continue;
+                    linked = true;
+                    if (link.toRoom >= 0 && link.toRoom < layout.rooms.Count && layout.rooms[link.toRoom] != null && layout.rooms[link.toRoom].kind != DungeonRoomKind.Boss)
+                        Push((link.toRoom, false, link.toSocket), cost);
+                }
+                if (!linked) Push((state.room, false, d), cost + 1);
+            }
+            for (int k = 0; k < routes.Slots.Count && k < 31; k++)
+                if ((reach.Slots & (1 << k)) != 0) Push((state.room, true, k), cost + 1);
+        }
+        return -1;
+    }
+
+    // 작은 최대 유량(에드먼즈-카프, 한도까지만) — RouteStats의 갈래 수.
+    private sealed class FlowGraph
+    {
+        public const int Infinite = 1 << 20;
+        private readonly List<int> head = new List<int>();
+        private readonly List<int> to = new List<int>(), capacity = new List<int>(), next = new List<int>();
+
+        public int AddNode()
+        {
+            head.Add(-1);
+            return head.Count - 1;
+        }
+
+        // 정방향 간선(짝수 번호)과 역방향 간선(홀수 번호)을 함께 넣는다 — e ^ 1이 짝이다.
+        public void AddEdge(int from, int toNode, int cap)
+        {
+            Add(from, toNode, cap);
+            Add(toNode, from, 0);
+        }
+
+        private void Add(int from, int toNode, int cap)
+        {
+            to.Add(toNode);
+            capacity.Add(cap);
+            next.Add(head[from]);
+            head[from] = to.Count - 1;
+        }
+
+        public int MaxFlow(int source, int sink, int limit)
+        {
+            int total = 0;
+            var via = new int[head.Count];
+            var queue = new Queue<int>();
+            while (total < limit)
+            {
+                for (int i = 0; i < via.Length; i++) via[i] = -1;
+                via[source] = -2;
+                queue.Clear();
+                queue.Enqueue(source);
+                while (queue.Count > 0 && via[sink] == -1)
+                {
+                    int u = queue.Dequeue();
+                    for (int e = head[u]; e >= 0; e = next[e])
+                    {
+                        if (capacity[e] <= 0 || via[to[e]] != -1) continue;
+                        via[to[e]] = e;
+                        queue.Enqueue(to[e]);
+                    }
+                }
+                if (via[sink] == -1) break;
+                int push = limit - total;
+                for (int v = sink; v != source; v = to[via[v] ^ 1]) push = Mathf.Min(push, capacity[via[v]]);
+                for (int v = sink; v != source; v = to[via[v] ^ 1])
+                {
+                    capacity[via[v]] -= push;
+                    capacity[via[v] ^ 1] += push;
+                }
+                total += push;
+            }
+            return total;
+        }
     }
 }

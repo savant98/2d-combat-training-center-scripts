@@ -30,9 +30,13 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
     [Header("외형(생성 도구가 연결)")]
     [SerializeField, Tooltip("완충기 방향으로 거울(±1)하는 외형 기준점.")] private Transform mirror;
     [SerializeField, Tooltip("하역 팔(내려왔다 올라간다 — 이동만).")] private Transform arm;
-    [SerializeField, Min(0f)] private float armDrop = .9f;
+    [SerializeField, Tooltip("하역 때 팔이 움직이는 세로 거리(양수 = 내려감, 음수 = 올라감 — 최종 아트 덤프 램은 −0.55 = 위로 밀어 올림).")] private float armDrop = .9f;
+    [SerializeField, Tooltip("하역 팔 수레(윗보에 걸린 소매 — 가로로만 움직인다). 폐광 3차 G9: 조합 광차의 광석 통은 방향에 따라 핀 ±1.88에 서므로 팔과 수레가 " +
+        "하역하는 동안 광석 통 입구(MineCart.CargoPoint) 위로 가로 이동했다가 돌아온다. 비면 수레 없이 팔만 옮긴다.")] private Transform armTrolley;
     [SerializeField, Tooltip("들어 올리는 화물 상자 표시(하역 중에만 켠다).")] private GameObject liftedCargo;
     [SerializeField] private Renderer[] statusLights = Array.Empty<Renderer>();
+    [SerializeField, Tooltip("폐광 3차 B4 최종 아트: 운송 화면(State = 배달 수 0~3 — 운송 n/3, 거울에서도 글자가 뒤집히지 않음). 비면 화면 없음.")]
+    private MineArtSprite[] deliveryScreens = Array.Empty<MineArtSprite>();
     [SerializeField] private FeedbackDataSO arriveFeedback;
     [SerializeField] private FeedbackDataSO unloadFeedback;
 
@@ -60,8 +64,9 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
     private bool grabbed;
     private float unloadClock = -1f;
     private float recheckClock;
-    private Vector3 armHome;
-    private bool armCached;
+    private Vector3 armHome, trolleyHome;
+    private bool armCached, trolleyCached;
+    private float armShift;   // 하역 중 팔이 광석 통 위로 옮겨 갈 가로 거리(팔 부모 좌표)
     private FacilityLights statusLamp;
     private LiftPhase liftPhase;
     private float liftClock;
@@ -74,6 +79,12 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
 
     /// <summary>이번 대여에서 하역한 화물 수.</summary>
     public int Delivered { get; private set; }
+
+    // 운송 화면: 배달 수(0~3 — 그 위는 3)를 그림 단계로.
+    private void SetScreens()
+    {
+        for (int i = 0; i < deliveryScreens.Length; i++) if (deliveryScreens[i] != null) deliveryScreens[i].State = Mathf.Min(Delivered, 3);
+    }
     /// <summary>화물을 내렸다(광차).</summary>
     public event Action<PropMineCartTerminal, MineCart> CargoDelivered;
     public bool Unloading => unloadClock >= 0f;
@@ -124,6 +135,7 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
     {
         live = true;
         Delivered = 0;
+        SetScreens();
         Collected = 0;
         unloading = null;
         grabbed = false;
@@ -131,6 +143,9 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
         recheckClock = 0f;
         if (arm != null && !armCached) { armHome = arm.localPosition; armCached = true; }
         if (arm != null) arm.localPosition = armHome;
+        if (armTrolley != null && !trolleyCached) { trolleyHome = armTrolley.localPosition; trolleyCached = true; }
+        if (armTrolley != null) armTrolley.localPosition = trolleyHome;
+        armShift = 0f;
         if (liftedCargo != null) liftedCargo.SetActive(false);
         statusLamp ??= new FacilityLights(statusLights);
         statusLamp.Set(.5f);
@@ -176,6 +191,8 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
         unloading = cart;
         grabbed = false;
         unloadClock = 0f;
+        // 팔이 내려갈 가로 자리 = 광석 통 입구(방향 무관 — 설계 A3 3.3.5). 팔 부모(거울) 좌표라 완충기 방향 거울도 그대로 따른다.
+        armShift = arm != null && arm.parent != null ? arm.parent.InverseTransformPoint(cart.CargoPoint).x - armHome.x : 0f;
     }
 
     // 이 완충기 앞에 서 있는 광차를 RecheckInterval초마다 찾아 받는다(화물이면 하역, 빈 차면 승강기). 도착 알림(CartArrived)이 다시 오지 않는 경우 —
@@ -203,14 +220,16 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
         float t = Mathf.Clamp01(unloadClock / unloadTime);
         // 팔: 앞 40% 내려옴 → 화물을 잡아 → 뒤 60% 올라감(이동만).
         float down = t < .4f ? Mathf.SmoothStep(0f, 1f, t / .4f) : Mathf.SmoothStep(1f, 0f, (t - .4f) / .6f);
-        if (arm != null) arm.localPosition = armHome + Vector3.down * (armDrop * down);
+        // 팔·수레는 내려가는 동안 광석 통 위로 옮겨 가고 올라오는 동안 돌아온다(이동만).
+        if (arm != null) arm.localPosition = armHome + new Vector3(armShift * down, -armDrop * down, 0f);
+        if (armTrolley != null) armTrolley.localPosition = trolleyHome + Vector3.right * (armShift * down);
         if (t >= .4f && unloading != null && unloading.HasCargo)
         {
             if (unloading.Unload())
             {
                 grabbed = true;
                 if (liftedCargo != null) liftedCargo.SetActive(true);
-                if (unloadFeedback != null) DungeonPropFeedback.Play(unloadFeedback, StopPoint + Vector2.up, Quaternion.identity);
+                if (unloadFeedback != null) DungeonPropFeedback.Play(unloadFeedback, unloading.CargoPoint, Quaternion.identity);   // 폐광 3차 G8: 광석 통 입구
             }
         }
         statusLamp?.Set(Mathf.Lerp(.5f, 1f, down));
@@ -222,6 +241,7 @@ public sealed class PropMineCartTerminal : MonoBehaviour, IDungeonPropPart, IDun
         if (!grabbed) return;   // 팔이 잡기 전에 부서졌다 — 운송이 아니다
         grabbed = false;
         Delivered++;
+        SetScreens();
         try { CargoDelivered?.Invoke(this, cart); }
         catch (Exception e) { Debug.LogException(e, this); }
         BeginLift(cart);

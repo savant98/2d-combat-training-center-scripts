@@ -73,6 +73,16 @@ public class MineCargoObjectiveSO : DungeonObjectiveSO
         return DockGeometry(dockPrefab, out bufferLocal0, out stopGap);
     }
 
+    /// <summary>
+    /// 진행 번호 index 목표에 세울 도크의 기하(폐광 3차 X16 — 파생 목표가 번호마다 다른 Prefab을 세울 때). 기본은 index의 SpawnOffsetFor와
+    /// PrefabFor(index)를 읽으므로 이 형(모든 번호가 dockPrefab)에서는 index 없는 판과 같은 값이다. Prefab이 없으면 기본값과 false.
+    /// </summary>
+    public virtual bool TryGetDockGeometry(int index, out Vector2 offset, out Vector2 bufferLocal0, out float stopGap)
+    {
+        offset = SpawnOffsetFor(index);
+        return DockGeometry(PrefabFor(index), out bufferLocal0, out stopGap);
+    }
+
     /// <summary>도크 Prefab에서 완충기 0번 쪽 바닥선(루트 기준)과 정차 간격을 읽는다(검사기·분석기 공용). 없으면 기본값과 false.</summary>
     public static bool DockGeometry(GameObject dock, out Vector2 bufferLocal0, out float stopGap)
     {
@@ -183,6 +193,8 @@ public class MineCargoObjectiveSO : DungeonObjectiveSO
         var costs = new Dictionary<int, int[]>();
         bool hopper = UsesHopper;
         TryGetDockGeometry(out var offset, out var buffer, out _);
+        // 옛 화물 목표 경로(DispatchRoute·CargoRoute)는 옛 끊긴 레일 속도 {13, 21}(속도 인자 없는 Analyze)로 분석한다. 설계 X15의 'DispatchRoute = 빈 광차 속도'
+        // 전환은 G5b에서 보류했다 — 이 목표는 비루프 회귀 고정물이라 기대값(D58)을 그대로 두고, 루프 층은 DispatchRoute를 쓰지 않는다(G9·C에서 다시 정함).
         var cache = new Dictionary<DungeonRoomTemplateSO, MineRailRoutes>();
         MineRailRoutes RoutesOf(DungeonRoomNode room)
         {

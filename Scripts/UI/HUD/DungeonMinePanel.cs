@@ -12,6 +12,8 @@ using UnityEngine.UI;
 ///   구성(위 → 아래): 머리줄('화물 운송' + 오른쪽 화물 점 — 운송한 수만큼 채움, 다 하면 초록) ·
 ///   광차 줄(화물 광차 하나당 한 줄 — 시작 방에서 가까운 도크부터): 광차 아이콘(상태·체력 색, 운송 완료면 확보 아이콘) +
 ///   체력 칸 막대(청록 → 앰버 → 빨강, 미확인·파괴·운송 완료면 숨김) + 상태 낱말(미확인·대기·운행·탑승·정차·파괴·운송 완료).
+///   3차 리메이크(2026-12-10 G1): 상태가 10칸(잔해 정지 Blocked·조립 Assembling·휴면 Dormant 추가)이다. G7c(D46): 전용 낱말 '잔해 정지'·'조립'·'호출 대기'.
+///   낱말 색은 잔해 정지 = 앰버(잔해를 부숴야 함)·조립 = 광차 청록(진행 중)·호출 대기 = 대기와 같은 색. 체력 막대는 잔해 정지만 있고, 운송 완료 수는 Delivered만 센다.
 ///   다른 방에 있는 광차 줄은 흐리게, 파괴된 광차 줄은 아이콘·낱말이 깜박이고, 맞으면 막대가 번쩍이며 판 테두리가 잠시 빨강이 된다.
 ///   판 높이는 광차 수에 맞춰 줄어든다(Prefab은 <see cref="MaxRows"/>줄 높이).
 /// - 보임: 화물 목표가 있음(HasMine && CartCount > 0) && 부모가 준 show(던전 HUD 판정·패배 정지 아님).
@@ -42,7 +44,7 @@ public sealed class DungeonMinePanel : MonoBehaviour
 
     private static readonly Color32 MarkColor = new Color32(126, 167, 181, 160);
     private const int PlateNeutral = 0, PlateDanger = 1, PlateDelivered = 2;
-    private const int StatusKinds = 7;
+    private const int StatusKinds = 10;   // DungeonMineCartStatus 값 수(0~9). 넘는 값은 마지막 칸으로 붙잡는다.
 
     [Header("Parts")]
     [Tooltip("부품 루트 CanvasGroup(ignoreParentGroups — 띠 페이드와 독립, 알파 1)")]
@@ -68,6 +70,12 @@ public sealed class DungeonMinePanel : MonoBehaviour
     [SerializeField] private string stoppedWord = "정차";
     [SerializeField] private string destroyedWord = "파괴";
     [SerializeField] private string deliveredWord = "운송 완료";
+    [Tooltip("폐광 3차(D46): 잔해 앞에서 멈춤(Blocked)")]
+    [SerializeField] private string blockedWord = "잔해 정지";
+    [Tooltip("폐광 3차(D46): 소환 도크가 광차를 조립하는 중(Assembling)")]
+    [SerializeField] private string assemblingWord = "조립";
+    [Tooltip("폐광 3차(D46): 소환 전 휴면 — 소환 지점에서 호출할 수 있음(Dormant)")]
+    [SerializeField] private string dormantWord = "호출 대기";
 
     [Header("색")]
     [Tooltip("광차 평소(청록 — 서버 판 본체와 같다)·판 테두리 중립")]
@@ -162,10 +170,15 @@ public sealed class DungeonMinePanel : MonoBehaviour
         DungeonMineCartStatus.Stopped => stoppedWord,
         DungeonMineCartStatus.Destroyed => destroyedWord,
         DungeonMineCartStatus.Delivered => deliveredWord,
+        // 폐광 3차 G7c(D46): 잔해 정지·조립·호출 대기 전용 낱말.
+        DungeonMineCartStatus.Blocked => blockedWord,
+        DungeonMineCartStatus.Assembling => assemblingWord,
+        DungeonMineCartStatus.Dormant => dormantWord,
         _ => unknownWord,
     };
     /// <summary>판에 쓰는 모든 낱말(머리줄 + 상태 — 글꼴·글자 목록 검사용).</summary>
-    public string[] AllWords() => new[] { titleWord, unknownWord, dockedWord, runningWord, ridingWord, stoppedWord, destroyedWord, deliveredWord };
+    public string[] AllWords() => new[] { titleWord, unknownWord, dockedWord, runningWord, ridingWord, stoppedWord, destroyedWord, deliveredWord,
+                                          blockedWord, assemblingWord, dormantWord };
 
     private void Awake() => EnsureInit();
 
@@ -384,8 +397,10 @@ public sealed class DungeonMinePanel : MonoBehaviour
             plate.SetChip(plateCode == PlateDanger ? (Color32)dangerColor : plateCode == PlateDelivered ? (Color32)deliveredColor : (Color32)cartColor, plateCode == PlateNeutral);
     }
 
+    // 체력 막대: 살아 있는 광차만(잔해 정지 포함). 조립·휴면은 아직 광차가 없어 막대가 없다.
     private static bool HasBar(DungeonMineCartStatus status)
-        => status != DungeonMineCartStatus.Unknown && status != DungeonMineCartStatus.Destroyed && status != DungeonMineCartStatus.Delivered;
+        => status != DungeonMineCartStatus.Unknown && status != DungeonMineCartStatus.Destroyed && status != DungeonMineCartStatus.Delivered
+           && status != DungeonMineCartStatus.Assembling && status != DungeonMineCartStatus.Dormant;
 
     private int Lit(float health01) => Mathf.Clamp(Mathf.CeilToInt(health01 * barCells - .0001f), 0, barCells);
 
@@ -397,6 +412,10 @@ public sealed class DungeonMinePanel : MonoBehaviour
         DungeonMineCartStatus.Destroyed => dangerColor,
         DungeonMineCartStatus.Delivered => deliveredColor,
         DungeonMineCartStatus.Riding => ridingColor,
+        // 잔해 정지 = 정차와 같은 체력 색, 조립·휴면 = 대기와 같은 색(막대가 없어 체력 단계 0 = 평소 청록).
+        DungeonMineCartStatus.Blocked => ToneColor(tone),
+        DungeonMineCartStatus.Assembling => ToneColor(tone),
+        DungeonMineCartStatus.Dormant => ToneColor(tone),
         _ => ToneColor(tone),
     };
 
@@ -407,6 +426,10 @@ public sealed class DungeonMinePanel : MonoBehaviour
         DungeonMineCartStatus.Riding => ridingColor,
         DungeonMineCartStatus.Destroyed => dangerColor,
         DungeonMineCartStatus.Delivered => deliveredColor,
+        // 폐광 3차 G7c: 잔해 정지 = 앰버(잔해를 부숴야 다시 달린다), 조립 = 광차 청록(진행 중), 호출 대기 = 대기 색.
+        DungeonMineCartStatus.Blocked => warnColor,
+        DungeonMineCartStatus.Assembling => cartColor,
+        DungeonMineCartStatus.Dormant => calmColor,
         _ => calmColor,   // 대기·정차
     };
 

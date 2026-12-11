@@ -78,6 +78,14 @@ public sealed class DungeonSpawnMapInput
     public Vector2 playerFeet;
     /// <summary>Player 몸에서 이 거리(칸) 안에는 고르지 않는다(첫 파도 8 · 이후 6 — 규칙 SO의 값).</summary>
     public float playerClearance = 8f;
+    /// <summary>
+    /// 폐광 3차 G5c(X24·D62): 레일 걷는 면. 걷는 구간(≤ 50°·x 단조 — MineRailPath.WalkableRuns)마다 레일 윗면 점(x 증가 순, 맵 좌표).
+    /// 칸 격자에는 표시하지 않는다(빈 칸 수·밀도·기존 후보 불변). 가중 TryPick의 지상 몸에서만 받침 후보로 쓴다. 비어 있으면 기존 동작과 같다.
+    /// </summary>
+    public List<Vector2[]> railSurfaces = new List<Vector2[]>();
+
+    /// <summary>레일 받침 후보의 발 높이(레일 윗면 위, 칸 — OneWay 윗면보다 아래에서 시작하면 빠지므로 조금 띄운다, D62).</summary>
+    public const float RailFootLift = .05f;
 
     // ── 채우기 도우미(DungeonManager·Tool 미리보기·회귀가 같은 제외 규칙을 쓰게) ──
 
@@ -197,6 +205,31 @@ public sealed class DungeonSpawnMapInput
     {
         float x = side == DungeonDoorSide.Right ? wallFaceX - DoorFrontDepth : wallFaceX;
         exclusions.Add(new Rect(x, floorY, DoorFrontDepth, DoorFrontHeight));
+    }
+
+    /// <summary>
+    /// 폐광 3차 G5c(X24·D62): 레일 Prop(PropMineRail) 항목이면 걷는 구간들을 railSurfaces에 넣고 true(레일이 아니면 false).
+    /// 레일 점 = 배치 설정의 실제 레일 모양(PropMineRail.TryGetPath — 레일 윗면, 루트 로컬) + 배치 자리(회전 없음 — MineRailRoutes와 같은 식).
+    /// 물리 질의 없이 배치 데이터만 읽는다. 레일 Prefab·MineRailPath는 바꾸지 않는다.
+    /// </summary>
+    public bool AddRailSurface(WaveSpawnInfo info)
+    {
+        if (info?.prefab == null || !info.prefab.TryGetComponent(out PropMineRail rail)) return false;
+        if (!rail.TryGetPath(info.deviceSettings, out var local) || local == null || local.Length < MineRailPath.MinPoints) return true;
+        var points = new Vector2[local.Length];
+        for (int p = 0; p < local.Length; p++) points[p] = info.spawnPosition + local[p];
+        var runs = new List<Vector2Int>();
+        MineRailPath.WalkableRuns(points, runs);
+        foreach (var run in runs)
+        {
+            int count = run.y - run.x + 1;
+            if (count < 2) continue;
+            var surface = new Vector2[count];
+            Array.Copy(points, run.x, surface, 0, count);
+            if (surface[0].x > surface[count - 1].x) Array.Reverse(surface);
+            railSurfaces.Add(surface);
+        }
+        return true;
     }
 
     /// <summary>텔레포트 패드 둘레(중심에서 TeleportGap, 차지 칸 + 1칸 중 큰 쪽)를 뺀다.</summary>
@@ -369,7 +402,13 @@ public sealed class DungeonSpawnPointMap
     // 칸 겹침으로 보지 않는 여유(사각형이 칸 경계에 정확히 닿기만 하면 겹침이 아니다).
     private const float Epsilon = .02f;
 
+    /// <summary>레일 받침 후보가 쓸 걷는 구간의 최소 여유(칸): 구간 x 길이 ≥ 몸 폭 + 이 값(D62).</summary>
+    public const float RailRunMargin = 1f;
+
     private readonly List<DungeonSpawnCandidate> candidates = new List<DungeonSpawnCandidate>();
+    // 폐광 3차 G5c(X24): 레일 받침 후보(칸 격자와 Candidates에 넣지 않는 별도 목록)와 후보마다 그 걷는 구간의 x 범위(x = 시작, y = 끝).
+    private readonly List<DungeonSpawnCandidate> railCandidates = new List<DungeonSpawnCandidate>();
+    private readonly List<Vector2> railSpans = new List<Vector2>();
     private byte[] grid = Array.Empty<byte>();
     private int gx, gy, gw, gh;
     private RectInt interior;
@@ -406,6 +445,21 @@ public sealed class DungeonSpawnPointMap
     /// <summary>지금 Player 발 위치와 거리 제한.</summary>
     public Vector2 PlayerFeet => playerFeet;
     public float PlayerClearance => playerClearance;
+    /// <summary>
+    /// 폐광 3차 G5c(X24·D62): 레일 받침 후보(지상, 1칸 간격, 발 = 레일 윗면 + RailFootLift, floorRun = 그 걷는 구간 x 길이 내림).
+    /// Count·Candidates에 들지 않고 가중 TryPick의 지상 몸에서만 고른다(입력의 railSurfaces가 비어 있으면 0개).
+    /// </summary>
+    public IReadOnlyList<DungeonSpawnCandidate> RailCandidates => railCandidates;
+    /// <summary>레일 받침 후보 index가 선 걷는 구간의 x 범위(x = 시작, y = 끝).</summary>
+    public Vector2 RailSpan(int index) => railSpans[index];
+
+    /// <summary>발 위치가 레일 받침 후보 자리인지(회귀·Tool이 생성 자리 종류를 가를 때).</summary>
+    public bool IsRailFeet(Vector2 feet)
+    {
+        for (int i = 0; i < railCandidates.Count; i++)
+            if ((railCandidates[i].feet - feet).sqrMagnitude < 1e-4f) return true;
+        return false;
+    }
 
     /// <summary>실행 중 Player 위치·거리 제한을 갱신한다(파도마다 — 첫 파도 8칸, 이후 6칸).</summary>
     public void SetPlayer(Vector2 feet, float clearance)
@@ -426,9 +480,19 @@ public sealed class DungeonSpawnPointMap
     /// Player 거리 제한(Player 몸통 중심 ~ 몸 사각형의 가장 가까운 점)을 지킨다. 고르지 못하면 false. 할당 없음.
     /// </summary>
     public bool TryPick(DungeonSpawnBody body, System.Random rng, IReadOnlyList<Rect> occupied, out Vector2 feet)
+        => TryPick(body, rng, occupied, null, out feet);
+
+    /// <summary>
+    /// 점 가중 오버로드(폐광 3차 G5c — DESIGN 3.6). weight(후보 발)를 후보 가중치에 곱한다(0 이하·NaN이면 그 후보를 빼고 난수를 쓰지 않는다).
+    /// weight가 null이면 기존 오버로드와 결과·난수 소비가 바이트 단위로 같다(레일 받침 후보도 보지 않는다).
+    /// weight가 있고 지상 몸이면 레일 받침 후보(RailCandidates)도 기존 후보 다음에 같은 저수지로 훑는다: 몸 x 범위가 걷는 구간 안이고
+    /// 구간 x 길이 ≥ 몸 폭 + RailRunMargin, 몸 사각형이 실내 빈 칸일 때만(칸 아래 받침 검사 대신 레일이 받침이다).
+    /// </summary>
+    public bool TryPick(DungeonSpawnBody body, System.Random rng, IReadOnlyList<Rect> occupied, Func<Vector2, float> weight, out Vector2 feet)
     {
         feet = default;
-        if (rng == null || candidates.Count == 0 || body.size.x <= 0f || body.size.y <= 0f) return false;
+        bool rails = weight != null && !body.air && railCandidates.Count > 0;
+        if (rng == null || (candidates.Count == 0 && !rails) || body.size.x <= 0f || body.size.y <= 0f) return false;
         Vector2 player = playerFeet + new Vector2(0f, PlayerBodyLift);
         float clearSq = playerClearance * playerClearance;
         double total = 0d;
@@ -437,14 +501,50 @@ public sealed class DungeonSpawnPointMap
         {
             var c = candidates[i];
             if (c.air != body.air || c.weight <= 0f) continue;
+            float w = c.weight;
+            if (weight != null)
+            {
+                w *= weight(c.feet);
+                if (!(w > 0f)) continue;
+            }
             if (!Fits(body, c, out var rect)) continue;
             if (playerClearance > 0f && SqrDistance(rect, player) < clearSq) continue;
             if (occupied != null && Crowded(rect, occupied)) continue;
             // 가중 저수지 추출(하나): 지금까지 합 중 이 후보의 몫만큼 바꾼다 — 한 번 훑어 가중치 비례로 고른다.
-            total += c.weight;
-            if (rng.NextDouble() * total < c.weight) { feet = c.feet; found = true; }
+            total += w;
+            if (rng.NextDouble() * total < w) { feet = c.feet; found = true; }
+        }
+        if (!rails) return found;
+        for (int i = 0; i < railCandidates.Count; i++)
+        {
+            var c = railCandidates[i];
+            if (c.weight <= 0f) continue;
+            float w = c.weight * weight(c.feet);
+            if (!(w > 0f)) continue;
+            if (!FitsRail(body, c, railSpans[i], out var rect)) continue;
+            if (playerClearance > 0f && SqrDistance(rect, player) < clearSq) continue;
+            if (occupied != null && Crowded(rect, occupied)) continue;
+            total += w;
+            if (rng.NextDouble() * total < w) { feet = c.feet; found = true; }
         }
         return found;
+    }
+
+    // 레일 받침 후보에 몸을 둘 수 있는지(D62): 걷는 구간 x 길이 ≥ 몸 폭 + 1, 몸 x 범위가 구간 안, 연속 바닥 조건(Bulwark)은 구간 길이로, 몸 사각형은 실내 빈 칸.
+    // 지상 묶음 몸(fullSupport — 개체를 같은 발 높이에 나란히 세운다)은 받지 않는다: 경사 레일이면 오르막 쪽 개체의 발이 윗면 아래에서 시작해 OneWay를 지나 떨어진다(K35).
+    private bool FitsRail(DungeonSpawnBody body, in DungeonSpawnCandidate c, Vector2 span, out Rect rect)
+    {
+        rect = body.RectAt(c.feet);
+        if (body.fullSupport) return false;
+        float length = span.y - span.x;
+        if (length + Epsilon < body.size.x + RailRunMargin) return false;
+        if (rect.xMin < span.x - Epsilon || rect.xMax > span.y + Epsilon) return false;
+        if (body.needsFloorRun)
+        {
+            if (length + Epsilon < body.floorRun) return false;
+            if (body.headroom > rect.height) rect.height = body.headroom;
+        }
+        return RectClear(rect);
     }
 
     /// <summary>body를 feet에 둘 수 있는지(실내·지형·OneWay·제외·바닥 길이·머리 위·공중 여유). Player·간격은 보지 않는다.</summary>
@@ -636,6 +736,49 @@ public sealed class DungeonSpawnPointMap
                 AddCandidate(new Vector2(x + .5f, y), true, 0, Headroom(x, y), input);
             }
         airCount = candidates.Count - groundCount;
+        AddRailCandidates(input);
+    }
+
+    // 폐광 3차 G5c(X24·D62): 걷는 구간마다 칸 가운데 x(1칸 간격)의 레일 윗면 + RailFootLift를 발로 하는 지상 후보. 칸 격자에는 표시하지 않는다.
+    // 발 칸이 실내 빈 칸이 아니거나 제외 칸이면 뺀다. 바닥에 깔린 레일(발 칸이 이미 기존 지상 후보 칸 — Stand)은 겹치므로 뺀다.
+    private void AddRailCandidates(DungeonSpawnMapInput input)
+    {
+        if (input.railSurfaces == null) return;
+        foreach (var surface in input.railSurfaces)
+        {
+            if (surface == null || surface.Length < 2) continue;
+            float x0 = surface[0].x, x1 = surface[surface.Length - 1].x;
+            if (x1 - x0 < 1f) continue;
+            var span = new Vector2(x0, x1);
+            int run = Mathf.FloorToInt(x1 - x0 + Epsilon);
+            for (int cx = Mathf.CeilToInt(x0 - .5f); cx + .5f <= x1; cx++)
+            {
+                float x = cx + .5f;
+                if (x < x0) continue;
+                float y = RailTop(surface, x) + DungeonSpawnMapInput.RailFootLift;
+                int cy = Mathf.FloorToInt(y);
+                if (!IsOpen(cx, cy) || IsExcluded(cx, cy) || Stand(cx, cy)) continue;
+                float headroom = Headroom(cx, cy) - (y - cy);
+                if (headroom <= 0f) continue;
+                var feet = new Vector2(x, y);
+                railCandidates.Add(new DungeonSpawnCandidate(feet, false, 1f + ZoneBonus(feet, false, input), run, headroom));
+                railSpans.Add(span);
+            }
+        }
+    }
+
+    // x 증가 순 다각선의 x에서 높이(겹친 점·세로 구간은 뒤 점 높이).
+    private static float RailTop(Vector2[] surface, float x)
+    {
+        for (int j = 1; j < surface.Length; j++)
+        {
+            var a = surface[j - 1];
+            var b = surface[j];
+            if (x > b.x) continue;
+            float dx = b.x - a.x;
+            return dx > 1e-6f ? Mathf.Lerp(a.y, b.y, Mathf.Clamp01((x - a.x) / dx)) : b.y;
+        }
+        return surface[surface.Length - 1].y;
     }
 
     private bool Stand(int x, int y) => IsOpen(x, y) && IsSupport(x, y - 1);
@@ -649,6 +792,12 @@ public sealed class DungeonSpawnPointMap
 
     private void AddCandidate(Vector2 feet, bool air, int floorRun, int headroom, DungeonSpawnMapInput input)
     {
+        candidates.Add(new DungeonSpawnCandidate(feet, air, 1f + ZoneBonus(feet, air, input), floorRun, headroom));
+    }
+
+    // 발이 든 생성 구역 가중치 중 가장 큰 값(종류가 맞는 구역만, 없으면 0).
+    private static float ZoneBonus(Vector2 feet, bool air, DungeonSpawnMapInput input)
+    {
         float bonus = 0f;
         if (input.zones != null)
         {
@@ -660,6 +809,448 @@ public sealed class DungeonSpawnPointMap
                 if (match) bonus = Mathf.Max(bonus, Mathf.Max(0f, weight));
             }
         }
-        candidates.Add(new DungeonSpawnCandidate(feet, air, 1f + bonus, floorRun, headroom));
+        return bonus;
+    }
+}
+
+/// <summary>
+/// 폐광 3차 루프 입장 생성 가중(G5c — DESIGN X24~X26·D63·D72·D74·D75, 순수 C#·물리 질의 없음). DungeonSpawnPointMap.TryPick 가중 오버로드에 Weight를 넘긴다.
+/// - Spread(걸어서 입장): 실내 폭을 띠 수로 나누고, 고를 때마다 놓인 수가 가장 적은 띠(같으면 시드로 섞은 순서 앞쪽)를 목표로 '띠 안 1, 밖 .05'.
+///   잔해 우선(G5c 후속 D80 — 잔해 가중이 켜져 있을 때만): 상한 ceil(k / 띠 수) + 1(k = 이번 고르기까지 놓인 수)을 넘지 않는 띠 중
+///   잔해 가중 질량(Prepare가 잰 값)이 큰 띠를 목표로 하고(같으면 위와 같은 규칙), 상한에 닿은 띠는 밖 가중(.05)도 주지 않는다
+///   (D80 원문 '밖 .05 그대로'와 다른 판단값 — 늘 상한에 붙는 잔해 띠로 새지 않게 해 A4 띠 상한을 지킨다. 질량 하한 GuardMassFloor도 판단값).
+///   잔해 가중이 꺼져 있으면(기준점 없음·가중 0·반경 0) 위 기본 규칙 그대로다(결과·난수 소비 동일 — 회귀 Edit D80 U1이 옛 규칙 사본과 견준다).
+/// - Focus(타고 입장, 6차 D28·D72): d = 후보 발에서 광차 차체 선분(A–B)까지 거리, 가중 exp(−d / scale) — 방향 가중 없음.
+///   제외: 몸 사각형이 차체 기둥(선분에서 위로 CartColumnHeight)에서 clearance 안, 빈 광차 진행 레일 기둥에서 laneHalf 안.
+///   한쪽 무리(D75): Prepare가 진행 방향 앞·뒤 반평면 중 후보 가중 합이 큰 쪽(같으면 앞)을 고르고, 그 쪽에서 못 고를 때만 반대쪽을 보충한다(Supplements).
+/// - 두 방식 모두 남은 잔해 출입구 가중 1 + guardWeight·exp(−(d / guardRadius)²)를 곱한다(d = 가장 가까운 기준점, X25).
+/// 고를 때마다 TryPick(map, body, …)이 몸을 먼저 정한다. 같은 입력과 난수면 같은 결과다.
+/// </summary>
+public sealed class DungeonSpawnWeights
+{
+    /// <summary>Spread: 목표 띠 밖 후보의 가중(띠 안은 1 — A4).</summary>
+    public const float SpreadOutside = .05f;
+    /// <summary>Focus 차체·진행 띠 제외 기둥 높이(칸, 레일 높이에서 위로). 들이받기 상자 꼭대기(2.45)와 빈 차체 꼭대기(1.94)를 덮는다(판단값).</summary>
+    public const float CartColumnHeight = 2.5f;
+    /// <summary>
+    /// Spread 잔해 우선(D80): 띠의 잔해 가중 질량이 이 값(후보 1개분의 추가 가중) 미만이면 0으로 본다(판단값).
+    /// 잔해에서 먼 띠에 남는 가우스 꼬리(1e-6 수준)가 띠 순서를 정해 가로 분산을 해치지 않게 한다.
+    /// </summary>
+    public const float GuardMassFloor = 1f;
+
+    private readonly Func<Vector2, float> weight;
+    // Spread
+    private readonly int bandCount;
+    private readonly float bandX0, bandWidth;
+    private readonly int[] bandOrder, bandCounts;
+    private int targetBand = -1;
+    // Spread 잔해 우선(D80): 켜졌는지, 띠별 잔해 가중 질량(Prepare), 지금 고르기에서 상한에 닿아 닫은 띠와 그 닫기를 쓰는 중인지.
+    private readonly bool guardFirst;
+    private readonly float[] bandMass;
+    private readonly bool[] bandShut;
+    private bool shutting;
+    // Focus
+    private Vector2 a, b, center, forward;
+    private readonly List<Vector2> lane = new List<Vector2>();
+    private Rect laneBounds;
+    private readonly float scale, clearance, laneHalf;
+    // 잔해 가중(X25)
+    private readonly List<Vector2> guards = new List<Vector2>();
+    private readonly float guardWeight, guardRadius;
+    // 지금 고르는 몸 크기(Focus 제외 판정)
+    private Vector2 bodySize;
+    private readonly Vector2[] polyA = new Vector2[4], polyB = new Vector2[4];
+
+    private DungeonSpawnWeights(DungeonSpawnPlacement placement, int bands, RectInt interior, float scale, float clearance, float laneHalf,
+        IReadOnlyList<Vector2> guardPoints, float guardWeight, float guardRadius)
+    {
+        Placement = placement;
+        weight = Evaluate;
+        if (placement == DungeonSpawnPlacement.Spread && bands > 0 && interior.width > 0)
+        {
+            bandCount = bands;
+            bandX0 = interior.xMin;
+            bandWidth = interior.width / (float)bands;
+            bandOrder = new int[bands];
+            for (int i = 0; i < bands; i++) bandOrder[i] = i;
+            bandCounts = new int[bands];
+        }
+        else
+        {
+            bandOrder = Array.Empty<int>();
+            bandCounts = Array.Empty<int>();
+        }
+        this.scale = Mathf.Max(0f, scale);
+        this.clearance = Mathf.Max(0f, clearance);
+        this.laneHalf = Mathf.Max(0f, laneHalf);
+        if (guardPoints != null) guards.AddRange(guardPoints);
+        this.guardWeight = Mathf.Max(0f, guardWeight);
+        this.guardRadius = Mathf.Max(0f, guardRadius);
+        // D80: 잔해 가중이 실제로 곱해지는 조건(GuardFactor와 같다)일 때만 Spread 잔해 우선을 켠다.
+        guardFirst = bandCount > 0 && guards.Count > 0 && this.guardWeight > 0f && this.guardRadius > 0f;
+        bandMass = guardFirst ? new float[bandCount] : Array.Empty<float>();
+        bandShut = guardFirst ? new bool[bandCount] : Array.Empty<bool>();
+    }
+
+    /// <summary>걸어서 입장(Spread) 가중. interior = 맵 실내 범위(칸), bands = 가로 띠 수(0이면 띠 가중 없음).</summary>
+    public static DungeonSpawnWeights Spread(RectInt interior, int bands, IReadOnlyList<Vector2> guardPoints, float guardWeight, float guardRadius)
+        => new DungeonSpawnWeights(DungeonSpawnPlacement.Spread, bands, interior, 0f, 0f, 0f, guardPoints, guardWeight, guardRadius);
+
+    /// <summary>
+    /// 타고 입장(Focus) 가중. a·b = 광차 차체 선분의 뒤·앞 끝(맵 좌표, b − a가 진행 방향 — 같으면 한쪽 규칙을 끈다), scale = 가까움 척도(rideNearScale),
+    /// clearance = 차체 여유(rideCartClearance), lane = 빈 광차 진행 레일 점(실은 광차는 빈 목록), laneHalfWidth = 진행 띠 반폭.
+    /// </summary>
+    public static DungeonSpawnWeights Focus(Vector2 a, Vector2 b, float scale, float clearance, IReadOnlyList<Vector2> lane, float laneHalfWidth,
+        IReadOnlyList<Vector2> guardPoints, float guardWeight, float guardRadius)
+    {
+        var weights = new DungeonSpawnWeights(DungeonSpawnPlacement.Focus, 0, default, scale, clearance, laneHalfWidth, guardPoints, guardWeight, guardRadius);
+        weights.SetFocus(a, b, lane);
+        return weights;
+    }
+
+    /// <summary>Spread 또는 Focus.</summary>
+    public DungeonSpawnPlacement Placement { get; }
+    /// <summary>TryPick 가중 오버로드에 넘기는 점 가중(할당 없이 같은 대리자).</summary>
+    public Func<Vector2, float> Weight => weight;
+    /// <summary>Focus 한쪽 무리(D75): +1 진행 방향 앞쪽, −1 뒤쪽, 0 쪽 규칙 없음(Spread·방향 없음·Prepare 전).</summary>
+    public int Side { get; private set; }
+    /// <summary>Prepare가 잰 앞·뒤 반평면의 후보 가중 합(검사용).</summary>
+    public double FrontWeight { get; private set; }
+    public double RearWeight { get; private set; }
+    /// <summary>고른 쪽에서 자리를 찾지 못해 반대쪽으로 보충한 수(D75 — 생성 직전 다시 고르기 포함, 회귀가 읽는다).</summary>
+    public int Supplements { get; private set; }
+    /// <summary>Focus 차체 선분·진행 방향·진행 레일 점(맵 좌표, 검사용).</summary>
+    public Vector2 FocusA => a;
+    public Vector2 FocusB => b;
+    public Vector2 Forward => forward;
+    public IReadOnlyList<Vector2> FocusLane => lane;
+    /// <summary>Spread 띠 수와 띠별로 놓인 적 수(검사용).</summary>
+    public int BandCount => bandCount;
+    public int PlacedInBand(int band) => band >= 0 && band < bandCount ? bandCounts[band] : 0;
+    /// <summary>Spread 잔해 우선(D80)이 켜졌는지(Spread·띠 있음·잔해 기준점 있음·가중 &gt; 0·반경 &gt; 0).</summary>
+    public bool GuardFirst => guardFirst;
+    /// <summary>Prepare가 잰 띠의 잔해 가중 질량(GuardMassFloor 미만은 0, 잔해 우선이 꺼져 있으면 0 — 검사용).</summary>
+    public float BandMass(int band) => guardFirst && band >= 0 && band < bandCount ? bandMass[band] : 0f;
+    /// <summary>마지막 고르기의 Spread 목표 띠(첫 고르기 전·띠 없음이면 −1 — 검사용).</summary>
+    public int TargetBand => targetBand;
+    /// <summary>
+    /// Spread 잔해 우선(D80): 열린 띠에 들어갈 자리가 없어 닫기를 풀고 다시 고른 뒤 자리를 찾은 수(검사용). 이때만 띠 상한을 넘을 수 있다
+    /// (열린 띠의 후보는 모두 가중 &gt; 0이라, 다시 고른 자리는 늘 닫힌 띠다).
+    /// </summary>
+    public int GuardReopens { get; private set; }
+    /// <summary>Spread 잔해 우선(D80): 열린 띠가 없어(묶음 수가 상한 여유보다 클 때) 기본 규칙으로 고른 수(검사용).</summary>
+    public int GuardFallbacks { get; private set; }
+
+    /// <summary>놓인 적이 모두 total마리일 때 띠 하나의 상한(A4): ceil(total / 띠 수) + 1(띠가 없으면 제한 없음).</summary>
+    public int BandCap(int total) => bandCount > 0 ? (Mathf.Max(0, total) + bandCount - 1) / bandCount + 1 : int.MaxValue;
+
+    /// <summary>x가 든 Spread 띠 번호(띠가 없으면 −1).</summary>
+    public int BandOf(float x)
+    {
+        if (bandCount <= 0 || bandWidth <= 0f) return -1;
+        return Mathf.Clamp(Mathf.FloorToInt((x - bandX0) / bandWidth), 0, bandCount - 1);
+    }
+
+    /// <summary>
+    /// Focus 차체 선분·진행 레일을 바꾼다(생성 직전 다시 고르기 때 지금 광차 자리). 고른 쪽은 월드 방향으로 유지한다
+    /// (광차가 방향을 바꿔 진행 방향이 반대가 되면 Side 부호를 뒤집어 이미 나온 무리와 같은 쪽에 둔다).
+    /// </summary>
+    public void SetFocus(Vector2 rear, Vector2 front, IReadOnlyList<Vector2> lanePoints)
+    {
+        var previous = forward;
+        a = rear;
+        b = front;
+        center = (a + b) * .5f;
+        var d = b - a;
+        forward = d.sqrMagnitude > 1e-8f ? d.normalized : Vector2.zero;
+        if (Side != 0 && previous != Vector2.zero && forward != Vector2.zero && Vector2.Dot(previous, forward) < 0f) Side = -Side;
+        lane.Clear();
+        if (lanePoints != null) lane.AddRange(lanePoints);
+        if (lane.Count == 0) { laneBounds = default; return; }
+        float xMin = float.MaxValue, yMin = float.MaxValue, xMax = float.MinValue, yMax = float.MinValue;
+        foreach (var p in lane)
+        {
+            xMin = Mathf.Min(xMin, p.x); yMin = Mathf.Min(yMin, p.y);
+            xMax = Mathf.Max(xMax, p.x); yMax = Mathf.Max(yMax, p.y);
+        }
+        laneBounds = Rect.MinMaxRect(xMin - laneHalf, yMin - laneHalf, xMax + laneHalf, yMax + CartColumnHeight + laneHalf);
+    }
+
+    /// <summary>
+    /// 첫 고르기 전에 한 번(맵의 Player 거리를 정한 뒤): Spread는 띠 순서를 rng로 섞고, Focus는 앞·뒤 반평면 중 후보 가중 합이 큰 쪽을 고른다(같으면 앞, D75).
+    /// 가중 합은 Player 거리 밖의 모든 후보(지상·공중·레일 받침)를 발 기준(크기 0 몸)으로 잰다.
+    /// Spread 잔해 우선(D80)이 켜져 있으면 같은 후보로 띠별 잔해 가중 질량도 잰다(난수를 쓰지 않는다).
+    /// </summary>
+    public void Prepare(DungeonSpawnPointMap map, System.Random rng)
+    {
+        if (Placement == DungeonSpawnPlacement.Spread)
+        {
+            if (rng != null)
+                for (int i = bandOrder.Length - 1; i > 0; i--)
+                {
+                    int j = rng.Next(i + 1);
+                    (bandOrder[i], bandOrder[j]) = (bandOrder[j], bandOrder[i]);
+                }
+            if (guardFirst) MeasureBandMass(map);
+            return;
+        }
+        Side = 0;
+        FrontWeight = RearWeight = 0d;
+        if (Placement != DungeonSpawnPlacement.Focus || map == null || forward == Vector2.zero) return;
+        bodySize = Vector2.zero;
+        Vector2 player = map.PlayerFeet + new Vector2(0f, DungeonSpawnPointMap.PlayerBodyLift);
+        float clear = map.PlayerClearance, clearSq = clear * clear;
+        double front = 0d, rear = 0d;
+        void Add(in DungeonSpawnCandidate c)
+        {
+            if (c.weight <= 0f) return;
+            if (clear > 0f && (c.feet - player).sqrMagnitude < clearSq) return;
+            float w = c.weight * Evaluate(c.feet);
+            if (!(w > 0f)) return;
+            if (Vector2.Dot(c.feet - center, forward) >= 0f) front += w;
+            else rear += w;
+        }
+        var all = map.Candidates;
+        for (int i = 0; i < all.Count; i++) Add(all[i]);
+        var rails = map.RailCandidates;
+        for (int i = 0; i < rails.Count; i++) Add(rails[i]);
+        FrontWeight = front;
+        RearWeight = rear;
+        Side = front >= rear ? 1 : -1;
+    }
+
+    /// <summary>
+    /// body 하나를 고른다(map.TryPick 가중 오버로드). Spread는 목표 띠를 정하고, Focus는 고른 쪽에서 먼저 찾은 뒤 없으면 반대쪽으로 보충한다(Supplements +1).
+    /// 고른 자리는 부르는 쪽이 Placed로 알린다(Spread 띠 수). 한 마리를 놓는 고르기로 본다(count 1).
+    /// </summary>
+    public bool TryPick(DungeonSpawnPointMap map, DungeonSpawnBody body, System.Random rng, IReadOnlyList<Rect> occupied, out Vector2 feet)
+        => TryPick(map, body, rng, occupied, 1, out feet);
+
+    /// <summary>
+    /// count = 이 고르기로 놓을 수(묶음이면 묶음 수 — 뒤이어 Placed(feet, count)로 알릴 값). Spread 잔해 우선(D80)의 띠 상한에만 쓰고,
+    /// 잔해 우선이 꺼져 있으면 쓰지 않는다(기존 오버로드와 결과·난수 소비가 같다).
+    /// </summary>
+    public bool TryPick(DungeonSpawnPointMap map, DungeonSpawnBody body, System.Random rng, IReadOnlyList<Rect> occupied, int count, out Vector2 feet)
+    {
+        feet = default;
+        if (map == null) return false;
+        bodySize = body.size;
+        if (guardFirst)
+        {
+            if (GuardTarget(count))
+            {
+                // D80: 열린 띠(상한 미만)에서 먼저 고르고, 열린 띠에 들어갈 자리가 하나도 없을 때만 닫기를 풀고 한 번 더 고른다
+                // (띠 안 1·밖 .05 — 자리 가용성은 기본 규칙과 같다. 이 경우만 상한을 넘을 수 있어 GuardReopens로 센다).
+                bool found = map.TryPick(body, rng, occupied, weight, out feet);
+                shutting = false;
+                if (found) return true;
+                if (!map.TryPick(body, rng, occupied, weight, out feet)) return false;
+                GuardReopens++;
+                return true;
+            }
+            GuardFallbacks++;
+        }
+        if (bandCount > 0)
+        {
+            int best = bandOrder[0];
+            for (int k = 1; k < bandOrder.Length; k++)
+                if (bandCounts[bandOrder[k]] < bandCounts[best]) best = bandOrder[k];
+            targetBand = best;
+        }
+        if (map.TryPick(body, rng, occupied, weight, out feet)) return true;
+        if (Side == 0) return false;
+        Side = -Side;
+        bool ok = map.TryPick(body, rng, occupied, weight, out feet);
+        Side = -Side;
+        if (ok) Supplements++;
+        return ok;
+    }
+
+    /// <summary>고른 자리에 count마리를 놓았다(Spread 띠 수).</summary>
+    public void Placed(Vector2 feet, int count)
+    {
+        int band = BandOf(feet.x);
+        if (band >= 0) bandCounts[band] += Mathf.Max(1, count);
+    }
+
+    // D80 목표 띠: 이번에 count마리를 더하면 k = 놓인 수 + count. 띠 수 + count ≤ BandCap(k)인 띠만 연다(나머지는 닫아 밖 가중도 0).
+    // 연 띠 중 잔해 가중 질량이 큰 띠 → 같으면 놓인 수가 적은 띠 → 같으면 시드로 섞은 순서 앞쪽. 연 띠가 없으면 false(기본 규칙으로 고른다).
+    // BandCap은 k에 대해 줄지 않으므로, 매 고르기에서 닫힌 띠에 놓지 않으면 마지막 수 n에서도 모든 띠 ≤ ceil(n / 띠 수) + 1이다.
+    private bool GuardTarget(int count)
+    {
+        shutting = false;
+        if (bandCount <= 0) return false;
+        int adding = Mathf.Max(1, count), placed = 0;
+        for (int i = 0; i < bandCount; i++) placed += bandCounts[i];
+        int cap = BandCap(placed + adding);
+        int best = -1;
+        for (int k = 0; k < bandOrder.Length; k++)
+        {
+            int band = bandOrder[k];
+            bool open = bandCounts[band] + adding <= cap;
+            bandShut[band] = !open;
+            if (!open) continue;
+            if (best < 0 || bandMass[band] > bandMass[best] || (bandMass[band] == bandMass[best] && bandCounts[band] < bandCounts[best])) best = band;
+        }
+        if (best < 0) return false;
+        targetBand = best;
+        shutting = true;
+        return true;
+    }
+
+    // D80 띠 질량: Player 거리 밖의 모든 후보(지상·공중·레일 받침, 발 기준)에 대해 후보 가중 × (잔해 가중 − 1)을 그 발이 든 띠에 더한다.
+    // GuardMassFloor 미만은 0(잔해에서 먼 띠의 가우스 꼬리는 '질량 0'으로 본다). Prepare와 같은 후보·Player 기준, 난수 없음.
+    private void MeasureBandMass(DungeonSpawnPointMap map)
+    {
+        Array.Clear(bandMass, 0, bandMass.Length);
+        if (map == null) return;
+        Vector2 player = map.PlayerFeet + new Vector2(0f, DungeonSpawnPointMap.PlayerBodyLift);
+        float clear = map.PlayerClearance, clearSq = clear * clear;
+        var sums = new double[bandCount];
+        void Add(in DungeonSpawnCandidate c)
+        {
+            if (c.weight <= 0f) return;
+            if (clear > 0f && (c.feet - player).sqrMagnitude < clearSq) return;
+            float extra = GuardFactor(c.feet) - 1f;
+            if (!(extra > 0f)) return;
+            sums[BandOf(c.feet.x)] += (double)c.weight * extra;
+        }
+        var all = map.Candidates;
+        for (int i = 0; i < all.Count; i++) Add(all[i]);
+        var rails = map.RailCandidates;
+        for (int i = 0; i < rails.Count; i++) Add(rails[i]);
+        for (int band = 0; band < bandCount; band++) bandMass[band] = sums[band] >= GuardMassFloor ? (float)sums[band] : 0f;
+    }
+
+    /// <summary>알림 문구(구성 notes).</summary>
+    public string Describe()
+    {
+        string guard = guards.Count > 0 && guardWeight > 0f && guardRadius > 0f ? $" · 잔해 가중 출입구 {guards.Count}곳(1 + {guardWeight:0.##}·exp(−(d/{guardRadius:0.#})²))" : " · 잔해 가중 없음";
+        if (Placement == DungeonSpawnPlacement.Spread)
+        {
+            if (bandCount <= 0) return "흩어 배치(띠 없음)" + guard;
+            var counts = new string[bandCount];
+            for (int i = 0; i < bandCount; i++) counts[i] = bandCounts[i].ToString();
+            string first = "";
+            if (guardFirst)
+            {
+                var masses = new string[bandCount];
+                for (int i = 0; i < bandCount; i++) masses[i] = bandMass[i].ToString("0.#");
+                first = $" · 잔해 우선 띠(질량 {string.Join("/", masses)}, 띠 상한 ceil(n/{bandCount})+1, 닫기 풀고 다시 고름 {GuardReopens}, 연 띠 없어 기본 규칙 {GuardFallbacks})";
+            }
+            return $"흩어 배치: 띠 {bandCount}개(순서 {string.Join(",", bandOrder)} · 띠별 {string.Join("/", counts)}마리)" + guard + first;
+        }
+        string side = Side > 0 ? "앞쪽" : Side < 0 ? "뒤쪽" : "쪽 규칙 없음";
+        return $"광차 근처: 차체 ({a.x:0.#},{a.y:0.#})–({b.x:0.#},{b.y:0.#}) · exp(−d/{scale:0.#}) · 차체 여유 {clearance:0.#} · 진행 띠 {lane.Count}점 ±{laneHalf:0.#}"
+            + $" · 한쪽 무리 {side}(가중 합 앞 {FrontWeight:0.#}/뒤 {RearWeight:0.#}) · 반대쪽 보충 {Supplements}" + guard;
+    }
+
+    // ── 가중 ──
+
+    private float Evaluate(Vector2 feet)
+    {
+        float w = 1f;
+        if (Placement == DungeonSpawnPlacement.Spread)
+        {
+            if (targetBand >= 0)
+            {
+                int band = BandOf(feet.x);
+                if (band != targetBand)
+                {
+                    // D80: 잔해 우선 고르기 중에는 상한에 닿은 띠에 밖 가중도 주지 않는다(꺼져 있으면 shutting은 늘 거짓 — 기본 규칙 그대로).
+                    if (shutting && bandShut[band]) return 0f;
+                    w = SpreadOutside;
+                }
+            }
+        }
+        else if (Placement == DungeonSpawnPlacement.Focus)
+        {
+            if (Side != 0 && Vector2.Dot(feet - center, forward) * Side < 0f) return 0f;
+            var rect = new Rect(feet.x - bodySize.x * .5f, feet.y, bodySize.x, bodySize.y);
+            if (clearance > 0f && ColumnWithin(rect, a, b, clearance)) return 0f;
+            if (laneHalf > 0f && lane.Count > 0 && LaneWithin(rect)) return 0f;
+            float d = Mathf.Sqrt(SqrPointSegment(feet, a, b));
+            w = scale > 0f ? Mathf.Exp(-d / scale) : 1f;
+        }
+        return w * GuardFactor(feet);
+    }
+
+    private float GuardFactor(Vector2 feet)
+    {
+        if (guards.Count == 0 || guardWeight <= 0f || guardRadius <= 0f) return 1f;
+        float best = float.MaxValue;
+        for (int i = 0; i < guards.Count; i++) best = Mathf.Min(best, (feet - guards[i]).sqrMagnitude);
+        return 1f + guardWeight * Mathf.Exp(-best / (guardRadius * guardRadius));
+    }
+
+    // 몸 사각형이 빈 광차 진행 레일 기둥(점 사이 구간마다)에서 laneHalf 안인지.
+    private bool LaneWithin(Rect rect)
+    {
+        if (!laneBounds.Overlaps(rect)) return false;
+        if (lane.Count == 1) return ColumnWithin(rect, lane[0], lane[0], laneHalf);
+        for (int i = 1; i < lane.Count; i++)
+            if (ColumnWithin(rect, lane[i - 1], lane[i], laneHalf)) return true;
+        return false;
+    }
+
+    // 몸 사각형과 기둥(선분 p–q를 위로 CartColumnHeight만큼 쓴 평행사변형) 사이 거리가 threshold보다 작은지(겹치면 0).
+    private bool ColumnWithin(Rect rect, Vector2 p, Vector2 q, float threshold)
+    {
+        float xMin = Mathf.Min(p.x, q.x), xMax = Mathf.Max(p.x, q.x);
+        float yMin = Mathf.Min(p.y, q.y), yMax = Mathf.Max(p.y, q.y) + CartColumnHeight;
+        float dx = Mathf.Max(Mathf.Max(xMin - rect.xMax, 0f), rect.xMin - xMax);
+        float dy = Mathf.Max(Mathf.Max(yMin - rect.yMax, 0f), rect.yMin - yMax);
+        float limit = threshold * threshold;
+        if (dx * dx + dy * dy >= limit) return false;   // 외접 상자 거리는 실제 거리의 하한
+        polyA[0] = new Vector2(rect.xMin, rect.yMin);
+        polyA[1] = new Vector2(rect.xMax, rect.yMin);
+        polyA[2] = new Vector2(rect.xMax, rect.yMax);
+        polyA[3] = new Vector2(rect.xMin, rect.yMax);
+        var up = new Vector2(0f, CartColumnHeight);
+        polyB[0] = p;
+        polyB[1] = q;
+        polyB[2] = q + up;
+        polyB[3] = p + up;
+        return SqrConvexDistance(polyA, polyB) < limit;
+    }
+
+    // 두 볼록 사각형 사이 거리의 제곱(겹치면 0). 분리축(x·y축 + 두 도형의 변 법선)으로 겹침을 보고, 아니면 꼭짓점–변 거리의 최솟값.
+    private static float SqrConvexDistance(Vector2[] p, Vector2[] q)
+    {
+        if (!Separated(p, q, Vector2.right) && !Separated(p, q, Vector2.up) && !SeparatedByEdges(p, q, p) && !SeparatedByEdges(p, q, q)) return 0f;
+        float best = float.MaxValue;
+        for (int i = 0; i < p.Length; i++)
+            for (int j = 0; j < q.Length; j++) best = Mathf.Min(best, SqrPointSegment(p[i], q[j], q[(j + 1) % q.Length]));
+        for (int i = 0; i < q.Length; i++)
+            for (int j = 0; j < p.Length; j++) best = Mathf.Min(best, SqrPointSegment(q[i], p[j], p[(j + 1) % p.Length]));
+        return best;
+    }
+
+    private static bool SeparatedByEdges(Vector2[] p, Vector2[] q, Vector2[] edges)
+    {
+        for (int i = 0; i < edges.Length; i++)
+        {
+            var e = edges[(i + 1) % edges.Length] - edges[i];
+            var axis = new Vector2(-e.y, e.x);
+            if (axis.sqrMagnitude < 1e-12f) continue;
+            if (Separated(p, q, axis)) return true;
+        }
+        return false;
+    }
+
+    private static bool Separated(Vector2[] p, Vector2[] q, Vector2 axis)
+    {
+        float pMin = float.MaxValue, pMax = float.MinValue, qMin = float.MaxValue, qMax = float.MinValue;
+        for (int i = 0; i < p.Length; i++) { float v = Vector2.Dot(p[i], axis); pMin = Mathf.Min(pMin, v); pMax = Mathf.Max(pMax, v); }
+        for (int i = 0; i < q.Length; i++) { float v = Vector2.Dot(q[i], axis); qMin = Mathf.Min(qMin, v); qMax = Mathf.Max(qMax, v); }
+        return pMax < qMin || qMax < pMin;
+    }
+
+    private static float SqrPointSegment(Vector2 point, Vector2 s0, Vector2 s1)
+    {
+        var d = s1 - s0;
+        float len = d.sqrMagnitude;
+        float t = len > 1e-12f ? Mathf.Clamp01(Vector2.Dot(point - s0, d) / len) : 0f;
+        return (point - (s0 + d * t)).sqrMagnitude;
     }
 }

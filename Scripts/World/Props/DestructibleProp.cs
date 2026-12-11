@@ -390,12 +390,18 @@ public static class DungeonPropHitLog
     }
 
     public static void Record(DestructibleProp prop, WeaponBaseSO.DamageInfo info, Vector3 point)
+        => Record(prop != null ? prop.Hurtbox : null, info, point);
+
+    /// <summary>
+    /// hurtbox로 기록하는 판(폐광 3차 G5a — DestructibleProp이 아닌 Prop 표적, 출입구 잔해 MineDoorRubble). hurtbox는 비어도 된다(맞은 점을 그대로 쓴다).
+    /// </summary>
+    public static void Record(Collider2D hurtbox, WeaponBaseSO.DamageInfo info, Vector3 point)
     {
         // 무기 출처가 없는 피해(화상 틱·Prop 폭발·증기 배출구)는 보상 호출이 따르지 않는다 — 남기면 같은 프레임의 다른 적 보상을 먹는다.
         if (info.sourceWeapon == null) return;
         int frame = Time.frameCount;
         Prune(frame);
-        var box = prop != null ? prop.Hurtbox : null;
+        var box = hurtbox;
         bool hasEdge = box != null && box.enabled && box.gameObject.activeInHierarchy;
         entries.Add(new Entry
         {

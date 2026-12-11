@@ -160,7 +160,8 @@ public static class DungeonTemplateMeta
     public static List<DungeonRoomTemplateSO> ObjectiveCandidates(DungeonWaveSettings settings, DungeonObjectiveSO objective)
     {
         var result = new List<DungeonRoomTemplateSO>();
-        bool allowRest = !(objective is LeverObjectiveSO lever) || lever.allowRestRooms;
+        // 폐광 3차 루프 목표는 자기 '휴식 방 허용'(상속 allowRestRooms)을 따른다. 그 밖의 목표는 기존 그대로(레버만 설정을 본다).
+        bool allowRest = objective is MineHaulObjectiveSO haul ? haul.allowRestRooms : !(objective is LeverObjectiveSO lever) || lever.allowRestRooms;
         foreach (var entry in settings?.templates ?? Array.Empty<DungeonTemplateEntry>())
         {
             var t = entry?.template;
@@ -176,8 +177,12 @@ public static class DungeonTemplateMeta
         if (settings == null || objective == null) return null;
         if (objective.TracksRoomClears) return "전투가 있는 방을 모두 제압하면 목표가 완료됩니다.";
         int normal = (settings.templates ?? Array.Empty<DungeonTemplateEntry>()).Where(e => e?.template != null && e.weight > 0f && e.template.role != DungeonRoomRole.Boss).Select(e => e.template).Distinct().Count();
-        return $"목표 자리 표식이 있는 전투 템플릿 {ObjectiveCandidates(settings, objective).Count}/{normal}종" + (objective is LeverObjectiveSO lever ? $" · 레버 {lever.count}개(방당 1개)" : "");
+        return $"목표 자리 표식이 있는 전투 템플릿 {ObjectiveCandidates(settings, objective).Count}/{normal}종" + (objective is LeverObjectiveSO lever ? $" · 레버 {lever.count}개(방당 1개)" : "")
+            + (objective is MineHaulObjectiveSO haul ? HaulCandidateSuffix(haul) : "");
     }
+    // 폐광 3차 루프 목표 설정 요약(배치 규칙 — 생성 결과 문구는 DungeonPreviewStats.ObjectiveLine).
+    private static string HaulCandidateSuffix(MineHaulObjectiveSO haul)
+        => $" · 소환 {haul.SummonCount} · 경유지 1(시작 거리 ≥ {haul.waypointMinRatio:P0} × 최대) · 소환 외곽 ≥ {haul.summonEdgeMin:0.##} · 노선 선택 {(haul.requireRouteChoice ? "필수" : "선택")} · 잔해 체력 {haul.rubbleHealth:0}";
     /// <summary>
     /// 목표 설정 검사(클리어 조건이 '목표 완료'일 때). 목표 SO 비어 있음, 실물 Prefab 없음·목표 실물 계약(IDungeonObjectivePoint) 없음,
     /// 자리 표식 있는 전투 템플릿 없음, 전투 방 최대 수 &lt; 레버 수, 같은 템플릿 최대 수 합 &lt; 레버 수.
@@ -192,11 +197,15 @@ public static class DungeonTemplateMeta
         if (!objective.TracksRoomClears)
         {
             var lever = objective as LeverObjectiveSO;
-            int needed = lever != null ? Mathf.Max(1, lever.count) : 1;
+            var haul = objective as MineHaulObjectiveSO;
+            // 폐광 3차 루프: 소환 count곳 + 경유지 1곳이 모두 다른 방에 선다(방당 1곳).
+            int needed = lever != null ? Mathf.Max(1, lever.count) : haul != null ? haul.SummonCount + 1 : 1;
+            string neededText = haul != null ? $"소환·경유지 {needed}곳" : $"레버 {needed}개";
             GameObject prefab = null;
             try { prefab = objective.PrefabFor(0); } catch (Exception) { /* 파생 SO가 Edit Mode에서 실패해도 아래 경고로 알린다. */ }
-            if (prefab == null) Error($"{objective.name}: 목표 실물 Prefab이 비어 실행 때 세울 것이 없습니다" + (lever != null ? "(레버 Prefab)." : "."));
+            if (prefab == null) Error($"{objective.name}: 목표 실물 Prefab이 비어 실행 때 세울 것이 없습니다" + (lever != null ? "(레버 Prefab)." : haul != null ? "(소환 도크 dockPrefab)." : "."));
             else if (prefab.GetComponent<IDungeonObjectivePoint>() == null) Warn($"{objective.name}: 실물 Prefab {prefab.name}에 목표 실물 컴포넌트(IDungeonObjectivePoint)가 없어 완료를 알릴 수 없습니다.");
+            if (haul != null) HaulPrefabIssues(haul, prefab, Error, Warn);
             var candidates = ObjectiveCandidates(settings, objective);
             if (candidates.Count == 0)
                 Error("목표 자리 표식이 있는 전투 방 템플릿(" + (settings.UsesDynamicEncounters ? "동적 구성 전투 방" : "적 구성 있음") + " · 보스 방 아님"
@@ -204,13 +213,13 @@ public static class DungeonTemplateMeta
             int maxRooms = Mathf.Max(settings.minRooms, settings.maxRooms);
             if (maxRooms < needed)
             {
-                string message = $"전투 방 최대 {maxRooms}개가 레버 {needed}개보다 적습니다. 레버는 방당 1개라 다 놓지 못합니다";
-                if (lever != null && lever.allowAppendedNodes) Warn(message + "(덧붙인 텔레포트 끝점 방이 있어야만 채워집니다).");
+                string message = $"전투 방 최대 {maxRooms}개가 {neededText}보다 적습니다. " + (haul != null ? "소환·경유지는 방당 1곳이라 다 놓지 못합니다" : "레버는 방당 1개라 다 놓지 못합니다");
+                if ((lever != null && lever.allowAppendedNodes) || (haul != null && haul.allowAppendedNodes)) Warn(message + "(덧붙인 텔레포트 끝점 방이 있어야만 채워집니다).");
                 else Error(message + ".");
             }
             int capacity = candidates.Sum(t => t.maxPerFloor > 0 ? t.maxPerFloor : Mathf.Max(1, settings.sameTemplateLimit));
             if (candidates.Count > 0 && capacity < needed)
-                Warn($"자리 표식 있는 전투 템플릿 {candidates.Count}종의 던전당 최대 수 합이 {capacity}로 레버 {needed}개보다 적습니다. 생성이 자주 실패할 수 있습니다.");
+                Warn($"자리 표식 있는 전투 템플릿 {candidates.Count}종의 던전당 최대 수 합이 {capacity}로 {neededText}보다 적습니다. 생성이 자주 실패할 수 있습니다.");
         }
         // 4차: 시작 방 출구(마무리 방식 ExitInStartRoom) — 출구 문 Prefab·출구 문 계약(IDungeonExitPoint)·출구 자리 표식이 있는 시작 후보.
         if (objective.finish == DungeonObjectiveFinish.ExitInStartRoom)
@@ -226,6 +235,17 @@ public static class DungeonTemplateMeta
                 Warn("시작 방 후보 중 출구 자리 표식이 없는 템플릿(" + string.Join(", ", starts.Where(t => ExitSlots(t).Count == 0).Select(t => t.name)) + ")은 시작 방으로 고르지 않습니다(생성 규칙 v4-2).");
         }
         return issues;
+    }
+    // 폐광 3차 루프 목표 Prefab 검사: 경유지 호퍼(hopperPrefab)가 없으면 오류, 역할이 맞지 않으면 경고(소환 도크 = 차고 도크, 경유지 = 적재 호퍼).
+    private static void HaulPrefabIssues(MineHaulObjectiveSO haul, GameObject summon, Action<string> error, Action<string> warn)
+    {
+        if (summon != null && summon.TryGetComponent(out PropMineCartDock summonDock) && summonDock.IsHopper)
+            warn($"{haul.name}: 소환 도크 Prefab {summon.name}이 적재 호퍼 역할입니다. 소환 도크는 차고 도크 Prefab(실행 중 역할 Summon)이어야 광차를 호출할 수 있습니다.");
+        GameObject hopper = null;
+        try { hopper = haul.PrefabFor(haul.WaypointIndex); } catch (Exception) { /* 아래 오류로 알린다. */ }
+        if (hopper == null) { error($"{haul.name}: 경유지 호퍼 Prefab(hopperPrefab)이 비어 경유지에 세울 것이 없습니다."); return; }
+        if (!hopper.TryGetComponent(out PropMineCartDock hopperDock) || !hopperDock.IsHopper)
+            warn($"{haul.name}: 경유지 Prefab {hopper.name}이 적재 호퍼(PropMineCartDock 역할 Hopper)가 아니어서 화물을 실을 수 없습니다.");
     }
     /// <summary>시작 방 후보: 고정 시작 방 목록이 있으면 그중 쓸 수 있는 것, 없으면 일반 후보 중 시작 방 조건(CanStart)을 채우는 템플릿.</summary>
     public static List<DungeonRoomTemplateSO> StartCandidates(DungeonWaveSettings settings)

@@ -15,7 +15,7 @@ using UnityEngine;
 
 public enum DungeonPropKind
 {
-    /// <summary>장식. Collider 없음(탄·레이저를 막지 않는다).</summary>
+    /// <summary>장식. Collider 없음(탄·레이저를 막지 않는다) — 폐광 레일만 예외로 OneWay 걷는 면(Surface/Edge, TransparentPlatform)이 있다.</summary>
     Decoration = 0,
     /// <summary>발판. 고체(Platform 레이어) 또는 OneWay(TransparentPlatform + OneWayPlatform).</summary>
     Platform = 1,

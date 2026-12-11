@@ -282,7 +282,8 @@ public sealed partial class DungeonManager
             hallStage.SetDoorStates(DoorStateFor, true, true);
             return;
         }
-        stage.Enter(room, state, true, roomPoint, DoorStateFor, floor.objective, ExitPrefabFor(room), ArrivalPrefabFor(room));
+        // 폐광 3차 G5a: 함정이 늘 작동하는 층이면 클리어한 방도 함정을 작동 자세로 세운다(HazardsAlwaysOn).
+        stage.Enter(room, state, true, roomPoint, DoorStateFor, floor.objective, ExitPrefabFor(room), ArrivalPrefabFor(room), HazardsAlwaysOn);
     }
 
     // ── IDungeonSiegeHost ──

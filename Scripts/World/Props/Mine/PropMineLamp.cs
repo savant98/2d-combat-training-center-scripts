@@ -31,6 +31,8 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
     [SerializeField, Tooltip("꺼져 있을 때 깜박이는 붉은 대기 점.")] private Renderer[] standby = Array.Empty<Renderer>();
     [SerializeField, Tooltip("켜지면 밝아지는 흰 발광 외곽(등갓·스위치 상자).")] private Renderer[] trim = Array.Empty<Renderer>();
     [SerializeField] private FacilityInteractPoint interactPoint;
+    [SerializeField, Tooltip("최종 아트 몸체·발광 그림(0 꺼짐 · 1 켜짐 — 통째로 교체, 폐광 3차 B4). 발광 그림은 trim에 넣어 늘 최대 밝기. 비면 자리 표시 외형.")]
+    private MineArtSprite[] stateArt = Array.Empty<MineArtSprite>();
 
     [Header("효과(기존 효과음 재사용)")]
     [SerializeField, Tooltip("스위치를 올리는 순간(흔들림 없이 소리만).")] private FeedbackDataSO switchFeedback;
@@ -214,7 +216,8 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
         glassLights.Set(Mathf.Lerp(.12f, 1f, level));
         beamLights.Set(level * .85f);
         standbyLights.Set(0f);
-        trimLights.Set(Mathf.Lerp(.45f, 1f, level));
+        trimLights.Set(FinalArt ? 1f : Mathf.Lerp(.45f, 1f, level));
+        SetStateArt(level);
     }
 
     // level 1 = 켜짐(유리·원뿔·외곽 최대, 대기 점 끔), 0 = 꺼짐(유리 흐림·원뿔 끔·외곽 흐림·대기 점 깜박임은 Update가).
@@ -223,6 +226,16 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
         glassLights.Set(Mathf.Lerp(.12f, 1f, level));
         beamLights.Set(level);
         standbyLights.Set(standbyOn ? 1f : 0f);
-        trimLights.Set(Mathf.Lerp(.45f, 1f, level));
+        trimLights.Set(FinalArt ? 1f : Mathf.Lerp(.45f, 1f, level));
+        SetStateArt(level);
+    }
+
+    // 최종 아트(B4): 꺼짐·켜짐 그림을 통째로 바꾼다(켜질 때 깜박임 단계도 그림 교체로 보인다). 붉은 대기 점은 꺼짐 그림에 들어 있다.
+    private bool FinalArt => stateArt.Length > 0;
+
+    private void SetStateArt(float level)
+    {
+        int state = level >= .5f ? 1 : 0;
+        for (int i = 0; i < stateArt.Length; i++) if (stateArt[i] != null) stateArt[i].State = state;
     }
 }

@@ -8,8 +8,10 @@ using UnityEngine;
 /// 단계가 바뀐 순간 ThreatChanged(이전, 새)를 올린다 — 단계 상승은 ROOM CLEAR 직후이고, 적 구성에는 다음 방부터 적용된다
 /// (방에 들어오는 순간 그때의 단계로 구성을 짜므로). 무엇을 셀지(시작 방·적 없는 방·순찰 처치 제외)는 부르는 쪽이 정한다.
 /// IDungeonThreatSource를 직접 구현하므로 DungeonManager는 위임만 하면 된다.
+/// 폐광 3차 G5c(D22·D23): 측정 방식(Measure)이 HaulProgress면 방 클리어 수 대신 운송 진행 점수(RecordProgress — 적재·하역 키마다 1점)로 단계를 정한다.
+/// ClearedRooms는 '측정 수'(Points)로 그대로 노출한다(기존 UI·연구소 SiegeFirstClears 호환 — RoomClears 측정이면 기존 값과 같다).
 /// </summary>
-public sealed class DungeonThreatTracker : IDungeonThreatSource
+public sealed class DungeonThreatTracker : IDungeonThreatSource, IDungeonThreatMeasureSource
 {
     /// <summary>기본 문턱(첫 클리어 방 수).</summary>
     public static readonly int[] DefaultThresholds = { 0, 2, 4, 6, 8 };
@@ -21,6 +23,9 @@ public sealed class DungeonThreatTracker : IDungeonThreatSource
     private readonly float[] multipliers = new float[LevelCount];
     // 이미 센 방((층, 방 id)). 같은 방을 두 번 세지 않는다.
     private readonly HashSet<long> counted = new HashSet<long>();
+    // 폐광 3차 G5c: 이미 센 운송 진행 키("{층}:{키}" — 'load:{i}'·'drop:{i}'). 같은 키를 두 번 세지 않는다.
+    private readonly HashSet<string> progressKeys = new HashSet<string>();
+    private int roomClears, progressPoints;
 
     public DungeonThreatTracker() : this(null, null) { }
 
@@ -37,7 +42,15 @@ public sealed class DungeonThreatTracker : IDungeonThreatSource
     /// <summary>이 던전(훈련)이 실시간 난이도를 쓰는지. DungeonManager가 Dynamic 던전 동안 true로 둔다.</summary>
     public bool HasThreat { get; set; }
     public DungeonThreatLevel ThreatLevel { get; private set; }
-    public int ClearedRooms { get; private set; }
+    /// <summary>단계를 정하는 측정 수(Points와 같다 — 기존 이름 유지). RoomClears 측정이면 첫 클리어 방 수, HaulProgress면 운송 진행 점수.</summary>
+    public int ClearedRooms => Points;
+    /// <summary>폐광 3차 G5c: 무엇으로 단계를 재는지(기본 RoomClears = 기존 동작).</summary>
+    public DungeonThreatMeasure Measure { get; private set; } = DungeonThreatMeasure.RoomClears;
+    /// <summary>지금 측정 방식의 점수(RoomClears → 첫 클리어 방 수, HaulProgress → 운송 진행 점수).</summary>
+    public int Points => Measure == DungeonThreatMeasure.HaulProgress ? progressPoints : roomClears;
+    /// <summary>측정 방식과 상관없이 센 첫 클리어 방 수·운송 진행 점수(검사용).</summary>
+    public int RoomClears => roomClears;
+    public int ProgressPoints => progressPoints;
     /// <summary>다음 단계 문턱(최고 단계면 -1).</summary>
     public int NextLevelAt
     {
@@ -75,6 +88,16 @@ public sealed class DungeonThreatTracker : IDungeonThreatSource
         UpdateLevel();
     }
 
+    /// <summary>
+    /// 문턱·배율과 함께 측정 방식을 바꾼다(폐광 3차 G5c — DungeonManager.BeginFloor가 규칙 SO의 threatMeasure를 넘긴다).
+    /// 2인자 Configure는 측정 방식을 바꾸지 않는다. 지금 점수로 단계를 다시 계산하고, 바뀌면 ThreatChanged.
+    /// </summary>
+    public void Configure(IReadOnlyList<int> newThresholds, IReadOnlyList<float> newMultipliers, DungeonThreatMeasure measure)
+    {
+        Measure = measure;
+        Configure(newThresholds, newMultipliers);
+    }
+
     /// <summary>첫 클리어 방 수로 단계를 계산한다(문턱 이상인 가장 높은 단계, 첫 문턱 미만이면 입문).</summary>
     public static DungeonThreatLevel LevelFor(int clearedRooms, IReadOnlyList<int> levelThresholds)
     {
@@ -93,27 +116,47 @@ public sealed class DungeonThreatTracker : IDungeonThreatSource
     {
         long key = ((long)floor << 32) | (uint)roomId;
         if (!counted.Add(key)) return -1;
-        int order = ClearedRooms;
-        ClearedRooms++;
+        int order = roomClears;
+        roomClears++;
         UpdateLevel();
         return order;
     }
 
+    /// <summary>
+    /// 폐광 3차 G5c(D22): 운송 진행 하나를 센다(key = 'load:{소환 번호}'·'drop:{소환 번호}' — 적재 + 하역 0~6점). (floor, key)가 이미 센 것이면 false(세지 않음).
+    /// 측정 방식이 HaulProgress일 때만 단계가 바뀐다(RoomClears 측정이면 점수만 쌓인다). floor는 Wave 번호.
+    /// </summary>
+    public bool RecordProgress(int floor, string key)
+    {
+        if (string.IsNullOrEmpty(key) || !progressKeys.Add(floor + ":" + key)) return false;
+        progressPoints++;
+        UpdateLevel();
+        return true;
+    }
+
+    /// <summary>운송 진행 키를 이미 셌는지(검사용).</summary>
+    public bool WasProgressRecorded(int floor, string key) => !string.IsNullOrEmpty(key) && progressKeys.Contains(floor + ":" + key);
+
     /// <summary>이 방을 이미 셌는지.</summary>
     public bool WasCounted(int floor, int roomId) => counted.Contains(((long)floor << 32) | (uint)roomId);
 
-    /// <summary>처음(클리어 0, 입문)으로 돌린다 — 재도전·훈련 시작. 단계가 바뀌면 ThreatChanged를 올린다(notify false면 조용히).</summary>
+    /// <summary>
+    /// 처음(클리어 0·진행 0, 입문)으로 돌린다 — 재도전·훈련 시작. 측정 방식도 기본(RoomClears)으로 돌린다(새 실행의 동적 층 Configure가 다시 정한다 —
+    /// 폐광 실행 뒤 동적 층이 없는 실행이 운송 진행 측정을 물려받지 않게). 단계가 바뀌면 ThreatChanged를 올린다(notify false면 조용히).
+    /// </summary>
     public void Reset(bool notify = true)
     {
         counted.Clear();
-        ClearedRooms = 0;
+        progressKeys.Clear();
+        roomClears = progressPoints = 0;
+        Measure = DungeonThreatMeasure.RoomClears;
         UpdateLevel(notify);
     }
 
     private void UpdateLevel(bool notify = true)
     {
         var previous = ThreatLevel;
-        ThreatLevel = LevelFor(ClearedRooms, thresholds);
+        ThreatLevel = LevelFor(Points, thresholds);
         if (ThreatLevel == previous || !notify) return;
         var handler = ThreatChanged;
         if (handler == null) return;

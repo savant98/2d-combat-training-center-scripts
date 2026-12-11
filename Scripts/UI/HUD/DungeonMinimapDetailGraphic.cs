@@ -13,6 +13,8 @@ using UnityEngine.UI;
 /// - 5차(2026-11-25, DESIGN_V5 §1 S9): Marks는 고정 크기 배지형 픽토그램(점프대·출구 램프·이웃 방 정보 점 포함 — 방 목록은 <see cref="SetRooms"/>, 7차 V2: 크레인 2종은 그리지 않음),
 ///   Player는 반대각선 8 + 빛 고리 + 바라보는 쪽 꼬리(+x — 왼쪽은 DungeonMinimap이 localScale.x를 뒤집는다), 새 층 Ping = 1.6초마다 퍼지는 고리
 ///   (Mesh 고정, DungeonMinimap이 localScale·알파만 바꾼다).
+/// - 폐광 3차 G7b: 새 층 MineCart = 지금 방 광차 표식 하나(자기 사각형 가운데 — <see cref="DungeonMapMesh.WriteMineCart"/>). 상태·화물·방향이 바뀔 때만 다시 만들고
+///   DungeonMinimap이 anchoredPosition·알파(터널 대기 55%)만 바꾼다. 대기는 정지 모양으로 그리고 흐림은 알파가 맡는다.
 /// Mesh는 <see cref="DungeonMapMesh"/>가 쓰고, Room·Marks·Pulse의 정점은 이 RectTransform 사각형 안으로 잘린다.
 /// </summary>
 [RequireComponent(typeof(CanvasRenderer))]
@@ -27,6 +29,8 @@ public sealed class DungeonMinimapDetailGraphic : MaskableGraphic
         Guide = 4,
         /// <summary>5차: Player 핑 고리(자기 사각형 가운데, 반경 = 짧은 변 × pingRadius).</summary>
         Ping = 5,
+        /// <summary>폐광 3차 G7b: 광차 표식 하나(자기 사각형 가운데).</summary>
+        MineCart = 6,
     }
 
     [SerializeField] private Part part = Part.Room;
@@ -51,6 +55,10 @@ public sealed class DungeonMinimapDetailGraphic : MaskableGraphic
     private int guideSocket = -1;
     private bool exitHere;
     private DungeonMapMesh.ExitGuideStats lastGuide;
+    // 폐광 3차 G7b 광차 층(대기는 정지 모양 — 흐림은 DungeonMinimap이 알파로)
+    private DungeonMineMapCartState mineState;
+    private bool mineCargo, mineSet;
+    private int mineFacing = 1, mineBuilds;
 
     public Part DrawPart
     {
@@ -76,6 +84,25 @@ public sealed class DungeonMinimapDetailGraphic : MaskableGraphic
     public DungeonMapMesh.ExitGuideStats LastGuide => lastGuide;
     /// <summary>Guide 층에 그릴 것이 있는지.</summary>
     public bool HasGuide => hasRoom && (guideSocket >= 0 || exitHere);
+    /// <summary>폐광 3차 MineCart 층: 그리는 상태·화물·방향·SetMineCart로 다시 만들게 한 횟수(검증용 — '바뀔 때만 다시 만든다' 확인).</summary>
+    public DungeonMineMapCartState MineCartState => mineState;
+    public bool MineCartCargo => mineCargo;
+    public int MineCartFacing => mineFacing;
+    public int MineCartBuilds => mineBuilds;
+
+    /// <summary>폐광 3차 MineCart 층: 그릴 광차 모양을 넘긴다(대기 = 정지 모양). 같은 값이면 다시 만들지 않는다.</summary>
+    public void SetMineCart(DungeonMineMapCartState state, bool cargo, int facing)
+    {
+        if (state == DungeonMineMapCartState.Waiting) state = DungeonMineMapCartState.Idle;
+        facing = facing < 0 ? -1 : 1;
+        if (mineSet && state == mineState && cargo == mineCargo && facing == mineFacing) return;
+        mineSet = true;
+        mineState = state;
+        mineCargo = cargo;
+        mineFacing = facing;
+        mineBuilds++;
+        SetVerticesDirty();
+    }
 
     /// <summary>그릴 방을 넘기고 다시 그리게 한다(Room·Marks·Pulse 층). states·objectives는 Marks 층만 쓴다.</summary>
     public void SetRoom(DungeonMapMesh.RoomSilhouette roomSilhouette, DungeonRoomDetail roomDetail, DungeonMapMesh.RoomView roomView,
@@ -160,6 +187,13 @@ public sealed class DungeonMinimapDetailGraphic : MaskableGraphic
             case Part.Guide:
                 lastGuide = HasGuide ? DungeonMapMesh.WriteExitGuide(vh, detail, guideSocket, exitHere, r, view, style) : default;
                 break;
+            case Part.MineCart:
+            {
+                // 꺾쇠(가운데에서 1.17h)·화물 더미까지 사각형 안에 들어오게 높이를 줄인다.
+                float h = Mathf.Min(style.mineCartMini, r.height * .72f, r.width * .5f / 1.25f);
+                DungeonMapMesh.WriteMineCart(vh, r, r.center, h, mineState, mineCargo, mineFacing, style);
+                break;
+            }
         }
         lastVertexCount = vh.currentVertCount;
     }

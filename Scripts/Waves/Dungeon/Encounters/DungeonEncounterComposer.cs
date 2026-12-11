@@ -25,7 +25,43 @@ public sealed class DungeonEncounterRequest
     /// (DungeonManager가 MineCargoObjectiveSO.escortAirScale·escortGroundScale을 넣는다).
     /// </summary>
     public float airScale = 1f, groundScale = 1f;
+
+    // ── 폐광 3차 G5c 루프 입장 생성(DESIGN 3.6·X24~X26·D21·D72·D74·D75). 기본값이면 기존 동작과 결과가 바이트 단위로 같다. ──
+
+    /// <summary>
+    /// 입장 1회 생성(D21): 파도 하나, 수 = min(TargetUnits, ConcurrentCap), Bulwark 최대 1, 남은 단위를 다음 파도로 넘기지 않는다(보충 없음).
+    /// 묶음은 OneShotSpread초 안에 나눠 낸다(K17 — 첫 프레임 몰림 방지).
+    /// </summary>
+    public bool oneShot;
+    /// <summary>배치 방식(Default = 기존 후보 가중 그대로).</summary>
+    public DungeonSpawnPlacement placement;
+    /// <summary>Spread 가로 띠 수(spreadBands).</summary>
+    public int spreadBands;
+    /// <summary>Focus 광차 차체 선분의 뒤·앞 끝(맵 좌표 — focusB − focusA가 진행 방향, 같으면 한쪽 규칙 없음).</summary>
+    public Vector2 focusA, focusB;
+    /// <summary>Focus 가까움 척도(rideNearScale — 가중 exp(−d / 이 값))와 차체 여유(rideCartClearance).</summary>
+    public float focusScale, focusClearance;
+    /// <summary>빈 광차 진행 레일 점(맵 좌표 — 실은 광차·정차면 null 또는 빈 목록)과 띠 반폭(emptyLaneHalfWidth).</summary>
+    public List<Vector2> focusLane;
+    public float focusLaneHalfWidth;
+    /// <summary>Focus일 때 Player 최소 거리(칸, D74 — focusPlayerClearance). 0 이하면 규칙 SO 값(첫 파도 8·이후 6) 그대로.</summary>
+    public float focusPlayerClearance;
+    /// <summary>남은 잔해 출입구 기준점(맵 좌표, X25)과 가중(rubbleGuardWeight)·반경(rubbleGuardRadius). 비었거나 가중 0이면 1배.</summary>
+    public List<Vector2> guardPoints;
+    public float guardWeight, guardRadius;
+    /// <summary>후보 맵 입력에 레일 받침(railSurfaces)을 넣었는지(X24 — 맵을 만드는 쪽이 채우는 기록값. 레일 후보는 배치 방식이 Default가 아닐 때만 고른다).</summary>
+    public bool railSupport;
+
+    /// <summary>Compose가 쓴 배치 가중(Default면 null). 생성 직전 다시 고르기가 같은 가중·같은 쪽 규칙으로 다시 고를 때 쓴다(D74).</summary>
+    public DungeonSpawnWeights Weights { get; internal set; }
+    /// <summary>Focus 한쪽 무리 결과(D75 — 회귀가 읽는다): +1 진행 방향 앞쪽 · −1 뒤쪽 · 0 쪽 규칙 없음.</summary>
+    public int FocusSide => Weights != null ? Weights.Side : 0;
+    /// <summary>고른 쪽에 자리가 모자라 반대쪽으로 보충한 수(D75 — 생성 직전 다시 고르기 포함).</summary>
+    public int FocusSupplements => Weights != null ? Weights.Supplements : 0;
 }
+
+/// <summary>입장 생성 배치 방식(폐광 3차 G5c). Default = 기존 동작, Spread = 걸어서 입장(가로 띠 고르게), Focus = 타고 입장(광차 근처 가까운 순 — 6차 D28·D72).</summary>
+public enum DungeonSpawnPlacement { Default, Spread, Focus }
 
 /// <summary>
 /// 동적 적 구성(4차 R16~R18, 순수 C#, DESIGN_V4 §2.8). 요청(단계·빈 칸·방향·후보 지점)으로 이 방의 적 항목을 짠다.
@@ -38,6 +74,9 @@ public sealed class DungeonEncounterRequest
 ///    지상 종류에 묶음 수(groupSize &gt; 1)를 주면 묶음 몸 폭 안에 발 높이를 같게 나란히 둔다(폭 전체 아래 받침 필요) — 예산·기록과 실제 수가 같다.
 ///    놓을 수 없는 종류는 그 파도에서 빼고, 남은 단위는 다음 파도로 넘긴다(끝까지 남으면 알림).
 /// 5. 거리: 첫 파도는 Player 몸에서 firstWaveClearance(8칸), 이후·순찰은 playerClearance(6칸) 밖. 같은 파도의 다른 적과 몸 크기 + .5칸.
+/// 6. 폐광 3차 G5c(요청 새 필드 — 기본값이면 위 동작 그대로): oneShot이면 파도 하나(min(목표, 동시 생존 상한), Bulwark 최대 1, 보충 없음, 묶음을 0.6초에 나눠 냄).
+///    placement가 Spread·Focus면 DungeonSpawnWeights 가중으로 고르고(레일 받침 후보 포함), Focus면 Player 거리를 focusPlayerClearance로 둔다(D74).
+///    Spread에 잔해 가중이 켜져 있으면 띠 상한 안에서 잔해 쪽 띠를 먼저 채운다(D80 — 고르기마다 놓을 수(묶음 수)를 함께 넘긴다).
 /// 결과 항목: prefab·spawnPosition(Prefab 원점 — 지상은 발 + spawnOffset, 공중은 몸 상자 가운데 + spawnOffset)·spawnDelay(그 항목 '뒤'의 대기 — DungeonEncounter 규칙)·
 /// isRequiredToClear true(순찰도 내부적으로 필수로 세고, 잠금·클리어 처리는 DungeonManager가 bypass로 건너뛴다)·isBossEnemy false.
 /// 같은 요청·시드면 같은 결과다(System.Random, 정해진 순서). 맵의 Player 거리 설정은 끝나면 원래대로 돌려 둔다.
@@ -48,6 +87,8 @@ public static class DungeonEncounterComposer
     public const int ExtraWaves = 2;
     /// <summary>Bulwark를 넣어도 다른 적에게 남겨 둘 최소 단위.</summary>
     public const int MinOthersWithBulwark = 3;
+    /// <summary>입장 1회 생성(oneShot)에서 묶음들을 나눠 내는 전체 시간(초, K17).</summary>
+    public const float OneShotSpread = .6f;
 
     /// <summary>요청으로 적 항목을 짠다. notes가 null이 아니면 고른 근거·실패 사유를 적는다. 늘 null이 아닌 목록을 돌려준다.</summary>
     public static List<WaveSpawnInfo> Compose(DungeonEncounterRequest request, List<string> notes)
@@ -68,12 +109,21 @@ public static class DungeonEncounterComposer
         notes?.Add($"단계 {DungeonThreatText.Label(level)}({DungeonThreatText.Short(level)}) · 빈 칸 {empty} · 실내 높이 {height} · 방향 {request.orientation}{(patrol ? " · 재입장 순찰" : "")}"
             + $" → 목표 {target}단위(D0 {rules.baseDensity:0.##} × 배율 {rules.Multiplier(level):0.##} × 면적 항 {rules.AreaFactor(empty):0.##}(빈 칸 {empty}·α {rules.areaExponent:0.##}), 최소 {rules.MinCount(level)}·최대 {rules.maxCount}"
             + (patrol ? $", 순찰 × {rules.patrolRatio:0.##} 최소 {rules.patrolMin}" : "") + ")");
-        if (map == null || map.Count == 0)
+        bool weighted = request.placement != DungeonSpawnPlacement.Default;
+        if (map == null || (map.Count == 0 && !(weighted && map.RailCandidates.Count > 0)))
         {
             notes?.Add("생성 후보 지점이 없어 적을 만들지 않습니다(맵 없음 또는 후보 0).");
             return result;
         }
         if (target <= 0) return result;
+        if (request.oneShot)
+        {
+            // 입장 1회 생성(D21): 동시 생존 상한까지만 한 번에 낸다(남은 단위는 버린다 — 보충 없음).
+            int oneShotCap = rules.ConcurrentCap(level);
+            notes?.Add($"입장 1회 생성: min(목표 {target}, 동시 생존 상한 {oneShotCap}) = {Mathf.Min(target, oneShotCap)}단위 · 파도 1개 · 보충 없음");
+            target = Mathf.Min(target, oneShotCap);
+            if (target <= 0) return result;
+        }
 
         var rng = new System.Random(request.seed);
         var species = rules.species ?? Array.Empty<DungeonSpeciesRule>();
@@ -103,6 +153,7 @@ public static class DungeonEncounterComposer
         var bulwark = rules.bulwark;
         int bulwarkUnits = bulwark != null ? Mathf.Max(1, bulwark.units) : 3;
         int bulwarkMax = patrol || bulwark == null ? 0 : bulwark.MaxFor(level, height, empty);
+        if (request.oneShot) bulwarkMax = Mathf.Min(bulwarkMax, 1);   // 파도 하나라 둘째(secondDelay 뒤 파도)는 없다
         int bulwarkPlanned = 0;
         while (bulwarkPlanned < bulwarkMax && target - (bulwarkPlanned + 1) * bulwarkUnits >= MinOthersWithBulwark) bulwarkPlanned++;
         notes?.Add("Bulwark: " + BulwarkReason(bulwark, patrol, level, height, empty, bulwarkMax, bulwarkPlanned, target));
@@ -111,7 +162,11 @@ public static class DungeonEncounterComposer
         int cap = rules.ConcurrentCap(level);
         int others = target - bulwarkPlanned * bulwarkUnits;
         var sizes = new List<int>();
-        if (patrol)
+        if (request.oneShot)
+        {
+            sizes.Add(others);
+        }
+        else if (patrol)
         {
             for (int rest = others; rest > 0; rest -= Mathf.Min(rest, cap)) sizes.Add(Mathf.Min(rest, cap));
         }
@@ -131,7 +186,21 @@ public static class DungeonEncounterComposer
         int secondWave = bulwarkPlanned > 1 ? Mathf.Max(1, interval > 0f ? Mathf.CeilToInt(bulwark.secondDelay / interval - 1e-4f) : 1) : -1;
         while (secondWave >= sizes.Count) sizes.Add(0);
 
-        float firstClearance = patrol ? rules.playerClearance : rules.firstWaveClearance;
+        // D74: 탑승 Focus 요청이면 Player 최소 거리를 모든 파도에서 focusPlayerClearance(4)로 둔다(그 밖은 규칙 SO 값 그대로).
+        bool focusClear = request.placement == DungeonSpawnPlacement.Focus && request.focusPlayerClearance > 0f;
+        float firstClearance = focusClear ? request.focusPlayerClearance : patrol ? rules.playerClearance : rules.firstWaveClearance;
+        float laterClearance = focusClear ? request.focusPlayerClearance : rules.playerClearance;
+        // 배치 가중(Default면 null — 기존 TryPick 경로 그대로).
+        DungeonSpawnWeights spots = null;
+        if (request.placement == DungeonSpawnPlacement.Spread)
+            spots = DungeonSpawnWeights.Spread(map.Interior, request.spreadBands, request.guardPoints, request.guardWeight, request.guardRadius);
+        else if (request.placement == DungeonSpawnPlacement.Focus)
+            spots = DungeonSpawnWeights.Focus(request.focusA, request.focusB, request.focusScale, request.focusClearance, request.focusLane, request.focusLaneHalfWidth,
+                request.guardPoints, request.guardWeight, request.guardRadius);
+        request.Weights = spots;
+        int extraWaves = request.oneShot ? 0 : ExtraWaves;
+        // 입장 1회 생성의 묶음 끝 항목 번호(emitted 기준 — 0.6초 나눠 내기).
+        var clusterEnds = request.oneShot ? new List<int>() : null;
         var savedFeet = map.PlayerFeet;
         float savedClearance = map.PlayerClearance;
         var emitted = new List<(int wave, WaveSpawnInfo info)>();
@@ -142,22 +211,25 @@ public static class DungeonEncounterComposer
         try
         {
             int plannedWaves = sizes.Count;
-            for (wave = 0; wave < plannedWaves + ExtraWaves; wave++)
+            for (wave = 0; wave < plannedWaves + extraWaves; wave++)
             {
                 int budget = (wave < plannedWaves ? sizes[wave] : 0) + carry;
                 bool bulwarkHere = bulwark != null && ((wave == 0 && bulwarkPlanned > 0) || (wave == secondWave));
                 if (wave >= plannedWaves && budget <= 0) break;
                 occupied.Clear();
                 Array.Clear(failed, 0, n);
-                map.SetPlayer(savedFeet, wave == 0 ? firstClearance : rules.playerClearance);
+                map.SetPlayer(savedFeet, wave == 0 ? firstClearance : laterClearance);
+                if (wave == 0) spots?.Prepare(map, rng);
                 int waveUnits = 0;
                 if (bulwarkHere)
                 {
                     var body = BodyFor(bulwark);
-                    if (map.TryPick(body, rng, occupied, out var feet))
+                    if (Pick(map, spots, body, rng, occupied, out var feet))
                     {
                         emitted.Add((wave, Make(bulwark.prefab, feet + bulwark.spawnOffset)));
                         occupied.Add(body.RectAt(feet));
+                        spots?.Placed(feet, 1);
+                        clusterEnds?.Add(emitted.Count - 1);
                         bulwarkPlaced++;
                         placedUnits += bulwarkUnits;
                         waveUnits += bulwarkUnits;
@@ -175,9 +247,11 @@ public static class DungeonEncounterComposer
                     if (pick < 0) break;
                     var s = species[pick];
                     var body = BodyFor(s);
-                    if (!map.TryPick(body, rng, occupied, out var feet)) { failed[pick] = true; continue; }
+                    if (!Pick(map, spots, body, Mathf.Max(1, s.groupSize), rng, occupied, out var feet)) { failed[pick] = true; continue; }
                     Emit(s, body, feet, wave, rng, emitted);
                     occupied.Add(body.RectAt(feet));
+                    spots?.Placed(feet, Mathf.Max(1, s.groupSize));
+                    clusterEnds?.Add(emitted.Count - 1);
                     groups[pick]++;
                     counts[pick] += Mathf.Max(1, s.groupSize);
                     budget -= s.GroupUnits;
@@ -201,9 +275,17 @@ public static class DungeonEncounterComposer
             info.spawnDelay = nextWave > w ? (nextWave - w) * interval : 0f;
             result.Add(info);
         }
+        // 입장 1회 생성(K17): 한 파도의 묶음들을 OneShotSpread초 안에 고르게 나눠 낸다(묶음 끝 항목 '뒤' 대기 — DungeonEncounter는 묶음마다 작은 파도로 본다).
+        if (clusterEnds != null && clusterEnds.Count > 1)
+        {
+            float step = OneShotSpread / (clusterEnds.Count - 1);
+            for (int k = 0; k < clusterEnds.Count - 1; k++) result[clusterEnds[k]].spawnDelay = step;
+        }
 
         if (notes != null)
         {
+            if (spots != null) notes.Add(spots.Describe() + (request.railSupport ? $" · 레일 받침 후보 {map.RailCandidates.Count}개" : ""));
+            if (clusterEnds != null && clusterEnds.Count > 1) notes.Add($"입장 1회 생성: 묶음 {clusterEnds.Count}개를 {OneShotSpread:0.#}초에 나눠 냅니다.");
             var kinds = new List<string>();
             for (int i = 0; i < n; i++) if (counts[i] > 0) kinds.Add($"{Name(species[i])} {counts[i]}" + (species[i].groupSize > 1 ? $"({groups[i]}묶음)" : ""));
             if (bulwarkPlaced > 0) kinds.Add($"Bulwark {bulwarkPlaced}");
@@ -244,12 +326,20 @@ public static class DungeonEncounterComposer
     /// 새 자리를 고른다(맵의 SetPlayer로 지금 위치·거리를 먼저 준다). 묶음 종류는 묶음 몸으로 골라 그 가운데에 둔다. 규칙에 없는 Prefab이면 false.
     /// </summary>
     public static bool TryRelocate(DungeonEncounterRulesSO rules, DungeonSpawnPointMap map, GameObject prefab, System.Random rng, IReadOnlyList<Rect> occupied, out Vector2 spawnPosition)
+        => TryRelocate(rules, map, prefab, rng, occupied, null, out spawnPosition);
+
+    /// <summary>
+    /// 배치 가중 오버로드(폐광 3차 G5c D74): spots가 있으면 같은 가중·같은 쪽 규칙(Focus 한쪽 무리 — 못 찾으면 반대쪽 보충)으로 고른다.
+    /// spots가 null이면 기존 오버로드와 결과가 같다.
+    /// </summary>
+    public static bool TryRelocate(DungeonEncounterRulesSO rules, DungeonSpawnPointMap map, GameObject prefab, System.Random rng, IReadOnlyList<Rect> occupied,
+        DungeonSpawnWeights spots, out Vector2 spawnPosition)
     {
         spawnPosition = default;
         if (rules == null || map == null || prefab == null || rng == null) return false;
         if (rules.bulwark != null && rules.bulwark.prefab == prefab)
         {
-            if (!map.TryPick(BodyFor(rules.bulwark), rng, occupied, out var feet)) return false;
+            if (!Pick(map, spots, BodyFor(rules.bulwark), rng, occupied, out var feet)) return false;
             spawnPosition = feet + rules.bulwark.spawnOffset;
             return true;
         }
@@ -258,7 +348,7 @@ public static class DungeonEncounterComposer
         {
             if (s == null || s.prefab != prefab) continue;
             var body = BodyFor(s);
-            if (!map.TryPick(body, rng, occupied, out var feet)) return false;
+            if (!Pick(map, spots, body, rng, occupied, out var feet)) return false;
             spawnPosition = s.air ? feet + new Vector2(0f, body.size.y * .5f) + s.spawnOffset : feet + s.spawnOffset;
             return true;
         }
@@ -277,6 +367,11 @@ public static class DungeonEncounterComposer
     /// </summary>
     public static bool RelocateWave(DungeonEncounterRulesSO rules, DungeonSpawnPointMap map, System.Random rng, IReadOnlyList<WaveSpawnInfo> items, int from, int to,
         Vector2[] positions, Func<Vector2, bool> tooClose)
+        => RelocateWave(rules, map, rng, items, from, to, positions, tooClose, null);
+
+    /// <summary>배치 가중 오버로드(폐광 3차 G5c D74 — Focus 요청의 생성 직전 다시 고르기는 균일하게 고르지 않는다). spots가 null이면 기존과 같다.</summary>
+    public static bool RelocateWave(DungeonEncounterRulesSO rules, DungeonSpawnPointMap map, System.Random rng, IReadOnlyList<WaveSpawnInfo> items, int from, int to,
+        Vector2[] positions, Func<Vector2, bool> tooClose, DungeonSpawnWeights spots)
     {
         if (rules == null || map == null || rng == null || items == null || positions == null || tooClose == null) return false;
         if (from < 0 || to < from || to >= items.Count || positions.Length < to - from + 1) return false;
@@ -308,7 +403,7 @@ public static class DungeonEncounterComposer
             bool moved = false;
             for (int attempt = 0; attempt < RelocateTries && !moved; attempt++)
             {
-                if (!TryRelocate(rules, map, prefab, rng, occupied, out var spot)) break;
+                if (!TryRelocate(rules, map, prefab, rng, occupied, spots, out var spot)) break;
                 var delta = spot - anchor;
                 bool near = false;
                 for (int k = 0; k < c.count && !near; k++) near = tooClose(positions[c.start - from + k] + delta);
@@ -383,6 +478,14 @@ public static class DungeonEncounterComposer
     // ── 내부 ──
 
     private static string Name(DungeonSpeciesRule s) => !string.IsNullOrEmpty(s.name) ? s.name : s.prefab != null ? s.prefab.name : "?";
+
+    // 자리 하나 고르기: 배치 가중이 없으면 기존 TryPick(결과·난수 소비 그대로), 있으면 가중 고르기(Spread 띠·Focus 한쪽 무리 보충).
+    private static bool Pick(DungeonSpawnPointMap map, DungeonSpawnWeights spots, DungeonSpawnBody body, System.Random rng, IReadOnlyList<Rect> occupied, out Vector2 feet)
+        => Pick(map, spots, body, 1, rng, occupied, out feet);
+
+    // count = 이 자리에 놓을 수(묶음 수 — 뒤이은 Placed와 같은 값). Spread 잔해 우선(D80)의 띠 상한에만 쓰이고, 그 밖에는 결과가 위와 같다.
+    private static bool Pick(DungeonSpawnPointMap map, DungeonSpawnWeights spots, DungeonSpawnBody body, int count, System.Random rng, IReadOnlyList<Rect> occupied, out Vector2 feet)
+        => spots != null ? spots.TryPick(map, body, rng, occupied, count, out feet) : map.TryPick(body, rng, occupied, out feet);
 
     // 남은 예산 안에 들어가고, 이 파도에서 실패하지 않았고, 묶음 상한이 남은 종류 중 가중치로 하나(없으면 -1).
     private static int PickSpecies(DungeonSpeciesRule[] species, float[] weights, int[] groups, bool[] failed, int budget, System.Random rng)

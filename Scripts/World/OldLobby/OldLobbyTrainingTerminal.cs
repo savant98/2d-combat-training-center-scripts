@@ -16,10 +16,12 @@ public sealed class OldLobbyTrainingTerminal : MonoBehaviour, IFacilityInteractT
     public MineCartStation Station => station;
     public int Opens { get; private set; }
 
+    // 광차 호출 도착(컷씬 대기·재생, 배경 도착)이 끝날 때까지 메뉴를 다시 열지 않는다(2026-12-11 폐광 3차 G6a).
     public bool ShowFacilityHint(PlayerController player, FacilityInteractPoint point) =>
         menu != null && !menu.IsOpen && player != null && player.Health != null && !player.Health.IsDead
         && (RoomTransitionManager.Instance == null || !RoomTransitionManager.Instance.IsTransitioning)
-        && (MineCartTransitRide.Instance == null || !MineCartTransitRide.Instance.IsRiding);
+        && (MineCartTransitRide.Instance == null || !MineCartTransitRide.Instance.IsRiding)
+        && (station == null || !station.IsCallBusy);
 
     public void FacilityInteract(PlayerController player, FacilityInteractPoint point)
     {

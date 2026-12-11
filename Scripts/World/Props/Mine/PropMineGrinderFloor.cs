@@ -46,6 +46,7 @@ public sealed class PropMineGrinderFloor : MonoBehaviour, IDungeonPropPart, IDun
 
     [Header("몸체(추격 분쇄기 몸체를 빌려 씀)")]
     [SerializeField, Tooltip("빌려 쓸 추격 분쇄기 몸체 Prefab(+Y가 나아가는 방향 = 띠 위).")] private ChasingGrinderBody bodyPrefab;
+    [SerializeField, Tooltip("폐광 최종 아트 하우징(빌린 동안 몸체 설치 외곽 대신 붙는 Sprite 덧층). 비면 공용 설치 외곽을 그대로 쓴다.")] private MineGrinderSkin skin;
 
     [Header("효과(임시: 기존 효과음)")]
     [SerializeField] private FeedbackDataSO enemyFeedback;
@@ -221,6 +222,7 @@ public sealed class PropMineGrinderFloor : MonoBehaviour, IDungeonPropPart, IDun
         body.SetDangerLights(true);
         body.SetDrive(1f);
         PlaceBody();
+        SkinBody();
     }
 
     private void ReleaseBody()
@@ -228,7 +230,14 @@ public sealed class PropMineGrinderFloor : MonoBehaviour, IDungeonPropPart, IDun
         if (body == null) return;
         var rented = body;
         body = null;
+        if (skin != null) skin.Detach();
         if (rented != null) rented.Release();
+    }
+
+    // 폐광 하우징 덧층: 몸체 Fit·SetFixedMode가 설치 외곽 Renderer를 다시 켜므로 그 뒤마다 다시 입힌다(분쇄선 = 띠 윗변 가운데).
+    private void SkinBody()
+    {
+        if (skin != null && body != null) skin.Attach(body, new Vector2(LeftLocal + activeWidth * .5f, TopLocal), activeWidth);
     }
 
     // 분쇄선(날 끝)을 띠 윗변 가운데에, +Y를 띠 위로 둔다.
@@ -428,6 +437,7 @@ public sealed class PropMineGrinderFloor : MonoBehaviour, IDungeonPropPart, IDun
         {
             body.Fit(activeWidth);
             PlaceBody();
+            SkinBody();
         }
         if (Application.isPlaying) RaycastMotor2D.InvalidateAttackQuerySync();
     }

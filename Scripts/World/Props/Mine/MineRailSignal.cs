@@ -7,6 +7,7 @@ using UnityEngine;
 ///   (Pioneer 결투장 근경 재질 — 검정 기반·흰 발광·붉은 발광점·속 빈 형태).
 /// - ↑/↓로 바꿀 수 있는 갈래 끝에는 속 빈 키 모양(위·아래 꺾쇠)을 둔다. 아무것도 누르지 않으면 가장 곧은 갈래로 가므로 그 갈래에는 키가 없다.
 /// - 갈래·선택은 레일 망이 실제로 고르는 갈래(MineRailNetwork.NextJunction·Branches·Choose)를 그대로 쓴다 — 표지와 주행이 어긋나지 않는다.
+///   폐광 3차 G8: 조합 광차의 앞 축이 마디를 지나며 정한 갈래(차선 계획)가 있으면 입력 대신 그 갈래를 보인다.
 /// - 고른 갈래가 바뀌면 밝기가 잠깐 오른다. 마디를 지나면(앞에 갈림길이 없으면) 그 자리에서 사라진다.
 /// 외형 전용(광차 이동·판정과 무관): 광차 루트 자식이지만 그릴 때마다 마디 자리·회전 없음으로 맞춘다
 /// (광차 루트는 돌거나 뒤집히지 않는다 — 기울기·좌우 거울은 Tilt·Facing 자식이 맡는다).
@@ -129,7 +130,8 @@ public sealed class MineRailSignal : MonoBehaviour
         {
             if (!ReferenceEquals(next, node) || MineRailNetwork.Version != version || arriving.Track != arrivingTrack || arriving.Direction != arrivingDirection)
                 Build(next, arriving);
-            int pick = IndexOf(next, arriving, cart.LaneInput);
+            int pick = PlannedIndex(next, arriving);
+            if (pick < 0) pick = IndexOf(next, arriving, cart.LaneInput);
             if (pick != chosen)
             {
                 if (chosen >= 0 && alpha > .5f) pulse = 1f;
@@ -181,6 +183,14 @@ public sealed class MineRailSignal : MonoBehaviour
         downIndex = down != straight ? down : -1;
         chosen = -2;   // 다음 줄에서 반드시 다시 그린다
         pulse = 0f;
+    }
+
+    // 폐광 3차 G8: 조합 광차의 앞 축이 이미 지나며 정한 갈래(차선 계획)가 있으면 그 갈래 — 핀도 계획대로 지나므로 입력을 바꿔도 표지와 주행이 어긋나지 않는다.
+    private int PlannedIndex(MineRailNetwork.Node at, MineRailCursor arriving)
+    {
+        if (!cart.Consist.Plan.TryGet(at, out var planned) || !MineRailNetwork.Continues(at, arriving, planned)) return -1;
+        for (int i = 0; i < branches.Count; i++) if (MineRailNetwork.SameBranch(branches[i], planned)) return i;
+        return -1;
     }
 
     private int IndexOf(MineRailNetwork.Node at, MineRailCursor arriving, int lane)

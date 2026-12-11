@@ -45,9 +45,20 @@ public class LobbyBackdropDepth : MonoBehaviour
 
     private BandResources[] resources;
     private Camera mainCamera;
-    private int originalMask;
     private int captureMask;
     private Mesh surfaceMesh;
+
+    // 같은 캡처 층을 쓰는 깊이 합성(Lobby·구 로비·폐광 방 배경)이 켜지고 꺼지는 순서가 엇갈려도(Scene 시작 때 방 루트가 켜졌다 꺼지는 순서 등)
+    // 메인 카메라가 캡처 층을 다시 직접 그리지 않게, 층마다 켜진 수를 세고 마지막 것이 꺼질 때만 처음 값으로 되돌린다(하나만 쓰면 예전과 같다).
+    private static readonly int[] captureUsers = new int[32];
+    private static int capturedBits;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetCaptureUsers()
+    {
+        Array.Clear(captureUsers, 0, captureUsers.Length);
+        capturedBits = 0;
+    }
 
     private void OnEnable()
     {
@@ -56,7 +67,6 @@ public class LobbyBackdropDepth : MonoBehaviour
         if (mainCamera == null || !mainCamera.orthographic) return;
 
         // 플레이 카메라만 후경 원본을 제외한다. Scene 편집 화면에서는 원본 설비를 직접 조정한다.
-        originalMask = mainCamera.cullingMask;
         surfaceMesh = CreateSurfaceMesh();
         resources = new BandResources[bands.Length];
         for (int i = 0; i < bands.Length; i++)
@@ -77,7 +87,10 @@ public class LobbyBackdropDepth : MonoBehaviour
             for (int j = 0; j < resource.Objects.Length; j++)
             {
                 resource.OriginalLayers[j] = resource.Objects[j].gameObject.layer;
-                resource.Objects[j].gameObject.layer = layer;
+                // 배경 발광(BackdropGlowLayer 표식)은 밴드 밖에서 메인 카메라가 그대로 그린다(흐림·밝기 없이 어둠 보호 패스에 들어가게).
+                // 표식이 없는 배경은 지금처럼 모두 캡처 층으로 옮긴다.
+                if (!resource.Objects[j].TryGetComponent<BackdropGlowLayer>(out _))
+                    resource.Objects[j].gameObject.layer = layer;
             }
 
             var capture = new GameObject("LobbyDepthCamera_" + settings.Root.name);
@@ -112,6 +125,9 @@ public class LobbyBackdropDepth : MonoBehaviour
             resource.Surface.lightProbeUsage = LightProbeUsage.Off;
             resource.Surface.reflectionProbeUsage = ReflectionProbeUsage.Off;
         }
+        for (int layer = 0; layer < 32; layer++)
+            if ((captureMask & (1 << layer)) != 0 && captureUsers[layer]++ == 0)
+                capturedBits = (capturedBits & ~(1 << layer)) | (mainCamera.cullingMask & (1 << layer));
         mainCamera.cullingMask &= ~captureMask;
         RenderPipelineManager.beginCameraRendering += PrepareCamera;
         RenderPipelineManager.endCameraRendering += BlurCamera;
@@ -250,7 +266,14 @@ public class LobbyBackdropDepth : MonoBehaviour
     {
         RenderPipelineManager.beginCameraRendering -= PrepareCamera;
         RenderPipelineManager.endCameraRendering -= BlurCamera;
-        if (mainCamera != null) mainCamera.cullingMask = (mainCamera.cullingMask & ~captureMask) | (originalMask & captureMask);
+        int restore = 0;
+        for (int layer = 0; layer < 32; layer++)
+            if ((captureMask & (1 << layer)) != 0 && --captureUsers[layer] <= 0)
+            {
+                captureUsers[layer] = 0;
+                restore |= 1 << layer;
+            }
+        if (mainCamera != null) mainCamera.cullingMask = (mainCamera.cullingMask & ~restore) | (capturedBits & restore);
         captureMask = 0;
         if (resources == null) return;
         foreach (var resource in resources)

@@ -46,6 +46,7 @@ public abstract class CharacterController2D : MonoBehaviour
         motor.SetRaycastMotor2D(col, collisionLayer, skinWidth, horizontalRayCount, verticalRayCount);
         motor.SupportsOneWayPlatforms = this is PlayerController || this is EnemyController enemy && enemy.GravityOn;
         motor.SupportsMovingPlatforms = this is PlayerController; // 움직이는 발판(승강기)에 서서 운반되는 것은 Player만(적은 통과한다)
+        motor.SupportsSlopes = motor.SupportsOneWayPlatforms; // [경사] 통과 발판에 서는 개체(Player·중력 적)만 경사·레일을 걷는다
     }
     public void AddRecoil(float power, int facing)
     {
