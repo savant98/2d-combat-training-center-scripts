@@ -1,9 +1,11 @@
 using UnityEngine;
 
 // 어둠 속 광원(원형·원뿔, 2026-12-08). 켜져 있는 동안 DarknessRenderer 목록에 등록되고, DarknessPass가 화면에 걸친 광원 중
-// 점수 상위 15개를 1~15번 칸에 넣는다(0번은 Player 시야).
-// - 빛: L = 세기 × (1 − x²)², x = (거리 − 안쪽 반경) / (반경 − 안쪽 반경), 안쪽 반경 = 반경 × (1 − 부드러움)
-//   (부드러움 1이면 L = 세기·(1 − (d/r)²)², 거리 ≥ 반경이면 0). 원뿔은 smoothstep(cos 바깥 반각, cos 안쪽 반각, cos θ)를 곱한다.
+// 점수 상위 15개를 1~15번 칸에 넣는다(0번은 Player 헬멧등).
+// - 빛: L = 세기 × (1 − u²)² / (1 + 꼬리·u²), u = (거리 − 안쪽 반경) / (반경 − 안쪽 반경), 안쪽 반경 = 반경 × (1 − 부드러움)
+//   (꼬리 0·부드러움 1이면 L = 세기·(1 − (d/r)²)², 거리 ≥ 반경이면 0). 원뿔은 smoothstep(cos 바깥 반각, cos 안쪽 반각, cos θ)를 곱한다.
+// - 2026-12-11 어둠 개편(폐광 3차 누락 보완): 빛에 색이 있다(가장자리 색 → 가운데 색, 화면에서 더해짐). 세기는 0~2 — 1을 넘으면
+//   웅덩이가 원래보다 밝고 따뜻하다. 색을 비워 두면(흰색·꼬리 0) 흰빛이다.
 // - 위치·방향은 고정 틱 이동체(FixedMotionBody)의 화면용 포즈를 따른다(광차 전조등이 차체와 어긋나지 않게).
 // - 켜기·끄기는 SetOn(켜짐, 전환 초)로 부드럽게 바꾼다(게임 시간 — 일시정지 중에는 멈춘다). 깜박임은 선택(flickerAmount).
 // 다른 코드가 쓰는 API: SetOn, IsOn, Radius, Intensity, Direction(월드 방향 지정), SetAngles.
@@ -19,10 +21,18 @@ public sealed class DarknessLight : MonoBehaviour
     [SerializeField] private LightShape shape = LightShape.Circle;
     [Tooltip("빛이 닿는 반경(칸)")]
     [SerializeField, Min(0.01f)] private float radius = 6f;
-    [Tooltip("세기(0~1). 1이면 빛의 중심은 어둠 없이 원래 밝기")]
-    [SerializeField, Range(0f, 1f)] private float intensity = 1f;
-    [Tooltip("가장자리 부드러움. 1 = 중심부터 감쇠 곡선, 0 = 반경에서 딱 끊김")]
+    [Tooltip("세기(0~2). 1이면 빛의 중심이 원래 밝기, 1을 넘으면 원래보다 밝다")]
+    [SerializeField, Range(0f, MaxIntensity)] private float intensity = 1f;
+    [Tooltip("가장자리 부드러움. 1 = 중심부터 감쇠 곡선, 0 = 반경에서 딱 끊김(1 − 부드러움 = 가운데 평탄 비율)")]
     [SerializeField, Range(0f, 1f)] private float softness = 0.6f;
+    [Tooltip("꼬리 F. L = 세기 × (1 − u²)² / (1 + F·u²) — 0이면 옛 감쇠, 클수록 가장자리로 빨리 어두워진다")]
+    [SerializeField, Min(0f)] private float tail;
+
+    [Header("빛 색")]
+    [Tooltip("빛 가운데 색. 빛이 약한 가장자리일수록 가장자리 색에 가깝다")]
+    [SerializeField] private Color color = Color.white;
+    [Tooltip("빛 가장자리 색")]
+    [SerializeField] private Color edgeColor = Color.white;
 
     [Header("원뿔")]
     [Tooltip("끄면 direction을 로컬 방향으로 읽는다(회전·좌우 반전 반영, 기본 로컬 right). 켜면 월드 방향")]
@@ -44,6 +54,8 @@ public sealed class DarknessLight : MonoBehaviour
     [Tooltip("SetOn(bool)의 전환 시간(초)")]
     [SerializeField, Min(0f)] private float fadeTime = 0.25f;
 
+    public const float MaxIntensity = 2f;
+
     private bool initialized;
     private float fromLevel, toLevel, fadeStart, fadeDuration;
     private float flickerSeed;
@@ -61,11 +73,32 @@ public sealed class DarknessLight : MonoBehaviour
         set => radius = Mathf.Max(0.01f, value);
     }
 
-    /// <summary>세기(0~1). 켜기·끄기 전환과 깜박임은 따로 곱한다.</summary>
+    /// <summary>세기(0~2). 켜기·끄기 전환과 깜박임은 따로 곱한다.</summary>
     public float Intensity
     {
         get => intensity;
-        set => intensity = Mathf.Clamp01(value);
+        set => intensity = Mathf.Clamp(value, 0f, MaxIntensity);
+    }
+
+    /// <summary>꼬리 F(0 = 옛 감쇠).</summary>
+    public float Tail
+    {
+        get => tail;
+        set => tail = Mathf.Max(0f, value);
+    }
+
+    /// <summary>빛 가운데 색(sRGB — 화면에는 선형으로 바꿔 넘긴다).</summary>
+    public Color Color
+    {
+        get => color;
+        set => color = value;
+    }
+
+    /// <summary>빛 가장자리 색(sRGB).</summary>
+    public Color EdgeColor
+    {
+        get => edgeColor;
+        set => edgeColor = value;
     }
 
     public float Softness

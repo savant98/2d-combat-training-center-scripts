@@ -3,6 +3,16 @@ using UnityEngine;
 public class MoveAbility : PlayerAbility
 {
     private static readonly int MovementHash = Animator.StringToHash("Movement");
+    // 방 이동 연출이 화면 속 Player를 걷는 모습으로 보여 주는 동안 이동 Animation만 켠다(2026-12-12 폐광 3차 B1 — 옆모습 갱도 통과).
+    // 상태·속도·판정은 바꾸지 않는다. 요청은 실제 시간으로 짧게 스스로 끝나 연출이 끊겨도 남지 않는다.
+    private static float passageRunPoseUntil = -1f;
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetPassageRunPose() => passageRunPoseUntil = -1f;
+    /// <summary>seconds(실제 초) 동안 이동 Animation을 재생한다. 연출이 화면 속 Player를 보여 주는 동안 프레임마다 부른다.</summary>
+    public static void RequestPassageRunPose(float seconds = .12f)
+        => passageRunPoseUntil = Mathf.Max(passageRunPoseUntil, Time.unscaledTime + seconds);
+    /// <summary>방 이동 연출의 이동 Animation 요청이 살아 있는지.</summary>
+    public static bool PassageRunPoseRequested => Time.unscaledTime < passageRunPoseUntil;
 
     public override PlayerActionType ActionType => PlayerActionType.Move;
 
@@ -31,8 +41,9 @@ public class MoveAbility : PlayerAbility
     }
     internal void UpdateAnimation()
     {
-        // 공중·공격·대시가 아닌, 바닥을 실제로 달리는 상태에서만 이동 Animation을 재생한다.
-        controller.animator.SetFloat(MovementHash, manager.StateMachine.CurrentState == PlayerState.Move ? 1f : 0f);
+        // 공중·공격·대시가 아닌, 바닥을 실제로 달리는 상태에서만 이동 Animation을 재생한다(방 이동 연출이 걷는 모습을 요청한 동안은 예외 — 외형만).
+        bool moving = manager.StateMachine.CurrentState == PlayerState.Move || PassageRunPoseRequested;
+        controller.animator.SetFloat(MovementHash, moving ? 1f : 0f);
     }
     private void Move(float x)
     {

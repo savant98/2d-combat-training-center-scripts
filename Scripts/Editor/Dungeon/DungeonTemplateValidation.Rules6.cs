@@ -275,13 +275,16 @@ public static partial class DungeonTemplateValidation
         var cranes = CraneRoutes(model);
         var traps = model.Items.Where(i => i.Entry != null && i.Entry.kind == DungeonPropCatalogSO.Kind.Trap).ToList();
         Func<Vector2Int, bool> inside = model.HasRegion ? (Func<Vector2Int, bool>)model.Interior.Contains : c => !model.Blocked(c);
-        var dangers = traps.ToDictionary(t => t, t => TrapDanger(t.Spawn, t.Area, model.Blocked, inside, (Func<Vector2Int, bool>)model.Solids.Contains));
+        // 폐광 낙석(Danger.OreDrop — RulesMineRockfall)은 레일 윗면에서 덩이가 부서지므로 위험 칸이 레일 칸에서 멈춘다(낙석이 있을 때만 레일 칸을 구한다).
+        var railCells = traps.Any(IsOreDrop) ? MineRailCells(template.MapLayer?.spawnObjects, WaveRoomState.LayoutAt(template, 0).spawnOffset) : null;
+        var dangers = traps.ToDictionary(t => t, t => TrapDanger(t.Spawn, t.Area, model.Blocked, inside, (Func<Vector2Int, bool>)model.Solids.Contains, railCells));
         // 폐광(Mine 테마 — 2차 재설계 R5): 분쇄기 바닥은 늘 도는 지형(방 클리어에 멈추지 않음 — R2)이라 함정 묶음 수·외톨이·T9 정지 규칙에서 뺀다.
         // 함정 자리(금지 구역)·간격(T10)·크레인 길(T10)은 그대로 보고, 떨어진 Player의 구조 수단은 RulesMine(M5)이 따로 본다.
         bool mine = IsMineTheme(options);
         BundleRules(template, model, traps, dangers, cranes, sink, mine);
         HaltRules(template, mine ? traps.Where(t => !IsMineGrinderFloor(t)).ToList() : traps, sink);
         RockfallRules(model, traps, sink);   // 7차 V1 낙석(Rules7)
+        OreDropRules(model, traps, railCells, sink);   // 폐광 낙석(RulesMineRockfall — 폐광 3차 누락 보완 A5)
         if (model.HasRegion)
         {
             TrapSpacingRules(model, traps, dangers, sink);

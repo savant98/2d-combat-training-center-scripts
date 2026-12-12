@@ -26,6 +26,9 @@ public sealed class WaveTerrainCellView : MonoBehaviour
     [Tooltip("사방이 이어진 안쪽 칸(조합 255)을 2×2칸 강판으로 나눠 그리는 변형 그림. 변형마다 4조각(왼쪽 아래·오른쪽 아래·왼쪽 위·오른쪽 위) 순서이고 0번 변형은 민판이다. " +
         "블록 네 칸이 모두 안쪽 칸이면 블록 해시로 변형을 고르고, 일부만 안쪽이면 민판 조각을 쓴다. 비우면 조합 255 그림 하나를 쓴다.")]
     public Sprite[] interiorSprites;
+    [Tooltip("이웃 조합 그림(connectedSprites)의 추가 변형. 256개씩 한 벌이고, 칸 위치 해시로 원래 그림(0번)과 추가 변형 중 하나를 고른다 " +
+        "(바위처럼 무늬가 있는 지형이 칸마다 똑같이 되풀이돼 보이지 않게). 안쪽 2×2 변형(interiorSprites)이 있으면 안쪽 칸(조합 255)은 그쪽을 쓴다. 비우면 변형 없음.")]
+    public Sprite[] connectedVariantSprites;
     /// <summary>ownVisual을 끈 이 Prefab이 이 스타일의 칸을 이어진 그림으로 그리는지(스타일 조건부 연결 그림). 충돌은 그대로 스타일 Tile이다.</summary>
     public bool StyleConnects(WaveCellStyle style) => !ownVisual && connectedStyleTile != null && style != null && !style.generated && style.tile == connectedStyleTile
         && style.color.a > 0 && connectedSprites != null && connectedSprites.Length == 256;
@@ -48,6 +51,10 @@ public sealed class WaveTerrainCellView : MonoBehaviour
     public const int InteriorHatchPercent = 12, InteriorVentPercent = 8;
     /// <summary>이 Prefab이 가진 안쪽 강판 변형 수(0 = 변형 없음).</summary>
     public int InteriorVariantCount => interiorSprites != null ? interiorSprites.Length / InteriorPieces : 0;
+    /// <summary>이웃 조합 그림의 변형 수(원래 그림 1 + 추가 변형 벌 수).</summary>
+    public int ConnectedVariantCount => 1 + (connectedVariantSprites != null ? connectedVariantSprites.Length / 256 : 0);
+    // 추가 변형 그림의 열쇠 시작 값(안쪽 강판 조각 열쇠 256 + 조각 번호와 겹치지 않게 멀리 둔다).
+    private const int VariantKeyBase = 1 << 16;
     // 연결 그림을 선(덩어리 외곽선·패널 테두리)보다 카메라에서 멀리 두는 거리(Unit). 화면 위치에는 영향이 없다.
     public const float ConnectedDepth = .001f;
 
@@ -74,11 +81,8 @@ public sealed class WaveTerrainCellView : MonoBehaviour
     /// 일부만 안쪽이면 민판 조각이다(해치가 잘려 보이지 않게). 그 밖의 칸은 이웃 조합 그림이다.
     /// 실행(WaveCellTerrain)과 회귀가 같은 결과를 내도록 이 함수 하나로 고른다.
     /// </summary>
-    public Sprite ConnectedSprite(Vector2Int cell, System.Func<Vector2Int, bool> connected)
-    {
-        int key = ConnectionKey(cell, connected);
-        return key >= 256 ? interiorSprites[key - 256] : ConnectedSprite(key);
-    }
+    public Sprite ConnectedSprite(Vector2Int cell, System.Func<Vector2Int, bool> connected) => SpriteForKey(ConnectionKey(cell, connected));
+    private Sprite SpriteForKey(int key) => key >= VariantKeyBase ? connectedVariantSprites[key - VariantKeyBase] : key >= 256 ? interiorSprites[key - 256] : ConnectedSprite(key);
     /// <summary>이웃 조합에 맞춰 칸 그림을 바꾼다. 이어진 그림이 없는 Prefab은 그대로다.</summary>
     public void SetConnection(int mask) => Assign(mask & 255);
     /// <summary>칸 위치와 같은 묶음 판정으로 그림을 바꾼다(안쪽 강판 변형 포함). 이어진 그림이 없는 Prefab은 그대로다.</summary>
@@ -90,19 +94,31 @@ public sealed class WaveTerrainCellView : MonoBehaviour
     private void Assign(int key)
     {
         if (!ownVisual && !Connected || image == null || key == connectionKey) return;
-        var sprite = key >= 256 ? interiorSprites[key - 256] : ConnectedSprite(key);
+        var sprite = SpriteForKey(key);
         if (sprite != null) { image.sprite = sprite; connectionKey = key; connectionSprite = sprite; }
     }
-    // 그림 열쇠: 안쪽 강판 조각이면 256 + 변형 × 4 + 조각, 아니면 이웃 조합(0~255).
+    // 그림 열쇠: 안쪽 강판 조각이면 256 + 변형 × 4 + 조각, 이웃 조합 그림의 추가 변형이면 VariantKeyBase + (변형 − 1) × 256 + 조합, 아니면 이웃 조합(0~255).
     private int ConnectionKey(Vector2Int cell, System.Func<Vector2Int, bool> connected)
     {
         int mask = ConnectionMask(cell, connected);
         int variants = InteriorVariantCount;
-        if (mask != 255 || variants == 0) return mask;
+        if (mask != 255 || variants == 0) return VariantKey(cell, mask);
         int variant = InteriorBlockComplete(cell, connected) ? InteriorVariant(InteriorBlock(cell), variants) : 0;
         int index = variant * InteriorPieces + InteriorPiece(cell);
         return interiorSprites[index] != null ? 256 + index : mask;
     }
+    // 이웃 조합 칸의 그림 변형 열쇠. 0번 변형이거나 그 변형 그림이 비었으면 원래 조합 그림이다.
+    private int VariantKey(Vector2Int cell, int mask)
+    {
+        int count = ConnectedVariantCount;
+        if (count <= 1) return mask;
+        int variant = ConnectedVariant(cell, count);
+        if (variant == 0) return mask;
+        int index = (variant - 1) * 256 + (mask & 255);
+        return index < connectedVariantSprites.Length && connectedVariantSprites[index] != null ? VariantKeyBase + index : mask;
+    }
+    /// <summary>칸이 고르는 이웃 조합 그림 변형 번호(0 = 원래 그림). 같은 칸은 늘 같은 값이다(결정적, 방 시드와 무관 — 안쪽 블록 해시와 다른 흐름).</summary>
+    public static int ConnectedVariant(Vector2Int cell, int count) => count <= 1 ? 0 : (int)(InteriorHash(new Vector2Int(cell.x * 3 + 1, cell.y * 5 + 2)) % (uint)count);
     /// <summary>칸이 속한 2×2칸 강판 블록(칸 좌표를 2로 내림 나눈 값, 음수 좌표도 내림).</summary>
     public static Vector2Int InteriorBlock(Vector2Int cell) => new Vector2Int(cell.x >> 1, cell.y >> 1);
     /// <summary>칸이 2×2칸 강판 블록에서 차지하는 조각 번호(0 왼쪽 아래, 1 오른쪽 아래, 2 왼쪽 위, 3 오른쪽 위).</summary>
@@ -176,7 +192,7 @@ public sealed class WaveTerrainCellView : MonoBehaviour
         view.spawnScaleY = spawnScaleY; view.despawnScaleY = despawnScaleY;
         view.connectedSprites = connectedSprites; view.collisionTile = collisionTile;
         view.connectedStyleTile = connectedStyleTile; view.connectedMaterial = connectedMaterial;
-        view.connectedLineMaterial = connectedLineMaterial; view.interiorSprites = interiorSprites;
+        view.connectedLineMaterial = connectedLineMaterial; view.interiorSprites = interiorSprites; view.connectedVariantSprites = connectedVariantSprites;
         view.spawnAlpha = spawnAlpha; view.spawnWidth = spawnWidth; view.despawnWidth = despawnWidth; view.outlineWidth = outlineWidth; view.sourceDuration = sourceDuration;
         if (kind == WaveCellKind.OneWayPlatform && view.image != null && view.image.sprite != null)
         {

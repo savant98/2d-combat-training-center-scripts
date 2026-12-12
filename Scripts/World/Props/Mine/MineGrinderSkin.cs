@@ -7,7 +7,9 @@ using UnityEngine;
 /// 빌린 공용 분쇄기 몸체(ChasingGrinderBody)의 설치 외곽(FixedCasing — Throat·Frame 6개) Renderer만 빌린 동안 끄고,
 /// 참호 윗면 가운데(분쇄선)를 원점으로 끝 조각·실 빔 타일·보강판·뒤판 타일·칼라·안내 봉 Sprite를 폭에 맞춰 붙인다.
 /// 몸체를 돌려주기 전(Detach)에 끈 Renderer를 원래대로 켠다 — 추격 분쇄기·분쇄 투입구가 같은 몸체를 그대로 다시 빌린다.
-/// 공용 몸체의 메시·재질·작동부(날·원판·드릴·흰 호)는 건드리지 않는다. 길이는 Tiled size.x로만 맞춘다(Scale 늘이기 없음).
+/// 공용 몸체의 메시·작동부(날·원판·드릴)는 건드리지 않는다. 길이는 Tiled size.x로만 맞춘다(Scale 늘이기 없음).
+/// 3차 누락 보완 B2(2026-12-12 사용자 결정 — 폐광 물체의 흰 발광 전면 취소, 함정은 붉은 발광 유지): 빌린 동안 작동부의 흰 세부 재질(detailSource)만
+/// 어두운 강철 세부 재질(detailDim)로 바꾸고, 돌려주기 전에 원래 재질로 되돌린다(붉은 날·드릴은 그대로).
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class MineGrinderSkin : MonoBehaviour
@@ -30,10 +32,13 @@ public sealed class MineGrinderSkin : MonoBehaviour
     [SerializeField, Tooltip("실 빔 타일이 참호 끝에서 안쪽으로 들어와 시작하는 거리(칸) — 끝 조각이 0.0583칸 겹쳐 덮는다.")] private float sillInset = .6028f - .0583f;
     [SerializeField, Tooltip("안내 봉이 참호 양 끝에서 안쪽으로 들어오는 거리(칸).")] private float rodInset = .05f;
     [SerializeField, Tooltip("보강판·칼라 간격 = 폭 / n, n = clamp(round(폭 / 이 값), 2, 24) — 몸체 톱날 배치와 같다.")] private float sawPitch = 2.6f;
+    [SerializeField, Tooltip("빌린 몸체 작동부에서 바꿀 흰 세부 재질(공용 MachineDetail). 비우면 바꾸지 않는다.")] private Material detailSource;
+    [SerializeField, Tooltip("빌린 동안 흰 세부 대신 쓸 어두운 강철 세부 재질(빛 밖에서는 보이지 않음).")] private Material detailDim;
 
     private Transform root;
     private readonly List<SpriteRenderer> pool = new();
     private readonly List<(Renderer renderer, bool enabled)> hidden = new();
+    private readonly List<Renderer> dimmed = new();
     private int poolCursor;
 
     /// <summary>덧층을 입힌 상태인지(검사용).</summary>
@@ -49,6 +54,7 @@ public sealed class MineGrinderSkin : MonoBehaviour
         Detach();
         if (body == null || span <= 0f) return;
         HideCasing(body);
+        DimDetails(body);
         EnsureRoot();
         root.localPosition = topCenter;
         root.localRotation = Quaternion.identity;
@@ -77,6 +83,9 @@ public sealed class MineGrinderSkin : MonoBehaviour
         foreach (var (renderer, enabled) in hidden)
             if (renderer != null) renderer.enabled = enabled;
         hidden.Clear();
+        foreach (var renderer in dimmed)
+            if (renderer != null) renderer.sharedMaterial = detailSource;
+        dimmed.Clear();
         if (root != null) root.gameObject.SetActive(false);
         Attached = false;
     }
@@ -91,6 +100,18 @@ public sealed class MineGrinderSkin : MonoBehaviour
         {
             hidden.Add((renderer, renderer.enabled));
             renderer.enabled = false;
+        }
+    }
+
+    // 설치 외곽(끈 Renderer)을 뺀 작동부에서 흰 세부 재질만 바꾼다. 한 Renderer에 재질 하나인 공용 몸체 메시라 sharedMaterial로 충분하다.
+    private void DimDetails(ChasingGrinderBody body)
+    {
+        if (detailSource == null || detailDim == null) return;
+        foreach (var renderer in body.GetComponentsInChildren<Renderer>(true))
+        {
+            if (renderer.sharedMaterial != detailSource) continue;
+            dimmed.Add(renderer);
+            renderer.sharedMaterial = detailDim;
         }
     }
 

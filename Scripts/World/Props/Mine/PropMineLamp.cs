@@ -4,7 +4,9 @@ using UnityEngine;
 /// <summary>
 /// 폐광 영구 전등(2026-12-09 폐광 2차 재설계 R3 — 사용자 요청 '상호작용 오브젝트로 영구적으로 켜는 전등'). 역(발판 섬)마다 둔다.
 /// - 꺼져 있으면 스위치 상자의 붉은 대기 점이 천천히 깜박인다(발광 문턱 위라 어둠 속에서도 보인다). 상호작용 키(↑)로 켜면 낡은 등처럼
-///   몇 번 깜박이다(igniteTime) 반경 11칸 어둠 광원(DarknessLight)·등 유리·아래로 퍼지는 빛 원뿔이 켜진다. 한 번 켜면 끄지 않는다(영구).
+///   몇 번 깜박이다(igniteTime) 반경 13칸 어둠 광원(DarknessLight)·등 유리·아래로 퍼지는 빛 원뿔이 켜진다. 한 번 켜면 끄지 않는다(영구).
+/// - 2026-12-11 어둠 개편(폐광 3차 누락 보완 — 승인 시안 빛 모델): 켠 전등은 주황(2700K → 1900K)·세기 1.35(웅덩이가 헬멧등보다 밝고 따뜻함),
+///   꺼진 전등은 붉은 대기 점 자리의 작은 붉은 광원(standbyLight, 1.5칸)이 대기 점과 함께 깜박인다. 광원 값은 MineLightPalette.
 /// - 던전에서는 방 기록(IDungeonPropMemory — DungeonRoomState.propMemory, 켬 = 1)에 남겨 다시 들어와도 켜진 채 선다.
 ///   던전 밖(기본 진행 Wave)에서는 기록 없이 동작한다. 배치 설정 lampLit = 처음부터 켜 둔다(하역장 등).
 /// - 전투 중에도 켤 수 있다(FacilityUse.Anytime — 어둠 속 전투를 돕는 장치). 물리 질의 없음(거리 판정은 FacilityInteractPoint), 크기 변형 없음(밝기만).
@@ -17,14 +19,15 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
     private static readonly string[] LitOptions = { "꺼짐(상호작용으로 켬)", "켜짐" };
 
     [Header("빛")]
-    [SerializeField, Min(1f), Tooltip("켜진 전등의 어둠 광원 반경(칸).")] private float radius = 11f;
-    [SerializeField, Range(0f, 1f), Tooltip("켜진 전등의 어둠 광원 세기.")] private float intensity = 1f;
+    [SerializeField, Min(1f), Tooltip("켜진 전등의 어둠 광원 반경(칸).")] private float radius = 13f;
+    [SerializeField, Range(0f, DarknessLight.MaxIntensity), Tooltip("켜진 전등의 어둠 광원 세기(1을 넘으면 웅덩이가 원래보다 밝다).")] private float intensity = 1.35f;
     [SerializeField, Min(.05f), Tooltip("켜질 때 깜박이다 안정되는 시간(초).")] private float igniteTime = .55f;
     [SerializeField, Min(.2f), Tooltip("꺼져 있을 때 붉은 대기 점의 깜박임 주기(초).")] private float standbyPeriod = 1.6f;
     [SerializeField, Tooltip("배치 설정 lampLit의 기본값(처음부터 켜 둠).")] private bool startLit;
 
     [Header("구성(생성 도구가 연결)")]
     [SerializeField] private DarknessLight lampLight;
+    [SerializeField, Tooltip("꺼져 있을 때 붉은 대기 점 자리에서 켜는 작은 붉은 광원(선택 — 비면 없음).")] private DarknessLight standbyLight;
     [SerializeField, Tooltip("광원 자리(등 유리 가운데, 루트 기준) — 격자 Tool 범위 원의 중심.")] private Vector2 lightLocal = new Vector2(0f, 1f);
     [SerializeField, Tooltip("켜지면 밝아지는 등 유리(흰 발광).")] private Renderer[] glass = Array.Empty<Renderer>();
     [SerializeField, Tooltip("켜지면 보이는 아래쪽 빛 원뿔.")] private Renderer[] beam = Array.Empty<Renderer>();
@@ -49,6 +52,7 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
     private Action<float> write;
     private bool live;
     private bool lit;
+    private float standbyIntensity = -1f;
     private bool settingLit;
     private float igniteClock = -1f;
     private float standbyClock;
@@ -63,6 +67,7 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
     public int Switches { get; private set; }
     public float Radius => radius;
     public DarknessLight Light => lampLight;
+    public DarknessLight StandbyLight => standbyLight;
     public FacilityInteractPoint InteractPoint => interactPoint;
     /// <summary>광원 자리(월드).</summary>
     public Vector2 LightPoint => transform.TransformPoint(lightLocal);
@@ -107,6 +112,7 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
         write = null;
         igniteClock = -1f;
         if (lampLight != null) lampLight.SetOn(false, 0f);
+        if (standbyLight != null) standbyLight.SetOn(false, 0f);
         glassLights?.Restore();
         beamLights?.Restore();
         standbyLights?.Restore();
@@ -133,6 +139,7 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
             lampLight.Radius = radius;
             lampLight.Intensity = intensity;
         }
+        if (standbyLight != null && standbyIntensity < 0f) standbyIntensity = standbyLight.Intensity;
     }
 
     // ── 켜기 ─────────────────────────────
@@ -168,9 +175,11 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
         {
             igniteClock = -1f;
             if (lampLight != null) lampLight.SetOn(false, 0f);
+            if (standbyLight != null) standbyLight.SetOn(true, 0f);
             Apply(0f, true);
             return;
         }
+        if (standbyLight != null) standbyLight.SetOn(false, instant ? 0f : .1f);
         if (instant)
         {
             igniteClock = -1f;
@@ -204,7 +213,9 @@ public sealed class PropMineLamp : MonoBehaviour, IDungeonPropPart, IDungeonProp
         // 꺼져 있음: 붉은 대기 점이 주기의 앞 25% 동안 밝게, 나머지는 흐리게.
         standbyClock += dt;
         float phase = Mathf.Repeat(standbyClock, standbyPeriod) / standbyPeriod;
-        standbyLights.Set(phase < .25f ? 1f : .3f);
+        float blink = phase < .25f ? 1f : .3f;
+        standbyLights.Set(blink);
+        if (standbyLight != null && standbyIntensity >= 0f) standbyLight.Intensity = standbyIntensity * blink;
     }
 
     private void ApplyIgnite(float t)

@@ -10,6 +10,11 @@ using UnityEngine.Animations;
 [DefaultExecutionOrder(200)]
 public sealed class WaveRoomBackdrop : MonoBehaviour
 {
+    /// <summary>
+    /// 방에 고정해 한 번만 그리는 배경 장식의 이름(배경 Prefab의 직계 자식). 반복 모듈의 복제 원본에서는 지우고 원본 배경에만 남긴다.
+    /// 원본 배경 루트는 방 기준점(origin)에 고정되고 이 자식은 층이 아니라 시차로 옮기지 않으므로 방 바닥·벽과 함께 있다(예: 파이오니어 결투장 폐선로).
+    /// </summary>
+    public const string FixedDecorName = "RoomFixedDecor";
     private sealed class Module
     {
         public Transform root;
@@ -108,6 +113,9 @@ public sealed class WaveRoomBackdrop : MonoBehaviour
         staging.SetActive(false);
         template = Instantiate(art, staging.transform, false);
         template.gameObject.SetActive(false);
+        // 방에 고정한 장식은 원본 배경에만 둔다. 복제 원본에 남으면 반복 모듈마다 같은 장식이 하나씩 더 생긴다.
+        var fixedDecor = template.Find(FixedDecorName);
+        if (fixedDecor != null) DestroyImmediate(fixedDecor.gameObject);
         // 깊이 합성(LobbyBackdropDepth)은 원본 배경의 것 하나만 돈다. 복제 모듈마다 붙어 있으면 켤 때마다 캡처 카메라를 따로 만들므로 복제 원본에서 뗀다.
         // 모듈은 원본과 같은 캡처 층(Prefab에 고정)을 물려받아 원본의 밴드 카메라가 함께 흐리게 그린다.
         foreach (var depth in template.GetComponentsInChildren<LobbyBackdropDepth>(true)) DestroyImmediate(depth);

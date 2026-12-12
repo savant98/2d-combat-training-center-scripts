@@ -1028,9 +1028,10 @@ public static partial class DungeonTemplateValidation
     /// 용접 빔(WelderRows)·낙석 강체 블록(DropBlock — 7차, 가장 높은 고체 받침까지 · OneWay는 받침이 아님)·투입구 윗줄(TopRow).
     /// blocked = 고체(지형·고체 Prop), interior = 실내 칸(빈 칸 + 실내의 고체), solids = 지형 고체(벽 옆 설치면 판정).
     /// </summary>
-    static HashSet<Vector2Int> TrapDanger(WaveSpawnInfo spawn, RectInt area, Func<Vector2Int, bool> blocked, Func<Vector2Int, bool> interior, HashSet<Vector2Int> solids)
-        => TrapDanger(spawn, area, blocked, interior, solids.Contains);
-    static HashSet<Vector2Int> TrapDanger(WaveSpawnInfo spawn, RectInt area, Func<Vector2Int, bool> blocked, Func<Vector2Int, bool> interior, Func<Vector2Int, bool> terrainSolid)
+    static HashSet<Vector2Int> TrapDanger(WaveSpawnInfo spawn, RectInt area, Func<Vector2Int, bool> blocked, Func<Vector2Int, bool> interior, HashSet<Vector2Int> solids, HashSet<Vector2Int> rails = null)
+        => TrapDanger(spawn, area, blocked, interior, solids.Contains, rails);
+    /// <param name="rails">폐광 레일 윗면이 지나는 칸(MineRailCells — 폐광 낙석 OreDrop 덩이가 레일에서 부서진다). 없으면 null.</param>
+    static HashSet<Vector2Int> TrapDanger(WaveSpawnInfo spawn, RectInt area, Func<Vector2Int, bool> blocked, Func<Vector2Int, bool> interior, Func<Vector2Int, bool> terrainSolid, HashSet<Vector2Int> rails = null)
     {
         var cells = new HashSet<Vector2Int>(CellsOf(area));
         var entry = DungeonPropCatalogSO.Lookup(spawn.prefab);
@@ -1080,6 +1081,10 @@ public static partial class DungeonTemplateValidation
                 // 7차 V1: 강체 블록 — 열마다 첫 고체 받침을 찾아 가장 높은 받침에서 모든 열이 멈춘다(Rules7 DropBlockCells, OneWay는 지나감 — R1).
                 cells.UnionWith(DropBlockCells(area, blocked, interior, out _, out _));
                 break;
+            case DungeonPropCatalogSO.Danger.OreDrop:
+                // 폐광 낙석(A5): 광석 덩이 3개 — 차지 열 ± 1열, 열마다 첫 고체 칸 앞에서 멈추거나 레일 칸까지(RulesMineRockfall OreDropCells, OneWay는 지나감).
+                cells.UnionWith(OreDropCells(area, blocked, interior, rails, out _));
+                break;
             case DungeonPropCatalogSO.Danger.TopRow:
                 for (int x = area.xMin; x < area.xMax; x++) cells.Add(new Vector2Int(x, area.yMax));
                 break;
@@ -1113,11 +1118,13 @@ public static partial class DungeonTemplateValidation
         // 함정 칸 + 위험 범위(빌더 DangerCells). 실내 = 실내 빈 칸 + 실내 외접 사각형 안의 고체(빌더 plan.Interior와 같은 뜻).
         bool InteriorCell(Vector2Int c) => region != null ? region.Contains(c) || (hard(c) && interior.Contains(c)) : interior.Contains(c);
         var traps = new List<(string name, HashSet<Vector2Int> cells)>();
+        HashSet<Vector2Int> railCells = null;   // 폐광 낙석이 있을 때만 레일 칸을 구한다
         for (int i = 0; i < mapSpawns.Length; i++)
         {
             var spawn = mapSpawns[i];
             if (spawn?.prefab == null || !IsTrap(spawn.prefab)) continue;
-            traps.Add(($"#{i + 1} {spawn.prefab.name}", TrapDanger(spawn, TrapArea(spawn, mapOffset), hard, InteriorCell, solids)));
+            if (railCells == null && DungeonPropCatalogSO.Lookup(spawn.prefab)?.danger == DungeonPropCatalogSO.Danger.OreDrop) railCells = MineRailCells(mapSpawns, mapOffset);
+            traps.Add(($"#{i + 1} {spawn.prefab.name}", TrapDanger(spawn, TrapArea(spawn, mapOffset), hard, InteriorCell, solids, railCells)));
         }
         bool groundOk = false, airOk = false;
         foreach (var zone in zones)

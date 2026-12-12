@@ -48,8 +48,9 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
     /// <summary>
     /// 함정 위험 범위 모양(빌더 DangerCells와 같은 계산). 순서·값을 바꾸지 않는다(에셋에 int로 저장).
     /// 7차(DESIGN_V7 V1): 값 5는 옛 폐자재 슈트 ChuteDown(열마다 아래로 광선)의 이름만 DropBlock으로 바꿨다 — 낙석 구조물의 강체 블록(가장 높은 고체 받침에서 모든 열이 멈춤, OneWay는 받침이 아님).
+    /// 값 7 OreDrop(폐광 3차 누락 보완 A5): 폐광 낙석의 광석 덩이 — 차지 열 ± 1열이 열마다 첫 고체 칸 앞 또는 레일 칸까지(OneWay는 지나감).
     /// </summary>
-    public enum Danger { None, Circle, Ray, Stroke, WelderRows, DropBlock, TopRow }
+    public enum Danger { None, Circle, Ray, Stroke, WelderRows, DropBlock, TopRow, OreDrop }
     /// <summary>팔레트 묶음(장식·플랫폼·파괴·함정·시설·표식).</summary>
     public enum Group { Decoration, Platform, Breakable, Trap, Facility, Marker, Other }
     public static readonly string[] GroupLabels = { "장식", "플랫폼", "파괴", "함정", "시설", "표식", "기타" };
@@ -377,11 +378,20 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         .Append("LaserEmitterCell").Distinct().ToArray();
     /// <summary>폐광 테마 폴더 이름(<see cref="DungeonTemplateValidation.MineTheme"/>와 같다).</summary>
     public const string MineTheme = DungeonTemplateValidation.MineTheme;
-    /// <summary>폐광에서 Variant로 바꿔 쓰는 원본(경로 크레인·고정 크레인·관 출입구).</summary>
-    public static readonly string[] MineReplacedPrefabs = { "DungeonPropCraneHook", "DungeonPropCraneAnchor", "DungeonPipeDoor" };
-    /// <summary>Mine 테마 규칙 이유(2차 재설계 R5 시드).</summary>
+    /// <summary>
+    /// 폐광에서 Variant로 바꿔 쓰는 원본(경로 크레인·고정 크레인·관 출입구 — 2차 재설계 R5, 공용 파괴형 6·장식 3·컨베이어·수리대·피스톤·가시 —
+    /// 3차 누락 보완 B2 2026-12-12: 폐광 템플릿은 외형만 바꾼 <see cref="MineEntries"/>의 Variant를 쓴다).
+    /// </summary>
+    public static readonly string[] MineReplacedPrefabs =
+    {
+        "DungeonPropCraneHook", "DungeonPropCraneAnchor", "DungeonPipeDoor",
+        "DungeonPropScrapCrate", "DungeonPropPartsBin", "DungeonPropToolCabinet", "DungeonPropPalletStack", "DungeonPropReinforcedCrate", "DungeonPropGlassPartition",
+        "DungeonPropGearDrive", "DungeonPropWarningSign", "DungeonPropConsole", "DungeonPropConveyorBelt", "DungeonPropRepairStation", "PistonTrapCell", "SpikeTrapCell",
+    };
+    /// <summary>Mine 테마 규칙 이유(2차 재설계 R5 시드 + 3차 누락 보완 B2).</summary>
     public const string MineThemeReason = "폐광(Mine 테마) 템플릿은 폐광 Variant를 씁니다 — 경로 크레인은 DungeonPropMinePathCrane, 고정 크레인은 DungeonPropMineFixedCrane, "
-        + "출입구는 DungeonPropMineTunnelDoor(템플릿 빌더·편집기가 자동으로 고름). 원본 크레인·관 출입구와 연구소(Lab) Prop은 두지 않습니다(2차 재설계 R5).";
+        + "출입구는 DungeonPropMineTunnelDoor(템플릿 빌더·편집기가 자동으로 고름). 원본 크레인·관 출입구와 연구소(Lab) Prop은 두지 않습니다(2차 재설계 R5). "
+        + "공용 파괴형·장식·컨베이어·수리대·피스톤·가시도 폐광 Variant(DungeonPropMine*·MinePistonTrapCell·MineSpikeTrapCell — 외형만 폐광 최종 아트, 기능 동일)를 씁니다(3차 누락 보완 B2).";
     /// <summary>폐광(Mine 테마) 금지 목록: Variant로 바꿔 쓰는 원본(<see cref="MineReplacedPrefabs"/>) + 연구소 Prop 시드 전부(이름 머리 Lab).</summary>
     public static string[] MineForbiddenPrefabs() => MineReplacedPrefabs
         .Concat(DefaultEntries().Select(e => e.prefabName).Where(name => name.StartsWith(LabPrefix, StringComparison.Ordinal))).Distinct().ToArray();
@@ -522,6 +532,24 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
             E("MineRotatingSawCell", "폐광 회전 톱날", Kind.Trap, Mount.Any, Collision.None, 1, 1, RA, '*'),
             // 폐광 3차 G5a: 출입구 잔해 — 루프 운송 목표(MineHaulObjectiveSO)가 잠긴 출입구 홈에 세운다(체력제 — 고체는 출입구 blocker, 서거나 막히는 충돌체 없음).
             E("DungeonPropMineDoorRubble", "출입구 잔해", Kind.Destructible, Mount.Any, Collision.None, 2, 3, R0, '#'),
+            // 폐광 3차 누락 보완(2026-12-11 — 4차 승인 시안): 벽걸이 전등(전등 Variant — 지도 글자는 기준 장치와 같게)·폐광 낙석(천장 광석 빈).
+            E("DungeonPropMineWallLamp", "폐광 벽걸이 전등", Kind.Interactive, Mount.Floor, Collision.None, 2, 3, R0, 'B'),
+            E("DungeonPropMineRockfall", "폐광 낙석", Kind.Trap, Mount.Ceiling, Collision.None, 3, 1, R0, 'j'),
+            // 폐광 3차 누락 보완 B2(2026-12-12 — P5 시안 승인, 사용자 결정 '흰 발광 전면 취소·함정 붉은 발광 유지'): 템플릿 공용 물체의 폐광 Variant.
+            // 기능·배치 설정 키·판정·차지 칸·지도 글자는 기준 장치 그대로이고 외형만 폐광 최종 아트 Sprite다(흰 외곽·흰 기능선 없음).
+            E("DungeonPropMineOreCrate", "광석 나무 상자", Kind.Destructible, Mount.Floor, Collision.None, 1, 1, R0, 'X'),
+            E("DungeonPropMineOreTub", "광석 통", Kind.Destructible, Mount.Floor, Collision.None, 1, 1, R0, 'o'),
+            E("DungeonPropMineLocker", "광부 공구함", Kind.Destructible, Mount.Floor, Collision.None, 1, 2, R0, 'i'),
+            E("DungeonPropMineTieStack", "침목 더미", Kind.Destructible, Mount.Floor, Collision.None, 2, 1, R0, 'l'),
+            E("DungeonPropMineBlastCrate", "발파 자재 상자", Kind.Destructible, Mount.Floor, Collision.None, 2, 2, R0, 'x'),
+            E("DungeonPropMineGlassPartition", "폐연구실 유리 칸막이", Kind.Destructible, Mount.Floor, Collision.None, 1, 3, R0, '|'),
+            E("DungeonPropMineWinchDrive", "권양 기어 구동부", Kind.Decoration, Mount.Any, Collision.None, 3, 3, RA, 'G'),
+            E("DungeonPropMineSign", "갱내 경고판", Kind.Decoration, Mount.Any, Collision.None, 1, 1, RA, '!'),
+            E("DungeonPropMineConsole", "폐연구실 콘솔", Kind.Decoration, Mount.Floor, Collision.None, 2, 2, R0, 'C'),
+            E("DungeonPropMineConveyor", "폐광 컨베이어", Kind.Mobility, Mount.Any, Collision.Solid, 4, 1, R0, '>'),
+            E("DungeonPropMineRepairStation", "폐연구실 수리대", Kind.Interactive, Mount.Floor, Collision.None, 2, 2, R0, 'M'),
+            E("MinePistonTrapCell", "폐광 피스톤", Kind.Trap, Mount.Rot, Collision.None, 1, 1, RA, 'm'),
+            E("MineSpikeTrapCell", "폐광 가시 함정", Kind.Trap, Mount.Rot, Collision.None, 1, 1, RA, '^'),
         };
         Entry Of(string name) => list.First(e => e.prefabName == name);
         Of("DungeonPropMineRail").note = "점 0 = 놓은 칸의 바닥선(레일 윗면). 레일 끝이 다른 레일 위(0.3칸 안)에 닿으면 갈림길·합류(탑승자 ↑/↓로 선택), 장치 없는 끝은 끊긴 레일(광차가 튀어 나감). "
@@ -557,6 +585,33 @@ public sealed class DungeonPropCatalogSO : ScriptableObject
         saw.danger = Danger.Circle; saw.dangerKey = "length"; saw.dangerBase = 3f; saw.dangerExtra = .4f; saw.phaseKey = "sawStartAngle";
         saw.note = "RotatingSawCell Variant(폐광 3차 B5 — 기능·설정 키 동일: length·sawStartAngle). 받침·구동 기어·팔·허브만 폐광 최종 아트 Sprite로 바꿨다(칼날·원판 그대로). "
             + "팔 길이에 맞춰 팔 타일·팔 끝이 늘고 줄며, 팔 1칸이면 받침 발광이 짧은 그림으로 바뀐다.";
+        Of("DungeonPropMineWallLamp").note = "폐광 전등 Variant(폐광 3차 누락 보완 A6 — 4차 승인 벽걸이 시안): 좁은 갱도용, 반경 10칸. 바닥에 닿지 않고 암벽에 매달린다(차지 2×3 — 아랫줄은 서는 자리). "
+            + "기능·설정 키(lampLit)·방 기록은 바닥 전등과 같다. 바닥 전등(13칸)을 둘 높이가 없는 보행로·짧은 역에 둔다.";
+        // 폐광 3차 누락 보완 B2: 기준 장치와 같은 중력형·길이 설정형·함정 위험 범위(유리 칸막이는 기준도 중력형이 아니다).
+        foreach (var name in new[] { "DungeonPropMineOreCrate", "DungeonPropMineOreTub", "DungeonPropMineLocker", "DungeonPropMineTieStack", "DungeonPropMineBlastCrate" }) Of(name).gravity = true;
+        Of("DungeonPropMineConveyor").lengthKey = "conveyorLength";
+        var piston = Of("MinePistonTrapCell");
+        piston.danger = Danger.Stroke; piston.dangerKey = "stroke"; piston.dangerBase = 2f; piston.dangerExtra = 0f; piston.phaseKey = "pistonOffset";
+        Of("MineSpikeTrapCell").danger = Danger.None;
+        const string B2Note = "폐광 3차 누락 보완 B2 Variant — 기능·배치 설정 키·판정·차지 칸은 기준 {0} 그대로, 외형만 폐광 최종 아트(흰 외곽·흰 기능선 없음{1}).";
+        Of("DungeonPropMineOreCrate").note = string.Format(B2Note, "DungeonPropScrapCrate", " · 부서지면 판재가 부러진 잔해");
+        Of("DungeonPropMineOreTub").note = string.Format(B2Note, "DungeonPropPartsBin", " · 부서지면 찢긴 통 잔해");
+        Of("DungeonPropMineLocker").note = string.Format(B2Note, "DungeonPropToolCabinet", " · 부서지면 구겨진 함 잔해");
+        Of("DungeonPropMineTieStack").note = string.Format(B2Note, "DungeonPropPalletStack", " · 부서지면 부러진 침목");
+        Of("DungeonPropMineBlastCrate").note = string.Format(B2Note, "DungeonPropReinforcedCrate", " · 경고 도장은 칠이라 빛나지 않음");
+        Of("DungeonPropMineGlassPartition").note = string.Format(B2Note, "DungeonPropGlassPartition", " · 금 간 회색 유리");
+        Of("DungeonPropMineWinchDrive").note = string.Format(B2Note, "DungeonPropGearDrive", " · 큰 기어·피니언·로프 드럼이 돈다, 붉은 모터등 없음");
+        Of("DungeonPropMineSign").note = string.Format(B2Note, "DungeonPropWarningSign", " · 경고 도장은 칠 — 붉은 점멸 없음");
+        Of("DungeonPropMineConsole").note = string.Format(B2Note, "DungeonPropConsole", " · 꺼진 콘솔(깨진 화면 — 깜박임·흐름 없음)");
+        Of("DungeonPropMineConveyor").note = string.Format(B2Note, "DungeonPropConveyorBelt", " · 진행 방향 갈매기는 칠, 길이 conveyorLength·방향은 기준과 같음");
+        Of("DungeonPropMineRepairStation").note = string.Format(B2Note, "DungeonPropRepairStation", " · '+' 표시는 칠, 수리 팔·상호작용 강조는 기준과 같음");
+        Of("MinePistonTrapCell").note = string.Format(B2Note, "PistonTrapCell", " · 받침만 강철 — 작동부·붉은 가시 그대로, 흰 세부 선은 어두운 강철");
+        Of("MineSpikeTrapCell").note = string.Format(B2Note, "SpikeTrapCell", " · 받침만 강철 — 붉은 칼날 그대로, 흰 작동 봉은 어두운 강철");
+        var ore = Of("DungeonPropMineRockfall");
+        ore.danger = Danger.OreDrop;
+        ore.note = "폐광 낙석(폐광 3차 누락 보완 A5 — 4차 승인 시안: 광석 빈 출구 + 이중 클램셸 게이트 + 걸쇠 폴). 천장 면에 붙인다(차지 3×1). "
+            + "Player 몸통이 감지 구역(천장 아래 0.9~감지 깊이 oreTriggerDepth 기본 6칸 · 폭 2.2칸)에 들면 0.8초 경고(폴 들림·붉은 끝 깜박임·먼지·작은 돌) 뒤 광석 덩이 3개가 흩어지며 떨어진다. "
+            + "덩이는 고체 받침이나 레일 윗면에서 부서진다(OneWay는 지나감 — 보행로 위에는 두지 않는다). 한 번만 쏟아지고 방 기록에 남는다. 레일이 천장 가까이 오르는 구간·좁은 갱도에 둔다.";
         return list;
     }
 

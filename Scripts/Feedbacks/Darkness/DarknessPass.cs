@@ -9,8 +9,9 @@ using UnityEngine.Rendering.Universal;
 
 // 화면 어둠 Render Graph 패스(2026-12-08). 현재 화면 색을 복사한 뒤 어둠 Material로 원래 대상에 다시 그린다(ScreenDistortionPass와 같은 2단계).
 // - Volume(DarknessVolume)은 기록 시점에 읽는다. intensity가 0이면(어둠 Zone이 없으면) 아무것도 기록하지 않는다.
-// - 광원 배열은 항상 16칸(float4 × 3)으로 넘기고 남는 칸은 0이다. 0번 칸 = Player 시야(몸 중심에서 조금 위, 반경 = Volume 시야 반경 ×
+// - 광원 배열은 항상 16칸(float4 × 5)으로 넘기고 남는 칸은 0이다. 0번 칸 = Player 시야(몸 중심에서 조금 위, 반경 = Volume 시야 반경 ×
 //   DarknessSight 배수), 1~15번 칸 = 화면에 걸친 DarknessLight 중 점수(세기 × 반경 / (반경 + 화면 중앙까지 거리)) 상위.
+// - 2026-12-11 어둠 개편: 칸마다 가운데 색·가장자리 색(선형)과 꼬리 F를 함께 넘긴다(셰이더가 색 있는 빛을 더한다). 세기는 0~2.
 // - 화면 위치는 카메라 투영(뷰포트 좌표)을 그대로 Blit UV로 쓴다(ScreenDistortionPass 머리 주석 — GL.GetGPUProjectionMatrix를 쓰면
 //   D3D에서 상하가 뒤집힌다). 반경은 화면 높이 비율로 넘기고, 셰이더는 (UV 차이 × (가로세로비, 1))로 월드에서 둥근 원을 만든다.
 // - 원뿔 방향은 (빛 위치 + 월드 방향)을 투영한 화면 방향(가로세로비를 곱한 공간, 길이 1)이다.
@@ -25,6 +26,8 @@ public sealed class DarknessPass : ScriptableRenderPass
     private static readonly int LightsId = Shader.PropertyToID("_DarknessLights");
     private static readonly int ConesId = Shader.PropertyToID("_DarknessCones");
     private static readonly int ShapesId = Shader.PropertyToID("_DarknessShapes");
+    private static readonly int ColorsId = Shader.PropertyToID("_DarknessColors");
+    private static readonly int EdgesId = Shader.PropertyToID("_DarknessEdges");
     private static readonly int CountId = Shader.PropertyToID("_DarknessCount");
     private static readonly int AxisId = Shader.PropertyToID("_DarknessAxis");
     private static readonly int AmbientId = Shader.PropertyToID("_DarknessAmbient");
@@ -40,7 +43,7 @@ public sealed class DarknessPass : ScriptableRenderPass
 
     private struct Candidate
     {
-        public Vector4 light, cone, shape;
+        public Vector4 light, cone, shape, color, edge;
         public float score;
     }
 
@@ -52,10 +55,12 @@ public sealed class DarknessPass : ScriptableRenderPass
     }
 
     // 칸별 값. lights = (UV x, UV y, 반경(화면 높이 비율), 세기), cones = (화면 방향 x, y, cos 안쪽 반각, cos 바깥 반각),
-    // shapes = (부드러움, 깜박임 배율, 0, 0)
+    // shapes = (부드러움, 깜박임 배율, 꼬리 F, 0), colors·edges = 가운데·가장자리 색(선형 rgb)
     private readonly Vector4[] lightData = new Vector4[DarknessRenderer.MaxLights];
     private readonly Vector4[] coneData = new Vector4[DarknessRenderer.MaxLights];
     private readonly Vector4[] shapeData = new Vector4[DarknessRenderer.MaxLights];
+    private readonly Vector4[] colorData = new Vector4[DarknessRenderer.MaxLights];
+    private readonly Vector4[] edgeData = new Vector4[DarknessRenderer.MaxLights];
     private readonly List<Candidate> candidates = new();
     private Material material;
     private bool warned;
@@ -103,6 +108,8 @@ public sealed class DarknessPass : ScriptableRenderPass
         material.SetVectorArray(LightsId, lightData);
         material.SetVectorArray(ConesId, coneData);
         material.SetVectorArray(ShapesId, shapeData);
+        material.SetVectorArray(ColorsId, colorData);
+        material.SetVectorArray(EdgesId, edgeData);
         material.SetFloat(CountId, count);
         material.SetVector(AxisId, new Vector4(aspect, 1f, 0f, 0f));
         material.SetVector(AmbientId, ambientVector);
@@ -132,6 +139,9 @@ public sealed class DarknessPass : ScriptableRenderPass
             frame = Time.frameCount,
             count = count,
             sight = lightData[0],
+            sightShape = shapeData[0],
+            sightColor = colorData[0],
+            sightEdge = edgeData[0],
             sightRadius = sightRadiusWorld,
             sightMultiplier = sightMultiplier,
             aspect = aspect,
@@ -221,6 +231,8 @@ public sealed class DarknessPass : ScriptableRenderPass
             lightData[i] = Vector4.zero;
             coneData[i] = CircleCone;
             shapeData[i] = Vector4.zero;
+            colorData[i] = Vector4.zero;
+            edgeData[i] = Vector4.zero;
         }
 
         Matrix4x4 viewProjection = camera.projectionMatrix * camera.worldToCameraMatrix;
@@ -236,8 +248,10 @@ public sealed class DarknessPass : ScriptableRenderPass
             float radius = sightRadiusWorld * UnitToHeight(camera, viewProjection, sightWorld, sightUv);
             if (radius > 0f)
             {
-                lightData[0] = new Vector4(sightUv.x, sightUv.y, radius, 1f);
-                shapeData[0] = new Vector4(volume.sightSoftness.value, 1f, 0f, 0f);
+                lightData[0] = new Vector4(sightUv.x, sightUv.y, radius, volume.sightIntensity.value);
+                shapeData[0] = new Vector4(volume.sightSoftness.value, 1f, volume.sightTail.value, 0f);
+                colorData[0] = Linear(volume.sightColor.value);
+                edgeData[0] = Linear(volume.sightEdgeColor.value);
             }
         }
 
@@ -287,9 +301,11 @@ public sealed class DarknessPass : ScriptableRenderPass
             float gap = new Vector2((uv.x - 0.5f) * aspect, uv.y - 0.5f).magnitude;
             candidates.Add(new Candidate
             {
-                light = new Vector4(uv.x, uv.y, radius, Mathf.Clamp01(strength)),
+                light = new Vector4(uv.x, uv.y, radius, Mathf.Clamp(strength, 0f, DarknessLight.MaxIntensity)),
                 cone = cone,
-                shape = new Vector4(light.Softness, light.Flicker, 0f, 0f),
+                shape = new Vector4(light.Softness, light.Flicker, light.Tail, 0f),
+                color = Linear(light.Color),
+                edge = Linear(light.EdgeColor),
                 score = strength * radius / (radius + gap + 0.05f),
             });
         }
@@ -306,9 +322,18 @@ public sealed class DarknessPass : ScriptableRenderPass
             lightData[i + 1] = candidate.light;
             coneData[i + 1] = candidate.cone;
             shapeData[i + 1] = candidate.shape;
+            colorData[i + 1] = candidate.color;
+            edgeData[i + 1] = candidate.edge;
         }
 
         count = 1 + take;
+    }
+
+    // 인스펙터 색(sRGB)을 셰이더용 선형 rgb로.
+    private static Vector4 Linear(Color color)
+    {
+        Color linear = color.linear;
+        return new Vector4(linear.r, linear.g, linear.b, 0f);
     }
 
     // 화면용(보간) 포즈 기준 Player 몸 중심(루트 Collider 중심) + 위로 height칸.
@@ -366,6 +391,10 @@ public struct DarknessFrameInfo
     public int count;
     // 0번 칸 = (UV x, UV y, 반경(화면 높이 비율), 세기). Player가 없으면 0
     public Vector4 sight;
+    // 0번 칸 모양(부드러움, 1, 꼬리 F, 0)과 가운데·가장자리 색(선형)
+    public Vector4 sightShape;
+    public Vector4 sightColor;
+    public Vector4 sightEdge;
     // 시야 반경(칸)과 그때의 DarknessSight 배수
     public float sightRadius;
     public float sightMultiplier;
