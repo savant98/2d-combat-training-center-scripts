@@ -315,21 +315,9 @@ public class LaserStormAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        if (playerTr == null)
-            return controller.transform.position.y;
-
-        Vector2 origin = new Vector2(x, playerTr.position.y + StormData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            StormData.groundCheckDistance,
-            StormData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        if (playerTr == null) return controller.transform.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            StormData.groundCheckStartHeight, StormData.groundCheckDistance, StormData.teleportBlockMask);
     }
 
     private void FacePlayer()

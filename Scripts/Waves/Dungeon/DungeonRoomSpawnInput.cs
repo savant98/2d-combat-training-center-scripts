@@ -181,13 +181,13 @@ public static class DungeonSpawnBlockers
         {
             var area = foot;
             // 작동 범위가 '맞으면 위험한 자리'가 아닌 함정(포탑 사거리처럼 방 대부분을 덮는 조준 범위)은 범위를 막지 않는다(IDungeonSpawnRangeExempt).
-            if (target.GetComponentInChildren<IDungeonSpawnRangeExempt>(true) == null && TryRange(target, tool, info, out var range)) area = Union(area, range);
+            if (target.GetComponentInChildren<IDungeonSpawnRangeExempt>(true) == null && TryRange(target, tool, info, out var range)) area = RoomRect.Union(area, range);
             foreach (var collider in target.GetComponentsInChildren<Collider2D>(false))
             {
                 if (collider == null || !collider.enabled) continue;
                 var b = collider.bounds;
                 if (b.size.sqrMagnitude <= 0f) continue;
-                area = Union(area, new Rect((Vector2)b.min - origin, b.size));
+                area = RoomRect.Union(area, new Rect((Vector2)b.min - origin, b.size));
             }
             exclusions.Add(Rect.MinMaxRect(area.xMin - margin, area.yMin - margin, area.xMax + margin, area.yMax + margin));
             return;
@@ -270,6 +270,4 @@ public static class DungeonSpawnBlockers
         rect = Rect.MinMaxRect(center.x - extent.x, center.y - extent.y, center.x + extent.x, center.y + extent.y);
         return true;
     }
-
-    private static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
 }

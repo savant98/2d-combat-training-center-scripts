@@ -519,14 +519,5 @@ public sealed class DungeonTerminalServerWidget : MonoBehaviour
         if (group != null && !Mathf.Approximately(group.alpha, a)) group.alpha = a;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
 }

@@ -14,6 +14,18 @@ public class WaveManager : MonoBehaviour
     public WaveDataSO Data => waveData;
     public IReadOnlyList<WorldEntityBase> WorldEntities => currentWaveEntities;
     internal IReadOnlyCollection<EnemyController> EnemiesInCurrentWave => currentWaveEnemies;
+
+    // 튜토리얼은 현재 Wave가 소유한 적만 본다. 풀 대기 중인 적과 다른 방의 브레이크는 제외한다.
+    internal bool HasShieldBreakInCurrentWave()
+    {
+        foreach (var enemy in currentWaveEnemies)
+        {
+            if (enemy == null || !enemy.gameObject.activeInHierarchy || enemy.Health == null) continue;
+            var shield = enemy.Health.enemyShieldSystem;
+            if (shield != null && (shield.IsBreaking || shield.SuccessfulBreakCount > 0)) return true;
+        }
+        return false;
+    }
     public Transform SpawnRoot => spawnRoot;
     private WavePlayerStart playerStartSequence;
     private readonly Dictionary<WaveSpawnInfo, WorldEntityBase> preparedCourses = new();

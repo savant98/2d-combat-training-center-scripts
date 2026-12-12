@@ -222,10 +222,7 @@ public class LandMine : ProjectileBase
 
             if (ownerFaction == Faction.Player && health is EnemyHealth enemy)
             {
-                if (enemy.enemyShieldSystem == null)
-                    enemy.TakeDamage(damageInfo, transform.position);
-                else
-                    enemy.enemyShieldSystem.TakeDamage(damageInfo, transform.position);
+                enemy.ReceiveWeaponHit(damageInfo, transform.position);
 
                 Vector2 hitPoint = hit.ClosestPoint(transform.position);
                 OnHitEnemy?.Invoke(owner, hitPoint);

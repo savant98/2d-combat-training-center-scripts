@@ -365,26 +365,9 @@ public sealed class DungeonObjectivePanel : MonoBehaviour, IDungeonObjectiveView
         return mask;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is Object unityObject && unityObject == null) { source = null; return false; }
-        return true;
-    }
-
-    private bool ThreatAlive()
-    {
-        if (threatSource == null) return false;
-        if (threatSource is Object unityObject && unityObject == null) { threatSource = null; return false; }
-        return true;
-    }
-
-    private bool ExitAlive()
-    {
-        if (exitSource == null) return false;
-        if (exitSource is Object unityObject && unityObject == null) { exitSource = null; return false; }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
+    private bool ThreatAlive() => DungeonViewSource.IsAlive(ref threatSource);
+    private bool ExitAlive() => DungeonViewSource.IsAlive(ref exitSource);
 
     private void Update() => Advance(Time.unscaledDeltaTime);
 

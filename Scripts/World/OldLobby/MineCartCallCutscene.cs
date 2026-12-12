@@ -637,7 +637,7 @@ public sealed class MineCartCallCutscene : MonoBehaviour, ISkippableCinematic, M
         var confiner = roomCamera != null ? roomCamera.GetComponent<CinemachineConfiner2D>() : null;
         if (confiner != null && confiner.BoundingShape2D is BoxCollider2D collider)
         {
-            box = WorldRect(collider);
+            box = RoomRect.WorldRect(collider);
             return true;
         }
         box = default;
@@ -747,14 +747,5 @@ public sealed class MineCartCallCutscene : MonoBehaviour, ISkippableCinematic, M
         float x = area.width > halfWidth * 2f ? Mathf.Clamp(point.x, area.xMin + halfWidth, area.xMax - halfWidth) : area.center.x;
         float y = area.height > halfHeight * 2f ? Mathf.Clamp(point.y, area.yMin + halfHeight, area.yMax - halfHeight) : area.center.y;
         return new Vector2(x, y);
-    }
-
-    // Collider.bounds는 물리 동기화보다 늦을 수 있어 Transform·offset·size로 계산한다(회전 없는 상자).
-    private static Rect WorldRect(BoxCollider2D box)
-    {
-        var t = box.transform;
-        Vector2 center = t.TransformPoint(box.offset);
-        Vector2 size = Vector2.Scale(box.size, new Vector2(Mathf.Abs(t.lossyScale.x), Mathf.Abs(t.lossyScale.y)));
-        return new Rect(center - size * .5f, size);
     }
 }

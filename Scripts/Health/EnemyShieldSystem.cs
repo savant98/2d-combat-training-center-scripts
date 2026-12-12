@@ -163,8 +163,8 @@ public class EnemyShieldSystem : MonoBehaviour
             return;
         }
 
-        // 쉴드 회복
-        if (CurrentShield < MaximumShield)
+        // 재생을 끈 적은 값이 변하지 않는다. 피해와 브레이크 회복은 각 처리 시점에 표시한다.
+        if (CurrentShield < MaximumShield && data.shieldRegenRate != 0f)
         {
             CurrentShield = Mathf.Min(MaximumShield, CurrentShield + data.shieldRegenRate * Time.deltaTime);
             ShowRegenShield();

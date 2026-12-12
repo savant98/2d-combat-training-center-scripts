@@ -12,10 +12,8 @@ using UnityEngine;
 //       판정은 보이는 칼(투영한 길이)이 이번 프레임에 휩쓴 자리를 모터의 OverlapAttackBox로 나눠 덮고, 타마다 Player를 한 번만 맞힌다.
 // 회수: 칼을 위(화면 평면)로 세우고 팔·몸을 제자리로 돌린다.
 // 준비부터 회수까지 넉백을 무시한다. 발판 끝에서는 앞으로 나가지 않는다.
-public sealed class FencerSlashComboAbility : AiAbility
+public sealed class FencerSlashComboAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
-
     // 칼 자세: 휘두르는 면 각도·면 기울기·팔 각도(도)
     private struct Pose
     {
@@ -33,7 +31,6 @@ public sealed class FencerSlashComboAbility : AiAbility
     }
 
     private FencerSlashComboDataSO settings;
-    private FencerComboRunner combo;
     private readonly HashSet<HealthBase> struck1 = new(), struck2 = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
@@ -58,15 +55,11 @@ public sealed class FencerSlashComboAbility : AiAbility
     private Pose Cut2EndPose => new(settings.cut2EndSwing, settings.cut2EndTilt, settings.cut2EndArm);
     private Vector2 WindupOffset => new(-settings.raiseOffset.x, settings.raiseOffset.y);
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (FencerSlashComboDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
         playerLayer = LayerMask.GetMask("Player");
     }
-
-    private void OnDisable() => Cleanup();
 
     /// <summary>
     /// 휘두르는 면 각도 swing(도, 0 = 위, + = 앞)과 면 기울기 tilt(도, + = 위쪽이 화면 안쪽)로 칼 3D 방향을 만든다
@@ -328,18 +321,8 @@ public sealed class FencerSlashComboAbility : AiAbility
         controller.Velocity.x = Mathf.MoveTowards(controller.Velocity.x, 0f, 30f * Time.deltaTime);
     }
 
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
+    protected override void ResetStep()
     {
         stage = 0;
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
     }
 }

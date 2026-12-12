@@ -647,38 +647,10 @@ public sealed partial class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDu
         if (titleText.text != shown) titleText.text = shown;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        // 원본이 파괴된 Unity 객체(DungeonManager)면 끊는다.
-        if (source is UnityEngine.Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
-
-    private bool DetailAlive()
-    {
-        if (detailSource == null) return false;
-        if (detailSource is UnityEngine.Object unityObject && unityObject == null) { detailSource = null; return false; }
-        return true;
-    }
-
-    private bool ObjectiveAlive()
-    {
-        if (objectiveSource == null) return false;
-        if (objectiveSource is UnityEngine.Object unityObject && unityObject == null) { objectiveSource = null; return false; }
-        return true;
-    }
-
-    private bool ExitAlive()
-    {
-        if (exitSource == null) return false;
-        if (exitSource is UnityEngine.Object unityObject && unityObject == null) { exitSource = null; return false; }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
+    private bool DetailAlive() => DungeonViewSource.IsAlive(ref detailSource);
+    private bool ObjectiveAlive() => DungeonViewSource.IsAlive(ref objectiveSource);
+    private bool ExitAlive() => DungeonViewSource.IsAlive(ref exitSource);
 
     private void LateUpdate()
     {
@@ -804,12 +776,7 @@ public sealed partial class DungeonMinimap : MonoBehaviour, IDungeonMapView, IDu
         }
     }
 
-    private bool HeadingAlive()
-    {
-        if (headingSource == null) return false;
-        if (headingSource is UnityEngine.Object unityObject && unityObject == null) { headingSource = null; return false; }
-        return true;
-    }
+    private bool HeadingAlive() => DungeonViewSource.IsAlive(ref headingSource);
 
     /// <summary>지금 보여야 하는가(던전 진행 중 && HUD 보임 && 패배 화면·결과 보드 아님).</summary>
     public bool ShouldShow()

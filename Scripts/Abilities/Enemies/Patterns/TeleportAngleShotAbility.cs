@@ -286,32 +286,17 @@ public class TeleportAngleShotAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        if (playerTr == null)
-            return controller.transform.position.y;
-
-        Vector2 origin = new Vector2(x, playerTr.position.y + shotData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            shotData.groundCheckDistance,
-            shotData.groundCheckMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        if (playerTr == null) return controller.transform.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            shotData.groundCheckStartHeight, shotData.groundCheckDistance, shotData.groundCheckMask);
     }
 
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, shotData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, shotData.teleportBlockMask);
 
     private bool IsStandPositionValid(Vector2 pos)
     {
-        return !Physics2D.OverlapCircle(
+        return !RaycastMotor2D.IsPatternAreaBlocked(
             pos,
             shotData.standPositionCheckRadius,
             shotData.teleportBlockMask);
@@ -319,7 +304,7 @@ public class TeleportAngleShotAbility : AiAbility
 
     private bool IsShotSpawnBlocked(Vector2 pos)
     {
-        bool blocked = Physics2D.OverlapCircle(
+        bool blocked = RaycastMotor2D.IsPatternAreaBlocked(
             pos,
             shotData.shotSpawnCheckRadius,
             shotData.shotSpawnBlockMask);
@@ -327,7 +312,7 @@ public class TeleportAngleShotAbility : AiAbility
         if (blocked)
             return true;
 
-        bool overlapped = Physics2D.OverlapCircle(
+        bool overlapped = RaycastMotor2D.IsPatternAreaBlocked(
             pos,
             shotData.shotSpawnCheckRadius,
             shotData.shotSpawnOverlapMask);

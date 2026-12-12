@@ -265,7 +265,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
             float rise = peakSpeed * AccelerationSeconds * .5f + source.FloorY - LobbyOrigin.y;
             var lobbyFill = Rect.MinMaxRect(leftFill, 0f, rightFill, Mathf.Max(columnHeight, rise) + Mathf.Max(fillTopMargin, rideLens * 2f));
             BuildFill(lobbyFill);
-            SetBounds(Union(lobbyBox, Offset(lobbyFill, LobbyOrigin)));
+            TransitCameraBounds.Apply(rideCamera, rideBounds, RoomRect.Union(lobbyBox, RoomRect.Offset(lobbyFill, LobbyOrigin)));
             rig.SetActive(true);
             SetStationShaft(true);
             CreateShaftVisuals();
@@ -453,7 +453,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
         // 교장을 다시 방문할 때도 갱도가 가리고 있는 동안 첫 Wave의 배경·지형을 맞춘다.
         if (host.Content.TryGetComponent(out WaveCellTerrain terrain)) terrain.ResetForArrival();
         Vector2 entry = host.entryPoint.position;
-        interior = InteriorRect();
+        interior = TransitCameraBounds.TrainingInterior(host);
         var roomFollow = room.VirtualCamera != null ? room.VirtualCamera.GetComponent<CinemachineFollow>() : null;
         trainingOffset = roomFollow != null ? (Vector2)roomFollow.FollowOffset : Vector2.zero;
         FieldFloorY = interior.yMin;
@@ -475,8 +475,8 @@ public sealed class FieldElevatorRide : MonoBehaviour
         var outer = Rect.MinMaxRect(Mathf.Min(interior.xMin, entry.x - halfWidth),
             FieldOrigin.y - verticalMargin, Mathf.Max(interior.xMax, entry.x + halfWidth), interior.yMax + verticalMargin);
         var origin = (Vector2)rig.transform.position;
-        BuildFill(Subtract(Offset(outer, -origin), Offset(interior, -origin)));
-        SetBounds(Union(RoomCameraBox(), outer));
+        BuildFill(RoomRect.Subtract(RoomRect.Offset(outer, -origin), RoomRect.Offset(interior, -origin)));
+        TransitCameraBounds.Apply(rideCamera, rideBounds, RoomRect.Union(RoomCameraBox(), outer));
         if (lobbyClip != null && sound != null) sound.FadeOutBGM(lobbyClip, lobbyBgmFadeOut);
         SwitchMilliseconds = (float)watch.Elapsed.TotalMilliseconds;
     }
@@ -839,46 +839,16 @@ public sealed class FieldElevatorRide : MonoBehaviour
     private Rect RoomCameraBox()
     {
         var confiner = room != null && room.VirtualCamera != null ? room.VirtualCamera.GetComponent<CinemachineConfiner2D>() : null;
-        if (confiner != null && confiner.BoundingShape2D is BoxCollider2D box) return WorldRect(box);
+        if (confiner != null && confiner.BoundingShape2D is BoxCollider2D box) return RoomRect.WorldRect(box);
         return Rect.MinMaxRect(interior.xMin - 1f, interior.yMin - 4.5f, interior.xMax + 1f, interior.yMax + 1f);
-    }
-
-    private Rect InteriorRect()
-    {
-        var data = host.PlayData;
-        var local = data != null ? WaveRoomState.LayoutAt(data, 0).bounds : new Rect(-4f, -3f, 26f, 17f);
-        Vector2 a = host.transform.TransformPoint(local.min), b = host.transform.TransformPoint(local.max);
-        return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
     }
 
     private static Rect LobbyBounds()
     {
         var lobby = GameManager.Instance != null ? GameManager.Instance.LobbyRoom : null;
         var confiner = lobby != null && lobby.VirtualCamera != null ? lobby.VirtualCamera.GetComponent<CinemachineConfiner2D>() : null;
-        if (confiner != null && confiner.BoundingShape2D is BoxCollider2D box) return WorldRect(box);
+        if (confiner != null && confiner.BoundingShape2D is BoxCollider2D box) return RoomRect.WorldRect(box);
         return Rect.MinMaxRect(-26.25f, -43f, 48.75f, -11f);
-    }
-
-    // Collider.bounds는 물리 동기화보다 늦을 수 있어 Transform·offset·size로 계산한다(회전 없는 상자).
-    private static Rect WorldRect(BoxCollider2D box)
-    {
-        var t = box.transform;
-        Vector2 center = t.TransformPoint(box.offset);
-        Vector2 size = Vector2.Scale(box.size, new Vector2(Mathf.Abs(t.lossyScale.x), Mathf.Abs(t.lossyScale.y)));
-        return new Rect(center - size * .5f, size);
-    }
-
-    private void SetBounds(Rect world)
-    {
-        if (rideBounds == null) return;
-        var t = rideBounds.transform;
-        t.position = new Vector3(world.center.x, world.center.y, t.position.z);
-        t.rotation = Quaternion.identity;
-        rideBounds.offset = Vector2.zero;
-        var scale = t.lossyScale;
-        rideBounds.size = new Vector2(world.width / Mathf.Max(.0001f, Mathf.Abs(scale.x)), world.height / Mathf.Max(.0001f, Mathf.Abs(scale.y)));
-        var confiner = rideCamera != null ? rideCamera.GetComponent<CinemachineConfiner2D>() : null;
-        if (confiner != null) confiner.InvalidateBoundingShapeCache();
     }
 
     private void SetStationShaft(bool visible)
@@ -1078,23 +1048,6 @@ public sealed class FieldElevatorRide : MonoBehaviour
         fillMesh.SetTriangles(fillTriangles, 0);
         fillMesh.RecalculateBounds();
     }
-
-    // 바깥 사각형에서 안쪽 사각형을 뺀 나머지(최대 4장: 왼쪽·오른쪽 띠와 그 사이의 위·아래)
-    private static Rect[] Subtract(Rect outer, Rect hole)
-    {
-        var inner = Rect.MinMaxRect(Mathf.Max(outer.xMin, hole.xMin), Mathf.Max(outer.yMin, hole.yMin), Mathf.Min(outer.xMax, hole.xMax), Mathf.Min(outer.yMax, hole.yMax));
-        if (inner.width <= 0f || inner.height <= 0f) return new[] { outer };
-        return new[]
-        {
-            Rect.MinMaxRect(outer.xMin, outer.yMin, inner.xMin, outer.yMax),
-            Rect.MinMaxRect(inner.xMax, outer.yMin, outer.xMax, outer.yMax),
-            Rect.MinMaxRect(inner.xMin, outer.yMin, inner.xMax, inner.yMin),
-            Rect.MinMaxRect(inner.xMin, inner.yMax, inner.xMax, outer.yMax),
-        };
-    }
-
-    private static Rect Offset(Rect r, Vector2 by) => new Rect(r.position + by, r.size);
-    private static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
 
     // ===================== 도착 구간 바깥 채움 =====================
 

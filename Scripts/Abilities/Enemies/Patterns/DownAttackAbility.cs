@@ -146,18 +146,8 @@ public class DownAttackAbility : AiAbility
     }
     private float GetGroundY(float x)
     {
-        Vector2 origin = new Vector2(x, playerTr.position.y + 5f);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            50f,
-            downAttackData.previewBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            5f, 50f, downAttackData.previewBlockMask);
     }
     protected override void OnExecuteStart()
     {

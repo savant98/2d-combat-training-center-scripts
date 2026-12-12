@@ -102,6 +102,14 @@ public class EnemyHealth : HealthBase
         FeedbackPlayer.Instance.Play(destroyFeedback, transform);
         OnDeath?.Invoke();
     }
+    // 무기 명중 뒤의 공통 진입점. 중복 명중, 특성 보상, 피드백은 공격별 정책을 따른다.
+    // 쉴드가 체력으로 넘길 때는 기존 TakeDamage를 직접 호출해 다시 쉴드로 보내지 않는다.
+    public void ReceiveWeaponHit(WeaponBaseSO.DamageInfo info, Vector3 point)
+    {
+        if (enemyShieldSystem != null) enemyShieldSystem.TakeDamage(info, point);
+        else TakeDamage(info, point);
+    }
+
     public override void TakeDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
         if (IsDamageBlocked || (requiredDamageWeapon != null && damageInfo.sourceWeapon != requiredDamageWeapon)) return;

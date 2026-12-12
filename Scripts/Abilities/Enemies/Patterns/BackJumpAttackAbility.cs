@@ -102,19 +102,8 @@ public class BackJumpAttackAbility : AiAbility
     }
     private float GetGroundY(float x)
     {
-        float originY = controller.transform.position.y + backJumpData.groundCheckStartHeight;
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            new Vector2(x, originY),
-            Vector2.down,
-            backJumpData.groundCheckDistance,
-            backJumpData.groundBlockMask
-        );
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return controller.transform.position.y;
+        return SampleGroundY(x, controller.transform.position.y,
+            backJumpData.groundCheckStartHeight, backJumpData.groundCheckDistance, backJumpData.groundBlockMask);
     }
 
     protected override void OnStop()

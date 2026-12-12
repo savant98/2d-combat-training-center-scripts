@@ -8,15 +8,12 @@ using UnityEngine;
 // 회수: 짧게 감속한다. 준비부터 회수까지 넉백을 무시한다.
 // 생략(헤비 펜서 5차, 2026-12-05 사용자 요청 — 이미 가까우면 돌진할 필요 없음, 기준은 검 궤적 사거리): 플레이어가 skipWithinDistance 안이면
 // 준비 첫 프레임에 바로 끝내 조합의 다음 단계(2연타)가 곧바로 시작된다. 0이면 끈다(펜서·스카이 펜서).
-public sealed class FencerDashInAbility : AiAbility, IFencerApproach
+public sealed class FencerDashInAbility : FencerStepAbility, IFencerApproach
 {
-    [SerializeField] private FencerRig rig;
-
     private FencerDashInDataSO settings;
-    private FencerComboRunner combo;
     private int face;
     private float startX, duration;
-    private bool stopped, wallSubscribed;
+    private bool stopped;
 
     public float PlannedDistance { get; private set; }
     public float Traveled { get; private set; }
@@ -25,15 +22,10 @@ public sealed class FencerDashInAbility : AiAbility, IFencerApproach
     public bool Skipped { get; private set; }
     public override bool IsBodyAttackActive => false;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (FencerDashInDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
     }
-
-    private void OnDisable() => Cleanup();
-    private void OnDestroy() => SetWallSubscription(false);
 
     // 근접 차례(2026-12-03 10차): 수평 거리 − stopDistance가 최대 거리 안이면 한 번에 플레이어 앞까지 닿는다(기본 2.4 + 5.1 = 7.5칸).
     public bool CanReachFrom(Vector2 delta)
@@ -72,7 +64,7 @@ public sealed class FencerDashInAbility : AiAbility, IFencerApproach
             : FencerMotion.ClearDistance(controller, face, wanted, transform.position, halfWidth, settings.wallMargin,
                 settings.floorProbeStep, settings.ledgeCheckDepth, out _, out _);
         duration = Mathf.Max(settings.minTime, PlannedDistance / Mathf.Max(1f, settings.averageSpeed));
-        SetWallSubscription(true);
+        WatchWall(HandleWallHit);
     }
 
     protected override void OnWindup(float t)
@@ -136,28 +128,5 @@ public sealed class FencerDashInAbility : AiAbility, IFencerApproach
     {
         controller.Velocity.x = Mathf.MoveTowards(controller.Velocity.x, 0f, 60f * Time.deltaTime);
         rig.ExtraLean = settings.leanDegrees * (1f - Mathf.Clamp01(t / Mathf.Max(.01f, data.recoverTime)));
-    }
-
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
-    {
-        SetWallSubscription(false);
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
-    }
-
-    private void SetWallSubscription(bool subscribe)
-    {
-        if (controller == null || wallSubscribed == subscribe) return;
-        if (subscribe) controller.OnWallHit += HandleWallHit;
-        else controller.OnWallHit -= HandleWallHit;
-        wallSubscribed = subscribe;
     }
 }

@@ -177,21 +177,9 @@ public class RadialAngleShotAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        if (playerTr == null)
-            return controller.transform.position.y;
-
-        Vector2 origin = new Vector2(x, playerTr.position.y + ShotData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            ShotData.groundCheckDistance,
-            ShotData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        if (playerTr == null) return controller.transform.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            ShotData.groundCheckStartHeight, ShotData.groundCheckDistance, ShotData.teleportBlockMask);
     }
 
     private void FacePlayer()

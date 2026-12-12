@@ -57,7 +57,26 @@ public class RaycastMotor2D : MonoBehaviour
     {
         this.collisionLayer = collisionLayer;
     }
-    // Shared environment and combat queries use the same motor as character movement.
+
+    // 패턴 SO가 지정한 레이어를 그대로 조회한다. 이동용 RaycastEnvironment의 통과 발판 제외,
+    // 공격용 동기화와 별개로, 기존 순간이동 후보 검사와 같은 트리거 설정과 시작점 판정을 쓴다.
+    public static RaycastHit2D RaycastPattern(Vector2 origin, Vector2 direction, float distance, LayerMask mask)
+        => Physics2D.Raycast(origin, direction, distance, mask);
+
+    public static bool IsPatternPathBlocked(Vector2 from, Vector2 to, LayerMask mask)
+        => Physics2D.Linecast(from, to, mask).collider != null;
+
+    public static bool IsPatternAreaBlocked(Vector2 center, float radius, LayerMask mask)
+        => Physics2D.OverlapCircle(center, radius, mask) != null;
+
+    public static int CollectInteractables(Vector2 center, float radius, LayerMask mask,
+        System.Collections.Generic.List<Collider2D> results)
+    {
+        var filter = new ContactFilter2D { useTriggers = Physics2D.queriesHitTriggers };
+        filter.SetLayerMask(mask);
+        return Physics2D.OverlapCircle(center, radius, filter, results);
+    }
+
     public RaycastHit2D RaycastEnvironment(Vector2 origin, Vector2 direction, float distance)
     {
         return RaycastMovement(origin, direction, distance, direction.y < -.5f);

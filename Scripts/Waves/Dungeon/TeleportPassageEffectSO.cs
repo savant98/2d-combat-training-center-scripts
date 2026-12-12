@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using Unity.Cinemachine;
 using UnityEngine;
 
 /// <summary>
@@ -104,7 +103,7 @@ public sealed class TeleportPassageEffectSO : DungeonPassageEffectSO
             var arrival = context.Arrival != null ? context.Arrival() : null;
             if (arrival == null) yield break;   // 도착 패드가 없으면 DungeonManager가 즉시 교체·순간이동으로 마무리한다.
             // 문은 입구 감지 구간을 벗어난 자리에서 풀어야 바로 반대 방으로 돌아가지 않는다.
-            Warp(player, context.IsTeleport ? arrival.RecessPoint : arrival.StandPoint);
+            DungeonPresentation.Warp(player, BodyCenter(player), context.IsTeleport ? arrival.RecessPoint : arrival.StandPoint);
             for (float time = 0f; time < holdCovered; time += Time.deltaTime) yield return null;
 
             // 5) 화면 걷기 + 도착 착지(Warp false → Player_WarpEnd → SplashWarp 도착 폭발) + 도착 패드 폭발.
@@ -180,17 +179,4 @@ public sealed class TeleportPassageEffectSO : DungeonPassageEffectSO
 
     // 몸통 중심(월드). 구속 중이면 모터가 쓰는 몸통, 아니면 Collider 경계(물리 질의 없음).
     private static Vector2 BodyCenter(PlayerController player) => FacilityAccess.BodyRect(player).center;
-
-    // 몸통 중심이 bodyCenter에 오도록 Transform 위치를 환산해 기존 순간이동 경로로 옮기고, 카메라를 끊김 없이 바로 맞춘다(PipePassageEffectSO와 같음).
-    private static void Warp(PlayerController player, Vector2 bodyCenter)
-    {
-        Vector2 offset = BodyCenter(player) - (Vector2)player.transform.position;
-        Vector3 target = new Vector3(bodyCenter.x - offset.x, bodyCenter.y - offset.y, player.transform.position.z);
-        WavePlayerStart.Relocate(player, target, false);
-        var room = RoomManager.Instance != null ? RoomManager.Instance.CurrentRoom : null;
-        if (room != null && room.VirtualCamera != null) room.VirtualCamera.PreviousStateIsValid = false;
-        var view = Camera.main;
-        if (view != null && view.TryGetComponent(out CinemachineBrain brain) && brain.ActiveVirtualCamera is CinemachineVirtualCameraBase active)
-            active.PreviousStateIsValid = false;
-    }
 }

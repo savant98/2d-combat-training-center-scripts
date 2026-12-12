@@ -229,8 +229,7 @@ public abstract class ProjectileBase : MovingEntityBase
                 if (WeaponTraitEffects.Attack(owner)?.Traits.RecordMachineGunHit() == true)
                     EnemyBurn.Apply(enemy);
             }
-            else if (enemy.enemyShieldSystem == null) enemy.TakeDamage(impact, hitPoint);
-            else enemy.enemyShieldSystem.TakeDamage(impact, hitPoint);
+            else enemy.ReceiveWeaponHit(impact, hitPoint);
             OnHitEnemy?.Invoke(owner, hitPoint);
         }
         else if (health is PlayerHealth player)

@@ -248,8 +248,8 @@ public sealed class MineCartTransitRide : MonoBehaviour
             peakSpeed = Mathf.Max(cruiseSpeed, clearance * 2f / accelerationSeconds);
             float run = peakSpeed * accelerationSeconds * .5f;
             var outer = Rect.MinMaxRect(fromBox.xMin - 4f, fromBox.yMin - rideLens * 2f, Mathf.Max(fromBox.xMax, dock.x + run) + halfWidth * 2f + 8f, fromBox.yMax + rideLens * 2f);
-            BuildFill(Subtract(Offset(outer, -(Vector2)rig.transform.position), Offset(fromBox, -(Vector2)rig.transform.position)));
-            SetBounds(Union(fromBox, outer));
+            BuildFill(RoomRect.Subtract(RoomRect.Offset(outer, -(Vector2)rig.transform.position), RoomRect.Offset(fromBox, -(Vector2)rig.transform.position)));
+            TransitCameraBounds.Apply(rideCamera, rideBounds, RoomRect.Union(fromBox, outer));
             rig.SetActive(true);
             CreateTunnelVisuals();
             SetExteriorOpacity(0f);
@@ -386,7 +386,7 @@ public sealed class MineCartTransitRide : MonoBehaviour
         if (!HasSwitchedRoom) throw new InvalidOperationException("방 전환 뒤 지금 방이 목적지가 아닙니다.");
         if (host.Content != null && host.Content.TryGetComponent(out WaveCellTerrain terrain)) terrain.ResetForArrival();
 
-        interior = TrainingInterior();
+        interior = TransitCameraBounds.TrainingInterior(host);
         ReadRoomFraming();
         Vector2 entry = host.entryPoint.position;
         // 입장 지점은 Player 몸 기준이다. 광차 바퀴는 그 발밑 바닥에 선다(도착 직전에 실제 바닥으로 다시 맞춘다).
@@ -859,26 +859,9 @@ public sealed class MineCartTransitRide : MonoBehaviour
     private Rect CameraBox(Room target)
     {
         var confiner = target != null && target.VirtualCamera != null ? target.VirtualCamera.GetComponent<CinemachineConfiner2D>() : null;
-        if (confiner != null && confiner.BoundingShape2D is BoxCollider2D box) return WorldRect(box);
+        if (confiner != null && confiner.BoundingShape2D is BoxCollider2D box) return RoomRect.WorldRect(box);
         Vector2 at = target != null ? (Vector2)target.transform.position : Vector2.zero;
         return new Rect(at - new Vector2(20f, 10f), new Vector2(40f, 20f));
-    }
-
-    private Rect TrainingInterior()
-    {
-        var data = host.PlayData;
-        var local = data != null ? WaveRoomState.LayoutAt(data, 0).bounds : new Rect(-4f, -3f, 26f, 17f);
-        Vector2 a = host.transform.TransformPoint(local.min), b = host.transform.TransformPoint(local.max);
-        return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
-    }
-
-    // Collider.bounds는 물리 동기화보다 늦을 수 있어 Transform·offset·size로 계산한다(회전 없는 상자).
-    private static Rect WorldRect(BoxCollider2D box)
-    {
-        var t = box.transform;
-        Vector2 center = t.TransformPoint(box.offset);
-        Vector2 size = Vector2.Scale(box.size, new Vector2(Mathf.Abs(t.lossyScale.x), Mathf.Abs(t.lossyScale.y)));
-        return new Rect(center - size * .5f, size);
     }
 
     private static Rect ViewRect(Camera view)
@@ -894,19 +877,6 @@ public sealed class MineCartTransitRide : MonoBehaviour
         return rideLens * (view != null ? view.aspect : 16f / 9f);
     }
 
-    private void SetBounds(Rect world)
-    {
-        if (rideBounds == null) return;
-        var t = rideBounds.transform;
-        t.position = new Vector3(world.center.x, world.center.y, t.position.z);
-        t.rotation = Quaternion.identity;
-        rideBounds.offset = Vector2.zero;
-        var scale = t.lossyScale;
-        rideBounds.size = new Vector2(world.width / Mathf.Max(.0001f, Mathf.Abs(scale.x)), world.height / Mathf.Max(.0001f, Mathf.Abs(scale.y)));
-        var confiner = rideCamera != null ? rideCamera.GetComponent<CinemachineConfiner2D>() : null;
-        if (confiner != null) confiner.InvalidateBoundingShapeCache();
-    }
-
     // 도착 방(훈련 방 또는 구 로비) 바깥을 덮는 채움과 카메라 범위. fromX는 광차가 나타나는 가장 먼 자리.
     private void BuildRoomFill(float fromX)
     {
@@ -918,8 +888,8 @@ public sealed class MineCartTransitRide : MonoBehaviour
         if (hole.width <= 0f || hole.height <= 0f) hole = box;
         Vector2 origin = rig.transform.position;
         // 상자 밖은 도착 내내 덮고, 상자 안·실내 밖 띠(벽)는 도착 중에 걷는다(SetBandOpacity).
-        BuildFill(Subtract(Offset(outer, -origin), Offset(box, -origin)), Subtract(Offset(box, -origin), Offset(hole, -origin)));
-        SetBounds(Union(box, outer));
+        BuildFill(RoomRect.Subtract(RoomRect.Offset(outer, -origin), RoomRect.Offset(box, -origin)), RoomRect.Subtract(RoomRect.Offset(box, -origin), RoomRect.Offset(hole, -origin)));
+        TransitCameraBounds.Apply(rideCamera, rideBounds, RoomRect.Union(box, outer));
     }
 
     // ===================== 바깥 채움·갱도 =====================
@@ -964,22 +934,6 @@ public sealed class MineCartTransitRide : MonoBehaviour
         for (int i = bandStart; i < bandEnd; i++) fillColors[i] = color;
         fillMesh.SetColors(fillColors);
     }
-
-    private static Rect[] Subtract(Rect outer, Rect hole)
-    {
-        var inner = Rect.MinMaxRect(Mathf.Max(outer.xMin, hole.xMin), Mathf.Max(outer.yMin, hole.yMin), Mathf.Min(outer.xMax, hole.xMax), Mathf.Min(outer.yMax, hole.yMax));
-        if (inner.width <= 0f || inner.height <= 0f) return new[] { outer };
-        return new[]
-        {
-            Rect.MinMaxRect(outer.xMin, outer.yMin, inner.xMin, outer.yMax),
-            Rect.MinMaxRect(inner.xMax, outer.yMin, outer.xMax, outer.yMax),
-            Rect.MinMaxRect(inner.xMin, outer.yMin, inner.xMax, inner.yMin),
-            Rect.MinMaxRect(inner.xMin, inner.yMax, inner.xMax, outer.yMax),
-        };
-    }
-
-    private static Rect Offset(Rect r, Vector2 by) => new Rect(r.position + by, r.size);
-    private static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
 
     // Default 층의 방 위에 어둠과 갱도 골조를 얹는다. Player 층의 광차와 Player는 계속 보인다.
     private void CreateTunnelVisuals()

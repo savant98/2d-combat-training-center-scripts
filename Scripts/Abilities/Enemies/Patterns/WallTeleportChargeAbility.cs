@@ -81,7 +81,7 @@ public class WallTeleportChargeAbility : AiAbility
                 {
                     teleportFinished = true;
                     controller.Velocity = Vector2.zero;
-                    FacePlayer();
+                    FaceTargetOnce(playerTr);
                     SpawnPreview();
                     UpdatePreview();
                 });
@@ -96,7 +96,7 @@ public class WallTeleportChargeAbility : AiAbility
         }
 
         controller.Velocity = Vector2.zero;
-        FacePlayer();
+        FaceTargetOnce(playerTr);
 
         float remaining = data.windupTime - t;
         UpdatePreview();
@@ -149,7 +149,7 @@ public class WallTeleportChargeAbility : AiAbility
             () =>
             {
                 controller.Velocity = Vector2.zero;
-                FacePlayer();
+                FaceTargetOnce(playerTr);
             });
     }
 
@@ -199,17 +199,6 @@ public class WallTeleportChargeAbility : AiAbility
         controller.OnWallHit -= HandleWallHit;
     }
 
-    private void FacePlayer()
-    {
-        if (playerTr == null)
-            return;
-
-        float deltaX = playerTr.position.x - controller.transform.position.x;
-        if (Mathf.Abs(deltaX) <= 0.001f)
-            return;
-
-        controller.FacingUpdate(deltaX > 0f ? 1 : -1);
-    }
 
     private void SpawnPreview()
     {
@@ -326,10 +315,7 @@ public class WallTeleportChargeAbility : AiAbility
         }
     }
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, chargeData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, chargeData.teleportBlockMask);
     /// <summary>
     /// dir 방향으로 벽을 찾고, 벽이 있으면 벽 앞 좌표를 반환.
     /// 없으면 maxDistance 끝 좌표를 반환.
@@ -338,7 +324,7 @@ public class WallTeleportChargeAbility : AiAbility
     {
         Vector2 rayDir = dir > 0 ? Vector2.right : Vector2.left;
 
-        RaycastHit2D hit = Physics2D.Raycast(
+        RaycastHit2D hit = RaycastMotor2D.RaycastPattern(
             origin,
             rayDir,
             maxDistance,
@@ -355,17 +341,7 @@ public class WallTeleportChargeAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        Vector2 origin = new Vector2(x, playerTr.position.y + chargeData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            chargeData.groundCheckDistance,
-            chargeData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            chargeData.groundCheckStartHeight, chargeData.groundCheckDistance, chargeData.teleportBlockMask);
     }
 }

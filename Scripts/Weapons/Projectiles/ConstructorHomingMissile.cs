@@ -265,8 +265,7 @@ public class ConstructorHomingMissile : ProjectileBase
         if (ownerFaction == Faction.Player && health is EnemyHealth enemy)
         {
             if (enemy.enemyShieldSystem != null && enemy.enemyShieldSystem.IsSpawnLocked) return;
-            if (enemy.enemyShieldSystem == null) enemy.TakeDamage(damage, hitPoint);
-            else enemy.enemyShieldSystem.TakeDamage(damage, hitPoint);
+            enemy.ReceiveWeaponHit(damage, hitPoint);
             OnHitEnemy?.Invoke(owner, hitPoint);
         }
         else if (ownerFaction == Faction.Enemy && health is PlayerHealth player)

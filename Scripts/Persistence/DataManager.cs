@@ -339,6 +339,29 @@ public class DataManager : MonoBehaviour
         }
     }
 
+    // Windows에서 교체 대상이 잠깐 사용 중이면 두 파일이 모두 남은 경우에만 한 번 더 시도한다.
+    // 원본을 삭제하거나 덮어쓰지 않는다. 잠금이 계속되면 기존 저장 실패 처리로 전달한다.
+    private static void ReplaceExisting(string temporaryPath, string path)
+    {
+        try
+        {
+            File.Replace(temporaryPath, path, null);
+        }
+        catch (IOException error) when (IsTransientReplaceError(error) && File.Exists(temporaryPath) && File.Exists(path))
+        {
+            System.Threading.Thread.Sleep(1);
+            File.Replace(temporaryPath, path, null);
+        }
+    }
+
+    private static bool IsTransientReplaceError(IOException error)
+    {
+        const int sharingViolation = 32, lockViolation = 33, unableToRemoveReplaced = 1175;
+        int code = error.HResult & 0xffff;
+        return Path.DirectorySeparatorChar == '\\' &&
+            (code == sharingViolation || code == lockViolation || code == unableToRemoveReplaced);
+    }
+
     // 쓰는 도중 꺼져도 기존 파일이 깨지지 않도록 임시 파일에 쓴 뒤 바꿔 끼운다.
     private static void WriteAtomic(string path, string json, bool replaceExisting = true)
     {
@@ -346,7 +369,7 @@ public class DataManager : MonoBehaviour
         try
         {
             File.WriteAllText(temporaryPath, json);
-            if (replaceExisting && File.Exists(path)) File.Replace(temporaryPath, path, null);
+            if (replaceExisting && File.Exists(path)) ReplaceExisting(temporaryPath, path);
             else File.Move(temporaryPath, path);
         }
         finally

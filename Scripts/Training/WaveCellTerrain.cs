@@ -1304,7 +1304,7 @@ public sealed class WaveCellTerrain : MonoBehaviour
             if (!WaveCellRoomSpace.TryGetBounds(solids, seed, out var bounds)) return;
             if (!spaces.Contains(bounds)) spaces.Add(bounds);
             // 전환 도중에는 앞뒤 공간을 합친 범위까지 배경을 넓혀 둔다.
-            if (last.HasValue && last.Value != bounds) { var union = Union(last.Value, bounds); if (!spaces.Contains(union)) spaces.Add(union); }
+            if (last.HasValue && last.Value != bounds) { var union = RoomRect.Union(last.Value, bounds); if (!spaces.Contains(union)) spaces.Add(union); }
             last = bounds;
         }
         var anchors = new List<(Transform anchor, Vector3 rest)>();
@@ -1385,14 +1385,13 @@ public sealed class WaveCellTerrain : MonoBehaviour
         if (!automaticRoomSpace || !ConnectedBounds.HasValue) return;
         Rect union = backdropBounds ?? ConnectedBounds.Value;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
-        if (player != null && WaveCellRoomSpace.TryGetBounds(solids, transform.InverseTransformPoint(player.transform.position), out var around)) union = Union(union, around);
-        if (WaveCellRoomSpace.TryGetBounds(solids, start, out var next)) union = Union(union, next);
+        if (player != null && WaveCellRoomSpace.TryGetBounds(solids, transform.InverseTransformPoint(player.transform.position), out var around)) union = RoomRect.Union(union, around);
+        if (WaveCellRoomSpace.TryGetBounds(solids, start, out var next)) union = RoomRect.Union(union, next);
         if (backdropBounds.HasValue && backdropBounds.Value == union) return;
         backdropBounds = union;
         automaticBackdrop.Resize(union);
         GetComponent<WaveRoomBackground>()?.SetRoomBounds(union);
     }
-    private static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
     private void RefreshRoomSpace(bool resetting = false, bool immediateCamera = false)
     {
         if (!automaticRoomSpace) return;
@@ -1436,10 +1435,10 @@ public sealed class WaveCellTerrain : MonoBehaviour
             // 크레인이 옮기는 동안: 출발한 공간과 도착할 공간, 그 사이 경로까지 담는다(Player는 지형을 지나 옮겨진다).
             // 사방 블라인더가 켜진 일반 Wave에서는 출발·도착 두 실내를 모두 roomRegion에 합쳐 이동 중 두 방 안쪽이 가려지지 않게 한다.
             carryRegion.Clear();
-            if (WaveCellRoomSpace.TryGetBounds(solids, carryFrom, out var leaving, carryRegion)) { bounds = Union(bounds, leaving); roomRegion.UnionWith(carryRegion); }
+            if (WaveCellRoomSpace.TryGetBounds(solids, carryFrom, out var leaving, carryRegion)) { bounds = RoomRect.Union(bounds, leaving); roomRegion.UnionWith(carryRegion); }
             carryRegion.Clear();
-            if (WaveCellRoomSpace.TryGetBounds(solids, carryTo, out var arriving, carryRegion)) { bounds = Union(bounds, arriving); roomRegion.UnionWith(carryRegion); }
-            bounds = Union(bounds, CarryPath());
+            if (WaveCellRoomSpace.TryGetBounds(solids, carryTo, out var arriving, carryRegion)) { bounds = RoomRect.Union(bounds, arriving); roomRegion.UnionWith(carryRegion); }
+            bounds = RoomRect.Union(bounds, CarryPath());
         }
         // Wave 전환 중에는 미리 넓혀 둔 배경·통창을 줄이지 않는다(끼우기가 먼저 끝나도 뒤이어 빠질 벽 뒤에 배경이 있어야 한다).
         // 전환이 끝나면 Prepare가 한 번 더 불러 실제 공간에 맞춘다.
@@ -1450,7 +1449,7 @@ public sealed class WaveCellTerrain : MonoBehaviour
         if (cameraChanged) SetCameraBounds(bounds, resetting || immediateCamera || !ConnectedBounds.HasValue, borderFrame, cells);
         RefreshFloorShade();
         // 정착 중인 카메라가 아직 이전 범위를 볼 수 있으므로 배경·통창은 마지막에 줄인다.
-        Rect backdrop = (IsTransitioning || IsCameraSettling) && backdropBounds.HasValue ? Union(backdropBounds.Value, bounds) : bounds;
+        Rect backdrop = (IsTransitioning || IsCameraSettling) && backdropBounds.HasValue ? RoomRect.Union(backdropBounds.Value, bounds) : bounds;
         if (ConnectedBounds.HasValue && ConnectedBounds.Value == bounds && backdropBounds.HasValue && backdropBounds.Value == backdrop) return;
         ConnectedBounds = bounds;
         if (backdropBounds.HasValue && backdropBounds.Value == backdrop) return;
@@ -1682,7 +1681,7 @@ public sealed class WaveCellTerrain : MonoBehaviour
                 if (carrying && presentationCamera.HasValue && presentationCamera.Value != layout.bounds)
                 {
                     pendingPresentationCamera = layout.bounds;
-                    SetPresentationCamera(Union(Union(presentationCamera.Value, layout.bounds), CarryPath()));
+                    SetPresentationCamera(RoomRect.Union(RoomRect.Union(presentationCamera.Value, layout.bounds), CarryPath()));
                 }
                 else { pendingPresentationCamera = null; SetPresentationCamera(layout.bounds); }
             }

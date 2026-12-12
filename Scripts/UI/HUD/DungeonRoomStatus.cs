@@ -1027,15 +1027,5 @@ public sealed class DungeonRoomStatus : MonoBehaviour, IDungeonCombatView, IDung
         return SourceAlive() && source.IsBossRoom && state == BandState.Hostile;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        // 원본이 파괴된 Unity 객체(DungeonManager)면 끊는다.
-        if (source is UnityEngine.Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
 }

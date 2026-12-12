@@ -515,28 +515,13 @@ public class ChargeAndFireAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        if (playerTr == null)
-            return controller.transform.position.y;
-
-        Vector2 origin = new Vector2(x, playerTr.position.y + ChargeData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            ChargeData.groundCheckDistance,
-            ChargeData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        if (playerTr == null) return controller.transform.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            ChargeData.groundCheckStartHeight, ChargeData.groundCheckDistance, ChargeData.teleportBlockMask);
     }
 
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, ChargeData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, ChargeData.teleportBlockMask);
     // 베기가 끝나는 순간 코어 중심에서 유도탄을 수직에 가깝게 좌우로 조금 벌려 밀어 올린다(예전에는 여기서 지뢰를 뿌렸다).
     // Constructor 유도탄과 같은 사출 방식이다: 솟구치는 동안은 방향을 바꾸지 않고 느려지다가, 각속도를 천천히 올려 큰 호를 그리며 Player를 쫓는다.
     // 이동·벽 충돌·피격·폭발 판정은 유도탄(ConstructorHomingMissile)이 기존 모터 경로로 처리한다.

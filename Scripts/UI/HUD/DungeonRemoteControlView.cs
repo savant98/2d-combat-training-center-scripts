@@ -894,25 +894,6 @@ public sealed class DungeonRemoteControlView : MonoBehaviour, IUIInputReceiver
         return false;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is UnityEngine.Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
-
-    private bool ServerAlive()
-    {
-        if (server == null) return false;
-        if (server is UnityEngine.Object unityObject && unityObject == null)
-        {
-            server = null;
-            return false;
-        }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
+    private bool ServerAlive() => DungeonViewSource.IsAlive(ref server);
 }

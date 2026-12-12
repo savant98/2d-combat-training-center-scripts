@@ -453,6 +453,13 @@ public class TrainingMenuController : MonoBehaviour
         field.text = string.IsNullOrEmpty(summary)
             ? string.Empty
             : summary.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        // 원래 크기를 상한으로 유지한다. 긴 설명을 읽은 뒤 짧은 설명으로 돌아와도 크기가 누적해서 줄지 않는다.
+        if (!field.enableAutoSizing)
+        {
+            field.fontSizeMax = field.fontSize;
+            field.fontSizeMin = field.fontSize * .8f;
+            field.enableAutoSizing = true;
+        }
         field.textWrappingMode = TextWrappingModes.Normal;
         field.overflowMode = TextOverflowModes.Ellipsis;
     }

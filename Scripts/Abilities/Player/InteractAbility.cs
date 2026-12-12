@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class InteractAbility : PlayerAbility
@@ -16,6 +17,7 @@ public class InteractAbility : PlayerAbility
 
     private bool isInteracting;
     private IInteractable currentTarget;
+    private readonly List<Collider2D> hits = new List<Collider2D>();
     private PlayerInteractDataSO interactData;
     private float bufferUntil = -999f;
     private bool bufferedDuringAttack;
@@ -138,25 +140,29 @@ public class InteractAbility : PlayerAbility
         }
 
         Vector2 pos = controller.transform.position;
-        Collider2D[] hits = Physics2D.OverlapCircleAll(pos, interactRange, interactLayer);
-        if (hits == null || hits.Length == 0)
-            return false;
+        int count = RaycastMotor2D.CollectInteractables(pos, interactRange, interactLayer, hits);
+        float bestZ = float.PositiveInfinity;
 
         float bestDistSq = float.MaxValue;
-        for (int i = 0; i < hits.Length; i++)
+        for (int i = 0; i < count; i++)
         {
             var hit = hits[i];
             if (hit == null) continue;
             var candidate = hit.GetComponent<IInteractable>();
             if (candidate == null || !candidate.CanInteract(controller)) continue;
-            float distSq = ((Vector2)hit.transform.position - pos).sqrMagnitude;
-            if (distSq < bestDistSq)
+            Vector3 position = hit.transform.position;
+            float distSq = ((Vector2)position - pos).sqrMagnitude;
+            // 이전 OverlapCircleAll은 z 오름차순이었다. 같은 거리라면 먼저 보던 대상을 유지한다.
+            float z = position.z;
+            if (distSq < bestDistSq || (distSq == bestDistSq && z < bestZ))
             {
+                bestZ = z;
                 bestDistSq = distSq;
                 interactable = candidate;
             }
         }
 
+        hits.Clear();
         return interactable != null;
     }
 

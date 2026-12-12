@@ -20,7 +20,6 @@ public class BomberFallingBomb : ProjectileBase
     private bool barrierBlast;
     public bool Exploded { get; private set; }
     public float ExplosionRadius => explosionRadius;
-    public Vector2 CurrentVelocity => velocity;
     public Vector3 ExplosionPosition { get; private set; }
 
     public override void OnSpawnedFromPool()

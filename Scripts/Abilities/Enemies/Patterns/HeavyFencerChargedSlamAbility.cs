@@ -19,14 +19,12 @@ using UnityEngine;
 //   칼끝이 바닥에 닿지 않으면(낭떠러지 앞) 다 내려친 칼끝에서 터진다(충격파 없음).
 // 회수: 칼을 뽑아 앞 위로 들어 기본 자세로 세운다.
 // 이동은 controller.Velocity만 바꾸고, 지형·판정 질의는 모터만 쓴다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class HeavyFencerChargedSlamAbility : AiAbility
+public sealed class HeavyFencerChargedSlamAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
     [Tooltip("기를 모을 때 켜는 입자입니다(큰 검에 붙은 자식).")]
     [SerializeField] private ParticleSystem chargeParticles;
 
     private HeavyFencerChargedSlamDataSO settings;
-    private FencerComboRunner combo;
     private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private readonly List<Collider2D> blastHits = new(8);
@@ -67,19 +65,17 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
     public float PeakImpactRumble { get; private set; }
     public override bool IsBodyAttackActive => false;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (HeavyFencerChargedSlamDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
         playerLayer = LayerMask.GetMask("Player");
         playerFilter.SetLayerMask(playerLayer);
         playerFilter.useTriggers = true;
     }
 
-    private void OnDisable()
+    protected override void OnDisable()
     {
-        Cleanup();
+        base.OnDisable();
         wave.Stop();
         if (waveVisual != null) waveVisual.StopAll();
     }
@@ -394,23 +390,13 @@ public sealed class HeavyFencerChargedSlamAbility : AiAbility
         controller.Velocity.x = Mathf.MoveTowards(controller.Velocity.x, 0f, 30f * Time.deltaTime);
     }
 
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
+    protected override void ResetStep()
     {
         stage = 0;
         trail = false;
         impactClock = -1f;
         rumble.Stop();
         if (chargeParticles != null) chargeParticles.Stop(true, ParticleSystemStopBehavior.StopEmitting);
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
     }
 
     private static float Ease(float k)

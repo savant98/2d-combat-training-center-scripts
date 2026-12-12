@@ -84,7 +84,7 @@ public class SlashAndChargeAbility : AiAbility
                 {
                     teleportFinished = true;
                     controller.Velocity = Vector2.zero;
-                    FacePlayer();
+                    FaceTargetOnce(playerTr);
                 });
 
             return;
@@ -108,7 +108,7 @@ public class SlashAndChargeAbility : AiAbility
         chargeStartPos = controller.transform.position;
 
         controller.Velocity = Vector2.zero;
-        FacePlayer();
+        FaceTargetOnce(playerTr);
     }
 
     protected override void OnExecute(float t)
@@ -166,7 +166,7 @@ public class SlashAndChargeAbility : AiAbility
     {
         chargeStartPos = controller.transform.position;
         traveled = 0f;
-        FacePlayer();
+        FaceTargetOnce(playerTr);
         chargeDirection = controller.Facing;
 
         if (!shotsFired)
@@ -277,47 +277,19 @@ public class SlashAndChargeAbility : AiAbility
         return backTarget;
     }
 
-    private void FacePlayer()
-    {
-        if (playerTr == null)
-            return;
-
-        float deltaX = playerTr.position.x - controller.transform.position.x;
-
-        if (Mathf.Abs(deltaX) <= 0.001f)
-            return;
-
-        controller.FacingUpdate(deltaX > 0f ? 1 : -1);
-    }
-
     private float GetGroundY(float x)
     {
-        if (playerTr == null)
-            return controller.transform.position.y;
-
-        Vector2 origin = new Vector2(x, playerTr.position.y + slashData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            slashData.groundCheckDistance,
-            slashData.groundCheckMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        if (playerTr == null) return controller.transform.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            slashData.groundCheckStartHeight, slashData.groundCheckDistance, slashData.groundCheckMask);
     }
 
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, slashData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, slashData.teleportBlockMask);
 
     private bool IsStandPositionValid(Vector2 pos)
     {
-        return !Physics2D.OverlapCircle(
+        return !RaycastMotor2D.IsPatternAreaBlocked(
             pos,
             slashData.standPositionCheckRadius,
             slashData.teleportBlockMask);

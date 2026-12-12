@@ -15,14 +15,12 @@ using UnityEngine;
 //   바라보는 반대쪽으로 빠르게 물러나며 큰 검을 미리 겨눈다(벽·발판 끝 앞까지 — FencerMotion.ClearDistance, 이동 구간은 FencerRig.LimitTravel).
 //   물러날 거리가 backOffMinDistance보다 짧으면 물러나지 않는다. 물러난 뒤 다시 플레이어를 보고 겨누기(windupTime)를 시작하며,
 //   돌진 거리는 그때 정한다. 0이면 끈다(펜서·스카이 펜서 — 예전과 같다).
-public sealed class FencerLungeAbility : AiAbility
+public sealed class FencerLungeAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
     [Tooltip("바람 가르기 효과(표시 전용)입니다. 데이터에 바람 범위가 없으면 쓰지 않습니다(비워 둬도 됩니다).")]
     [SerializeField] private FencerLungeWind wind;
 
     private FencerLungeDataSO settings;
-    private FencerComboRunner combo;
     private LaserPreviewLine preview;
     private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
@@ -30,7 +28,7 @@ public sealed class FencerLungeAbility : AiAbility
     private int face;
     private float startAngle, startX, slideFrom, planEndX, aimStartedAt, backStartX, backDuration, backFromAngle;
     private Vector2 lastTip, wallPoint;
-    private bool stopped, wallFeedbackPlayed, previewShown, wallSubscribed, backingOff;
+    private bool stopped, wallFeedbackPlayed, previewShown, backingOff;
     // 물러날 때 벽 앞에 남기는 여유(칸)와 몸을 뒤로 젖히는 기울기(도, 양수 = 뒤)
     private const float BackOffWallMargin = .2f, BackOffLean = 8f;
 
@@ -57,16 +55,11 @@ public sealed class FencerLungeAbility : AiAbility
     public float AimDistance { get; private set; }
     public override bool IsBodyAttackActive => false;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (FencerLungeDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
         playerLayer = LayerMask.GetMask("Player");
     }
-
-    private void OnDisable() => Cleanup();
-    private void OnDestroy() => SetWallSubscription(false);
 
     protected override void OnWindupStart()
     {
@@ -92,7 +85,7 @@ public sealed class FencerLungeAbility : AiAbility
         aimStartedAt = 0f;
         backingOff = PlanBackOff();
         if (!backingOff) BeginAim(0f);
-        SetWallSubscription(true);
+        WatchWall(HandleWallHit);
     }
 
     // 물러나기를 정한다: 플레이어까지 backOffDistance(돌진 최대 사거리 안)가 되도록, 벽·발판 끝 앞까지. 물러날 거리가 짧으면 물러나지 않는다.
@@ -377,22 +370,11 @@ public sealed class FencerLungeAbility : AiAbility
         rig.BodyOffset = Vector2.MoveTowards(rig.BodyOffset, Vector2.zero, 6f * Time.deltaTime);
     }
 
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
+    protected override void ResetStep()
     {
         backingOff = false;
         ReturnPreview();
-        SetWallSubscription(false);
         if (wind != null) wind.End();
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
     }
 
     private void ShowPreview(float duration)
@@ -410,13 +392,5 @@ public sealed class FencerLungeAbility : AiAbility
         // 수명이 끝나 이미 풀로 돌아간 예고선은 다시 반환하지 않는다.
         if (preview.isActiveAndEnabled) preview.ForceReturnToPool();
         preview = null;
-    }
-
-    private void SetWallSubscription(bool subscribe)
-    {
-        if (controller == null || wallSubscribed == subscribe) return;
-        if (subscribe) controller.OnWallHit += HandleWallHit;
-        else controller.OnWallHit -= HandleWallHit;
-        wallSubscribed = subscribe;
     }
 }

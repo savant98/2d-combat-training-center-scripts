@@ -460,24 +460,11 @@ public class TeleportSweepLaserAbility : AiAbility
     }
     private float GetGroundY(float x)
     {
-        Vector2 origin = new Vector2(x, playerTr.position.y + 5f);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            50f,
-            SweepData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            5f, 50f, SweepData.teleportBlockMask);
     }
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, SweepData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, SweepData.teleportBlockMask);
 
     private void SetCasterEmission(Color color)
     {

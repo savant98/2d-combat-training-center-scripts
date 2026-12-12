@@ -459,14 +459,5 @@ public sealed class DungeonMinePanel : MonoBehaviour
         if (Mathf.Abs(cr.GetAlpha() - a) > .001f) cr.SetAlpha(a);
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is UnityEngine.Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
 }

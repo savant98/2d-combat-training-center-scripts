@@ -13,10 +13,8 @@ using UnityEngine;
 //       두 베기의 궤적은 FencerSlashRibbon(칼끝이 지난 길의 초승달 띠), 판정은 보이는 칼이 휩쓴 자리를 모터의 OverlapAttackBox로 나눠 덮는다(타마다 한 번).
 // 회수: 칼을 뒤로 내려 기본 자세(칼끝을 아래로 늘어뜨림)로 돌리고 몸을 세우며 감속한다.
 // 수평 경로는 단계를 시작할 때 몸 쓸기(CastBody)로 지형 앞까지 줄이고 FencerRig.LimitTravel2D가 고정 틱마다 지킨다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class SkyFencerSlashComboAbility : AiAbility
+public sealed class SkyFencerSlashComboAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
-
     // 칼 자세: 휘두르는 면 각도·면 기울기·팔 각도(도)
     private struct Pose
     {
@@ -34,7 +32,6 @@ public sealed class SkyFencerSlashComboAbility : AiAbility
     }
 
     private SkyFencerSlashComboDataSO settings;
-    private FencerComboRunner combo;
     private readonly HashSet<HealthBase> struck1 = new(), struck2 = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
@@ -61,15 +58,11 @@ public sealed class SkyFencerSlashComboAbility : AiAbility
     private Pose Cut2EndPose => new(settings.cut2EndSwing, settings.cut2EndTilt, settings.cut2EndArm);
     private Vector2 WindupOffset => new(-settings.raiseOffset.x, settings.raiseOffset.y);
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (SkyFencerSlashComboDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
         playerLayer = LayerMask.GetMask("Player");
     }
-
-    private void OnDisable() => Cleanup();
 
     private void Apply(Pose pose)
     {
@@ -335,18 +328,8 @@ public sealed class SkyFencerSlashComboAbility : AiAbility
         controller.Velocity = Vector2.MoveTowards(controller.Velocity, Vector2.zero, 25f * Time.deltaTime);
     }
 
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
+    protected override void ResetStep()
     {
         stage = 0;
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
     }
 }

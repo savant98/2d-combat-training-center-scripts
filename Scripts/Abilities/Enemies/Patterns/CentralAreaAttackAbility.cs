@@ -272,7 +272,7 @@ public class CentralAreaAttackAbility : AiAbility
 
         Vector2 direction = dir > 0 ? Vector2.right : Vector2.left;
 
-        hit = Physics2D.Raycast(
+        hit = RaycastMotor2D.RaycastPattern(
             origin,
             direction,
             areaData.wallSearchDistance,
@@ -283,18 +283,8 @@ public class CentralAreaAttackAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        float originY = controller.transform.position.y + areaData.groundCheckStartHeight;
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            new Vector2(x, originY),
-            Vector2.down,
-            areaData.groundCheckDistance,
-            areaData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return controller.transform.position.y;
+        return SampleGroundY(x, controller.transform.position.y,
+            areaData.groundCheckStartHeight, areaData.groundCheckDistance, areaData.teleportBlockMask);
     }
 
     private void FacePlayer()

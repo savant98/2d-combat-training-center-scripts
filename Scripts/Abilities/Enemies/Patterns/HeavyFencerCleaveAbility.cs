@@ -15,14 +15,12 @@ using UnityEngine;
 //       덮는다. 타마다 Player를 한 번만 맞히고, 맞히면 잠깐 자세를 멈춘다(hitStopTime).
 // 회수: 손·칼·몸을 기본 자세로 돌린다(칼 방향은 3D로 구면 보간).
 // 이동은 controller.Velocity만 바꾸고(나아가는 구간은 FencerRig.LimitTravel), 판정은 모터만 쓴다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class HeavyFencerCleaveAbility : AiAbility
+public sealed class HeavyFencerCleaveAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
     [Tooltip("궤도면 궤적(표시 전용)입니다. 비어 있으면 FencerRig의 칼끝 궤적(FencerSlashRibbon)을 씁니다.")]
     [SerializeField] private HeavyFencerOrbitSlash orbitSlash;
 
     private HeavyFencerCleaveDataSO settings;
-    private FencerComboRunner combo;
     private readonly HashSet<HealthBase> struck1 = new(), struck2 = new();
     private readonly Collider2D[] hits = new Collider2D[8];
     private LayerMask playerLayer;
@@ -59,15 +57,11 @@ public sealed class HeavyFencerCleaveAbility : AiAbility
     private float Dir1 => settings.cut1EndAngle >= settings.windupAngle ? 1f : -1f;
     private float Dir2 => settings.cut2EndAngle >= settings.cut1EndAngle ? 1f : -1f;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (HeavyFencerCleaveDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
         playerLayer = LayerMask.GetMask("Player");
     }
-
-    private void OnDisable() => Cleanup();
 
     protected override void OnWindupStart()
     {
@@ -405,15 +399,7 @@ public sealed class HeavyFencerCleaveAbility : AiAbility
         DriveTrails(SwingAngle, 5, lastLocal + t);
     }
 
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
+    protected override void ResetStep()
     {
         stage = 0;
         for (int i = 0; i < 2; i++)
@@ -422,8 +408,6 @@ public sealed class HeavyFencerCleaveAbility : AiAbility
             trailEndAt[i] = -1f;
         }
         if (orbitSlash != null) orbitSlash.HideAll();
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
     }
 
     // 휘두름 곡선: 처음이 빠르고 끝에서 감속한다.

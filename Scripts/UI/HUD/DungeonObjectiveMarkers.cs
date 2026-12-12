@@ -329,10 +329,5 @@ public sealed class DungeonObjectiveMarkers : MonoBehaviour, IDungeonObjectiveTa
         return canvas != null ? Mathf.Max(.01f, canvas.scaleFactor) : 1f;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is UnityEngine.Object unityObject && unityObject == null) { source = null; return false; }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
 }

@@ -6,16 +6,13 @@ using UnityEngine;
 // 실행: 앞쪽(플레이어 쪽)으로 역추진을 내뿜고 로터를 세게 돌리며 기수를 들어(뒤로 젖힘) 빠르게 물러난다. 처음 빠르고 끝에서 느려진다(ease-out).
 //       정한 거리는 FencerRig.LimitTravel2D가 지키고, 벽(모터 OnWallHit)·바닥·천장에 막혀 나아가지 못하면 멈춘다.
 // 회수: 기울기와 자세를 푼다. 공격 판정은 없다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class SkyFencerBackstepAbility : AiAbility
+public sealed class SkyFencerBackstepAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
-
     private SkyFencerBackstepDataSO settings;
-    private FencerComboRunner combo;
     private int face;
     private float stall;
     private Vector2 startPosition, direction = Vector2.left;
-    private bool stopped, wallSubscribed;
+    private bool stopped;
 
     public float PlannedDistance { get; private set; }
     public float Traveled { get; private set; }
@@ -23,15 +20,10 @@ public sealed class SkyFencerBackstepAbility : AiAbility
     public bool Stopped => stopped;
     public override bool IsBodyAttackActive => false;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (SkyFencerBackstepDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
     }
-
-    private void OnDisable() => Cleanup();
-    private void OnDestroy() => SetWallSubscription(false);
 
     protected override void OnWindupStart()
     {
@@ -59,7 +51,7 @@ public sealed class SkyFencerBackstepAbility : AiAbility
                 PlannedDistance = flatDistance;
             }
         }
-        SetWallSubscription(true);
+        WatchWall(HandleWallHit);
     }
 
     protected override void OnWindup(float t)
@@ -126,28 +118,5 @@ public sealed class SkyFencerBackstepAbility : AiAbility
         controller.Velocity = Vector2.MoveTowards(controller.Velocity, Vector2.zero, 40f * Time.deltaTime);
         rig.ExtraLean = settings.leanDegrees * (1f - k);
         if (k >= .4f) rig.BladeTarget = rig.RestBladeAngle;
-    }
-
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
-    {
-        SetWallSubscription(false);
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
-    }
-
-    private void SetWallSubscription(bool subscribe)
-    {
-        if (controller == null || wallSubscribed == subscribe) return;
-        if (subscribe) controller.OnWallHit += HandleWallHit;
-        else controller.OnWallHit -= HandleWallHit;
-        wallSubscribed = subscribe;
     }
 }

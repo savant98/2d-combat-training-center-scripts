@@ -1029,6 +1029,8 @@ public sealed class TitleTrainingNoticeIntro : MonoBehaviour, IUIInputReceiver
         Highlight(signButton, selectedSignatureIndex == 0);
         Highlight(refuseButton, selectedSignatureIndex == 1);
     }
+    private readonly System.Collections.Generic.List<TextMeshProUGUI> highlightTexts = new();
+
     private void Highlight(UnityEngine.UI.Button button, bool selected)
     {
         if (button == null || button.targetGraphic == null) return;
@@ -1036,8 +1038,10 @@ public sealed class TitleTrainingNoticeIntro : MonoBehaviour, IUIInputReceiver
         button.targetGraphic.color = focused ? Color.Lerp(TrainingBoardStyle.SlotFill, TrainingBoardStyle.Line, .44f) : TrainingBoardStyle.SlotFill;
         if (ownedRectStates != null && button.transform is RectTransform rect)
             rect.localScale = RestScale(rect) * (focused ? TrainingBoardStyle.FocusScale : 1f);
-        foreach (var text in button.GetComponentsInChildren<TextMeshProUGUI>(true))
+        button.GetComponentsInChildren(true, highlightTexts);
+        foreach (var text in highlightTexts)
             text.color = focused ? Color.white : button.interactable ? TrainingBoardStyle.Body : TrainingBoardStyle.SecondaryText;
+        highlightTexts.Clear();
     }
     private void SetSignatureFraction(float t)
     {

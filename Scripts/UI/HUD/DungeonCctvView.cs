@@ -516,14 +516,5 @@ public sealed class DungeonCctvView : MonoBehaviour
         text.SetText(builder);
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is UnityEngine.Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
 }

@@ -87,8 +87,7 @@ public sealed class ConstructorWaveSegment : WorldEntityBase
             {
                 if (enemy.enemyShieldSystem != null && enemy.enemyShieldSystem.IsSpawnLocked) continue;
                 waveHitTargets.Add(health);
-                if (enemy.enemyShieldSystem == null) enemy.TakeDamage(damageInfo, point);
-                else enemy.enemyShieldSystem.TakeDamage(damageInfo, point);
+                enemy.ReceiveWeaponHit(damageInfo, point);
             }
             else if (ownerFaction == Faction.Enemy && health is PlayerHealth player)
             {

@@ -577,7 +577,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
                     Vector2 point = Vector2.LerpUnclamped(start, end, 1f - (1f - k) * (1f - k));
                     motor.ShiftConfinement(point - last);
                     last = point;
-                    Face(player, side);
+                    DungeonPresentation.Face(player, side);
                 }
                 yield return tick;
             }
@@ -646,7 +646,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         dungeon.OverrideWaveStart(standBody - BodyOffset(player));
         ReleaseDetached(true);
         // 카메라는 Player(문 안)를 따른다 — 방이 바뀌었으니 보간 없이 바로 맞춘다.
-        InvalidateCamera(RoomCamera());
+        DungeonPresentation.InvalidateCamera(RoomCamera());
         floorStartedAt = Time.time;
         arrivalReady = true;
     }
@@ -812,7 +812,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         int index = Mathf.Clamp(waves.currentWaveIndex, 0, waves.Data.waves.Length - 1);
         var coordinates = dungeon != null && dungeon.Terrain != null ? dungeon.Terrain.transform : transform;
         WavePlayerStart.Relocate(player, coordinates.TransformPoint(WaveRoomState.PlayerStartAt(waves.Data, index)), false);
-        InvalidateCamera(RoomCamera());
+        DungeonPresentation.InvalidateCamera(RoomCamera());
     }
 
     // Player 아래 Renderer·월드 Canvas를 숨긴다(원래 값을 적어 두고 ShowPlayer가 되돌린다). Player.prefab은 고치지 않는다.
@@ -872,7 +872,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         focus.position = point;
         camera.Follow = focus;
         followChanged = true;
-        InvalidateCamera(camera);
+        DungeonPresentation.InvalidateCamera(camera);
     }
 
     private void RestoreCamera()
@@ -882,15 +882,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         var camera = RoomCamera();
         var player = Player();
         if (camera != null && focus != null && camera.Follow == focus && player != null) camera.Follow = player.transform;
-        InvalidateCamera(camera);
-    }
-
-    private static void InvalidateCamera(CinemachineCamera camera)
-    {
-        if (camera != null) camera.PreviousStateIsValid = false;
-        var view = Camera.main;
-        if (view != null && view.TryGetComponent(out CinemachineBrain brain) && brain.ActiveVirtualCamera is CinemachineVirtualCameraBase active)
-            active.PreviousStateIsValid = false;
+        DungeonPresentation.InvalidateCamera(camera);
     }
 
     // ── 덮개(관 속 오버레이 또는 암전) ──
@@ -930,20 +922,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
     }
 
     private DungeonPassageOverlay Overlay(DungeonRulesSO rules)
-    {
-        if (overlay != null) return overlay;
-        var prefab = rules != null ? rules.passageOverlayPrefab : null;
-        var instance = DungeonUiPlacement.Instantiate(prefab, DungeonUiPlacement.Slot.BeforeFade);
-        if (instance == null) return null;
-        if (!instance.TryGetComponent(out overlay))
-        {
-            Destroy(instance);
-            overlay = null;
-            return null;
-        }
-        overlay.Hide();
-        return overlay;
-    }
+        => DungeonPresentation.ResolveOverlay(ref overlay, rules);
 
     // ── 도우미 ──
 
@@ -973,7 +952,7 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         Vector2 center = motor != null && motor.IsConfined ? motor.ConfinedBody.center : (Vector2)player.transform.position + Vector2.up * BodyAboveFeet;
         Vector2 offset = center - (Vector2)player.transform.position;
         WavePlayerStart.Relocate(player, new Vector3(body.x - offset.x, body.y - offset.y, player.transform.position.z), false);
-        InvalidateCamera(RoomCamera());
+        DungeonPresentation.InvalidateCamera(RoomCamera());
     }
 
     // 몸통 중심 − Transform(Player 기준점). 구속 중이면 모터 몸통(WarpBody와 같은 계산), 아니면 Collider offset(물리 질의 없음),
@@ -986,15 +965,6 @@ public sealed class DungeonCutsceneDirector : MonoBehaviour
         // 구속 상자가 앞 던전 자리에 남아 있어 Transform과 수십 칸 어긋날 수 있다(dPlay F2: 시작 위치가 20칸 위로 적힘, fix6h).
         if (player.TryGetComponent(out Collider2D body)) return (Vector2)body.transform.TransformPoint(body.offset) - origin;
         return Vector2.up * BodyAboveFeet;
-    }
-
-    // Player가 sign 쪽을 보게 한다(마우스 조준 중이면 그대로 — PipePassageEffectSO와 같은 규칙).
-    private static void Face(PlayerController player, float sign)
-    {
-        if (player == null || Mathf.Abs(sign) < .01f || player.UsesMouseAim || player.LockFacing) return;
-        int facing = sign > 0f ? 1 : -1;
-        player.FacingUpdate(facing);
-        if (player.facingModel != null) player.facingModel.transform.localScale = new Vector3(facing, 1f, 1f);
     }
 
     private static float Ease(float t)

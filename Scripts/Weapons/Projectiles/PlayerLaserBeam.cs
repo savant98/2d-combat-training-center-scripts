@@ -311,13 +311,7 @@ public class PlayerLaserBeam : WorldEntityBase
         }
     }
 
-    private bool IsAttackAlive()
-    {
-        if (player == null || player.AbilityManager == null) return false;
-        var abilities = player.AbilityManager;
-        if (abilities.AttackAbility == null || abilities.AttackAbility.AttackPhase == AbilityState.None) return false;
-        return abilities.StateMachine.CurrentState == PlayerState.Attack;
-    }
+    private bool IsAttackAlive() => player != null && player.IsPerformingAttack;
 
     private void UpdateMouseChargeAim(bool firing)
     {

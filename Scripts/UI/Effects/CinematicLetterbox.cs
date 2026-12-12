@@ -11,6 +11,7 @@ public sealed class CinematicLetterbox : MonoBehaviour
     [SerializeField] private float blendTime = .2f;
     private static CinematicLetterbox instance;
     private readonly Dictionary<int, UnityEngine.Object> owners = new Dictionary<int, UnityEngine.Object>();
+    private readonly List<int> expired = new List<int>();
     private int nextId;
     private float amount, from, target, changedAt, activeBlendTime = -.1f;
     public static float VisibleHeightRatio => 1 - 2 * (instance != null ? instance.heightRatio : .115f);
@@ -34,7 +35,7 @@ public sealed class CinematicLetterbox : MonoBehaviour
     { if (target == value) return; from = amount; target = value; changedAt = Time.unscaledTime; }
     private void Update()
     {
-        var expired = new List<int>();
+        expired.Clear();
         foreach (var pair in owners)
             if (pair.Value == null || (pair.Value is GameObject go && !go.activeInHierarchy)
                 || (pair.Value is Component c && !c.gameObject.activeInHierarchy)
@@ -43,7 +44,9 @@ public sealed class CinematicLetterbox : MonoBehaviour
         float t = Mathf.Clamp01((Time.unscaledTime - changedAt) / Mathf.Max(.001f, activeBlendTime>0 ? activeBlendTime : blendTime));
         amount = Mathf.Lerp(from, target, Mathf.SmoothStep(0, 1, t));
         float height = ((RectTransform)transform).rect.height * heightRatio * amount;
-        top.sizeDelta = bottom.sizeDelta = new Vector2(0, height);
+        var size = new Vector2(0, height);
+        if (!top.sizeDelta.Equals(size)) top.sizeDelta = size;
+        if (!bottom.sizeDelta.Equals(size)) bottom.sizeDelta = size;
         if (owners.Count == 0 && amount < .001f) { if (instance == this) instance = null; Destroy(gameObject); }
     }
     private void OnDestroy() { if (instance == this) instance = null; }

@@ -54,7 +54,6 @@ public sealed class AdminFallingCube : ProjectileBase
     public bool Shattered => shattered;
     public bool HitPlayer { get; private set; }
     public float Age => age;
-    public Vector2 CurrentVelocity => velocity;
     public float HalfHeight => col != null ? col.bounds.extents.y : 0.75f;
     // 검증용: 착지까지 남은 시간(지금 높이·속도 기준)과 생성 때 계산한 전체 낙하 시간, 현재 경고 밝기 배율·맥동 횟수·번쩍임
     public float RemainingFallTime { get; private set; }

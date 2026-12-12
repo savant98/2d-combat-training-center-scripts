@@ -213,32 +213,17 @@ public class TeleportRetreatLaserAbility : AiAbility
 
     private float GetGroundY(float x)
     {
-        if (playerTr == null)
-            return controller.transform.position.y;
-
-        Vector2 origin = new Vector2(x, playerTr.position.y + LaserData.groundCheckStartHeight);
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            origin,
-            Vector2.down,
-            LaserData.groundCheckDistance,
-            LaserData.teleportBlockMask);
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr.position.y;
+        if (playerTr == null) return controller.transform.position.y;
+        return SampleGroundY(x, playerTr.position.y,
+            LaserData.groundCheckStartHeight, LaserData.groundCheckDistance, LaserData.teleportBlockMask);
     }
 
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, LaserData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, LaserData.teleportBlockMask);
 
     private bool IsStandPositionValid(Vector2 pos)
     {
-        return !Physics2D.OverlapCircle(
+        return !RaycastMotor2D.IsPatternAreaBlocked(
             pos,
             LaserData.standPositionCheckRadius,
             LaserData.teleportBlockMask);

@@ -586,18 +586,10 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                 }
                 break;
             case TutorialAction.ShieldBreakGear:
-                if (!breakMilestoneShown)
+                if (!breakMilestoneShown && owner != null && owner.HasShieldBreakInCurrentWave())
                 {
-                    foreach (var enemy in FindObjectsByType<EnemyController>(FindObjectsSortMode.None))
-                    {
-                        var shield = enemy.Health != null ? enemy.Health.enemyShieldSystem : null;
-                        if (shield != null && (shield.IsBreaking || shield.SuccessfulBreakCount > 0))
-                        {
-                            breakMilestoneShown = true;
-                            ShowSuccessFeedback("브레이크 성공!", "브레이크 중 기본 공격으로 표적을 처치하세요");
-                            break;
-                        }
-                    }
+                    breakMilestoneShown = true;
+                    ShowSuccessFeedback("브레이크 성공!", "브레이크 중 기본 공격으로 표적을 처치하세요");
                 }
                 break;
             case TutorialAction.SkillStorage:

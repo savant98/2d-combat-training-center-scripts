@@ -10,12 +10,9 @@ using UnityEngine;
 //       칼끝 쪽 칼날 띠와 이번 프레임 전진분을 한 상자로 덮어 Player마다 한 번만 맞힌다.
 //       계획한 거리에 닿거나, 실제 칼끝이 지형에 닿거나(모터 광선), 몸이 막혀 나아가지 못하면 멈춘다. 칼끝이 바닥·벽에 닿으면 불꽃을 낸다.
 // 회수: 계획 거리에 닿아 멈췄으면 그 방향으로 짧게 미끄러진 뒤 칼을 기본 자세로 내리고 몸을 세운다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class SkyFencerLungeAbility : AiAbility
+public sealed class SkyFencerLungeAbility : FencerStepAbility
 {
-    [SerializeField] private FencerRig rig;
-
     private SkyFencerLungeDataSO settings;
-    private FencerComboRunner combo;
     private LaserPreviewLine preview;
     private readonly HashSet<HealthBase> struck = new();
     private readonly Collider2D[] hits = new Collider2D[8];
@@ -23,7 +20,7 @@ public sealed class SkyFencerLungeAbility : AiAbility
     private int face;
     private float startAngle, slideSpeed, recoverLean, stall;
     private Vector2 direction = Vector2.right, startPosition, planEnd, lastTip, wallPoint;
-    private bool locked, stopped, wallFeedbackPlayed, wallSubscribed;
+    private bool locked, stopped, wallFeedbackPlayed;
 
     /// <summary>돌진 방향(월드 단위 벡터)과 그 높이각(도, 위 +).</summary>
     public Vector2 Direction => direction;
@@ -38,16 +35,11 @@ public sealed class SkyFencerLungeAbility : AiAbility
     public Vector2 PlanEnd => planEnd;
     public override bool IsBodyAttackActive => false;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (SkyFencerLungeDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
         playerLayer = LayerMask.GetMask("Player");
     }
-
-    private void OnDisable() => Cleanup();
-    private void OnDestroy() => SetWallSubscription(false);
 
     // 돌진 방향으로 몸을 기울이는 각도(도, + = 기수를 듦).
     private float Pitch => PitchFor(direction);
@@ -79,7 +71,7 @@ public sealed class SkyFencerLungeAbility : AiAbility
         Traveled = 0f;
         stall = 0f;
         Aim();
-        SetWallSubscription(true);
+        WatchWall(HandleWallHit);
     }
 
     // 플레이어 쪽 방향(겨눔 각 제한)과 돌진 끝 자리(planEnd)를 정한다. 몸은 지금 자리, 칼끝은 실행 자세(돌진 방향으로 기울인 몸, 당김 없음)의 손에서 잰다.
@@ -328,20 +320,9 @@ public sealed class SkyFencerLungeAbility : AiAbility
         rig.BodyOffset = Vector2.MoveTowards(rig.BodyOffset, Vector2.zero, 6f * Time.deltaTime);
     }
 
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
+    protected override void ResetStep()
     {
         ReturnPreview();
-        SetWallSubscription(false);
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
     }
 
     private void ShowPreview(float duration)
@@ -361,13 +342,5 @@ public sealed class SkyFencerLungeAbility : AiAbility
         // 수명이 끝나 이미 풀로 돌아간 예고선은 다시 반환하지 않는다.
         if (preview.isActiveAndEnabled) preview.ForceReturnToPool();
         preview = null;
-    }
-
-    private void SetWallSubscription(bool subscribe)
-    {
-        if (controller == null || wallSubscribed == subscribe) return;
-        if (subscribe) controller.OnWallHit += HandleWallHit;
-        else controller.OnWallHit -= HandleWallHit;
-        wallSubscribed = subscribe;
     }
 }

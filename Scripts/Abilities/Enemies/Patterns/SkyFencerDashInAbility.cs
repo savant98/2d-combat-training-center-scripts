@@ -10,16 +10,13 @@ using UnityEngine;
 // 실행: 몸을 숙이고(드론 기울기) 로터를 세게 돌리며 처음 빠르고 끝에서 느려지게(ease-out) 날아든다. 정한 거리는 FencerRig.LimitTravel2D가 지킨다.
 //       벽(모터 OnWallHit)·바닥·천장에 막혀 나아가지 못하면 멈춘다. 공격 판정은 없다(다음 단계 — 보통 2연타 — 가 공격한다).
 // 회수: 짧게 감속한다. 준비부터 회수까지 넉백을 무시한다.
-public sealed class SkyFencerDashInAbility : AiAbility, IFencerApproach
+public sealed class SkyFencerDashInAbility : FencerStepAbility, IFencerApproach
 {
-    [SerializeField] private FencerRig rig;
-
     private SkyFencerDashInDataSO settings;
-    private FencerComboRunner combo;
     private int face;
     private float duration, stall;
     private Vector2 startPosition, direction = Vector2.right;
-    private bool stopped, wallSubscribed;
+    private bool stopped;
 
     public float PlannedDistance { get; private set; }
     public float Traveled { get; private set; }
@@ -27,15 +24,10 @@ public sealed class SkyFencerDashInAbility : AiAbility, IFencerApproach
     public bool Stopped => stopped;
     public override bool IsBodyAttackActive => false;
 
-    private void Awake()
+    protected override void InitializeStep()
     {
         settings = (SkyFencerDashInDataSO)data;
-        if (rig == null) rig = GetComponent<FencerRig>();
-        combo = GetComponent<FencerComboRunner>();
     }
-
-    private void OnDisable() => Cleanup();
-    private void OnDestroy() => SetWallSubscription(false);
 
     // 근접 차례(2026-12-03 10차 — 규칙에서 켰을 때): 준비 때 정할 목표 자리(플레이어 앞 stopDistance·플레이어 높이 + approachHeight)까지의
     // 직선이 최대 거리 안이면 한 번에 닿는다(바닥 여유로 띄우는 높이는 작아서 보지 않는다).
@@ -84,7 +76,7 @@ public sealed class SkyFencerDashInAbility : AiAbility, IFencerApproach
         PlannedDistance = wanted < settings.minDistance ? 0f
             : SkyFencerFlight.ClearBody(controller, transform.position, direction, wanted, settings.wallMargin, out _);
         duration = Mathf.Max(settings.minTime, PlannedDistance / Mathf.Max(1f, settings.averageSpeed));
-        SetWallSubscription(true);
+        WatchWall(HandleWallHit);
     }
 
     protected override void OnWindup(float t)
@@ -150,28 +142,5 @@ public sealed class SkyFencerDashInAbility : AiAbility, IFencerApproach
     {
         controller.Velocity = Vector2.MoveTowards(controller.Velocity, Vector2.zero, 60f * Time.deltaTime);
         rig.ExtraLean = settings.leanDegrees * (1f - Mathf.Clamp01(t / Mathf.Max(.01f, data.recoverTime)));
-    }
-
-    protected override void OnStop()
-    {
-        bool paused = brain != null && brain.IsPaused;
-        Cleanup();
-        if (paused) controller.Velocity = Vector2.zero;
-        if (combo != null) combo.StepFinished(this, paused);
-    }
-
-    private void Cleanup()
-    {
-        SetWallSubscription(false);
-        if (rig != null) rig.ResetPose();
-        if (controller != null) controller.IgnoreExternalForces = false;
-    }
-
-    private void SetWallSubscription(bool subscribe)
-    {
-        if (controller == null || wallSubscribed == subscribe) return;
-        if (subscribe) controller.OnWallHit += HandleWallHit;
-        else controller.OnWallHit -= HandleWallHit;
-        wallSubscribed = subscribe;
     }
 }

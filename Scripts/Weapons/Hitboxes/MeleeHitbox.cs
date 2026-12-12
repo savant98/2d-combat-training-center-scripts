@@ -92,8 +92,6 @@ public class MeleeHitbox : WorldEntityBase
         if (!col.enabled)
             return;
 
-        //if (!collision.TryGetComponent<HealthBase>(out var health))
-        //    return;
         HealthBase health = collision.GetComponentInParent<HealthBase>();
         if (health == null)
             return;
@@ -106,10 +104,7 @@ public class MeleeHitbox : WorldEntityBase
         
         if (ownerFaction == Faction.Player && health is EnemyHealth enemy)
         {
-            if (enemy.enemyShieldSystem == null)
-                enemy.TakeDamage(damageInfo, hitPoint);
-            else
-                enemy.enemyShieldSystem.TakeDamage(damageInfo, hitPoint);
+            enemy.ReceiveWeaponHit(damageInfo, hitPoint);
 
             OnHitEnemy?.Invoke(owner, hitPoint);
             FeedbackPlayer.Instance.Play(hitFeedbackData, hitPoint);

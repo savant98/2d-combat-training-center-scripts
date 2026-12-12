@@ -216,9 +216,7 @@ public class SwordFinisherSlash : WorldEntityBase
     {
         if (owner == null || !owner.gameObject.activeInHierarchy) return false;
         if (owner is not PlayerController player) return true;
-        var abilities = player.AbilityManager;
-        if (abilities == null || abilities.AttackAbility == null || abilities.AttackAbility.AttackPhase == AbilityState.None) return false;
-        return abilities.StateMachine.CurrentState == PlayerState.Attack;
+        return player.IsPerformingAttack;
     }
 
     private void LateUpdate()
@@ -433,8 +431,7 @@ public class SwordFinisherSlash : WorldEntityBase
         if (enemy.IsDamageBlocked || (enemy.enemyShieldSystem != null && enemy.enemyShieldSystem.IsSpawnLocked)) return;
         Vector2 point = HitPoint(target);
         if (target.struck) hit.knockbackFacing = 0;
-        if (enemy.enemyShieldSystem == null) enemy.TakeDamage(hit, point);
-        else enemy.enemyShieldSystem.TakeDamage(hit, point);
+        enemy.ReceiveWeaponHit(hit, point);
         if (!IsRunning) return;
         PlayFeedback(hitFeedback, point);
         if (target.struck) return;

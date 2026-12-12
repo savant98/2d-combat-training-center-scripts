@@ -341,10 +341,7 @@ public class AutoBreakDrone : DroneBase
 
                 Vector2 hitPoint = hit.ClosestPoint(center);
 
-                if (enemy.enemyShieldSystem == null)
-                    enemy.TakeDamage(damageInfo, hitPoint);
-                else
-                    enemy.enemyShieldSystem.TakeDamage(damageInfo, hitPoint);
+                enemy.ReceiveWeaponHit(damageInfo, hitPoint);
             }
         }
 

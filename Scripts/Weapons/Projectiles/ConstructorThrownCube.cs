@@ -42,7 +42,6 @@ public sealed class ConstructorThrownCube : ProjectileBase
     [SerializeField] private FeedbackDataSO activationFeedbackData;
 
     public ConstructorCubeKind Kind => activeKind;
-    public Vector2 CurrentVelocity => velocity;
     public float Age => age;
     public float Gravity => gravity;
     public bool HasResolved => resolved;
@@ -451,8 +450,7 @@ public sealed class ConstructorThrownCube : ProjectileBase
         if (ownerFaction == Faction.Player && health is EnemyHealth enemy)
         {
             if (enemy.enemyShieldSystem != null && enemy.enemyShieldSystem.IsSpawnLocked) return;
-            if (enemy.enemyShieldSystem == null) enemy.TakeDamage(hitDamage, point);
-            else enemy.enemyShieldSystem.TakeDamage(hitDamage, point);
+            enemy.ReceiveWeaponHit(hitDamage, point);
             OnHitEnemy?.Invoke(owner, point);
         }
         else if (ownerFaction == Faction.Enemy && health is PlayerHealth player)

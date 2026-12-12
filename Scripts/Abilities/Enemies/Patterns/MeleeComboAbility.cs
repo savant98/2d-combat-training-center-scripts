@@ -80,7 +80,7 @@ public class MeleeComboAbility : AiAbility
 
                     // 요구사항:
                     // Windup 텔레포트 완료 시 1회만 FacingUpdate
-                    FacePlayerOnce();
+                    FaceTargetOnce(playerTr);
                 });
 
             return;
@@ -196,7 +196,7 @@ public class MeleeComboAbility : AiAbility
                 controller.Velocity = Vector2.zero;
                 executePhase = ExecutePhase.BeforeSecondTeleport;
 
-                FacePlayerOnce();
+                FaceTargetOnce(playerTr);
             });
     }
 
@@ -228,7 +228,7 @@ public class MeleeComboAbility : AiAbility
                 slamTargetGroundY = GetGroundY(controller.transform.position.x);
                 executePhase = ExecutePhase.AirHold;
 
-                FacePlayerOnce();
+                FaceTargetOnce(playerTr);
             });
     }
 
@@ -336,41 +336,12 @@ public class MeleeComboAbility : AiAbility
         return enemyIsLeftOfPlayer ? -abs : abs;
     }
 
-    private void FacePlayerOnce()
-    {
-        if (playerTr == null)
-            return;
-
-        float deltaX = playerTr.position.x - controller.transform.position.x;
-
-        if (Mathf.Abs(deltaX) <= 0.001f)
-            return;
-
-        controller.FacingUpdate(deltaX > 0f ? 1 : -1);
-    }
-
     private float GetGroundY(float x)
     {
-        float originY = playerTr != null
-            ? playerTr.position.y + comboData.groundCheckStartHeight
-            : controller.transform.position.y + comboData.groundCheckStartHeight;
-
-        RaycastHit2D hit = Physics2D.Raycast(
-            new Vector2(x, originY),
-            Vector2.down,
-            comboData.groundCheckDistance,
-            comboData.groundCheckMask
-        );
-
-        if (hit.collider != null)
-            return hit.point.y;
-
-        return playerTr != null ? playerTr.position.y : controller.transform.position.y;
+        return SampleGroundY(x, playerTr != null ? playerTr.position.y : controller.transform.position.y,
+            comboData.groundCheckStartHeight, comboData.groundCheckDistance, comboData.groundCheckMask);
     }
 
     private bool IsBlocked(Vector2 from, Vector2 to)
-    {
-        RaycastHit2D hit = Physics2D.Linecast(from, to, comboData.teleportBlockMask);
-        return hit.collider != null;
-    }
+        => RaycastMotor2D.IsPatternPathBlocked(from, to, comboData.teleportBlockMask);
 }

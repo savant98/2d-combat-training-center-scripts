@@ -2266,52 +2266,11 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
 
     // ===== 원본 생존 =====
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is UnityEngine.Object unityObject && unityObject == null) { source = null; return false; }
-        return true;
-    }
-
-    private bool DetailAlive()
-    {
-        if (detailSource == null) return false;
-        if (detailSource is UnityEngine.Object unityObject && unityObject == null) { detailSource = null; return false; }
-        return true;
-    }
-
-    private bool ObjectiveAlive()
-    {
-        if (objectiveSource == null) return false;
-        if (objectiveSource is UnityEngine.Object unityObject && unityObject == null) { objectiveSource = null; return false; }
-        return true;
-    }
-
-    private bool ThreatAlive()
-    {
-        if (threatSource == null) return false;
-        if (threatSource is UnityEngine.Object unityObject && unityObject == null) { threatSource = null; return false; }
-        return true;
-    }
-
-    private bool ExitAlive()
-    {
-        if (exitSource == null) return false;
-        if (exitSource is UnityEngine.Object unityObject && unityObject == null) { exitSource = null; return false; }
-        return true;
-    }
-
-    private bool WaveSourceAlive()
-    {
-        if (waveSource == null) return false;
-        if (waveSource is UnityEngine.Object unityObject && unityObject == null) { waveSource = null; return false; }
-        return true;
-    }
-
-    private bool ServerAlive()
-    {
-        if (serverSource == null) return false;
-        if (serverSource is UnityEngine.Object unityObject && unityObject == null) { serverSource = null; return false; }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
+    private bool DetailAlive() => DungeonViewSource.IsAlive(ref detailSource);
+    private bool ObjectiveAlive() => DungeonViewSource.IsAlive(ref objectiveSource);
+    private bool ThreatAlive() => DungeonViewSource.IsAlive(ref threatSource);
+    private bool ExitAlive() => DungeonViewSource.IsAlive(ref exitSource);
+    private bool WaveSourceAlive() => DungeonViewSource.IsAlive(ref waveSource);
+    private bool ServerAlive() => DungeonViewSource.IsAlive(ref serverSource);
 }

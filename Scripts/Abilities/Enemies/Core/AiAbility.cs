@@ -79,6 +79,8 @@ public abstract class AiAbility : MonoBehaviour
 
     public void Initialize(AiBrain brain, EnemyController controller)
     {
+        // 재초기화와 컨트롤러 교체 시 이전 착지 이벤트가 남지 않게 한다.
+        if (this.controller != null) this.controller.OnLanded -= ForceRecover;
         this.brain = brain;
         this.controller = controller;
         this.feedbackPlayer = FeedbackPlayer.Instance;
@@ -92,6 +94,21 @@ public abstract class AiAbility : MonoBehaviour
         {
             controller.OnLanded += ForceRecover;
         } 
+    }
+
+    // 기준 높이는 패턴이 정한다. 바닥이 없을 때도 같은 기준으로 돌아가야 예고와 실행이 일치한다.
+    protected static float SampleGroundY(float x, float referenceY, float startHeight, float distance, LayerMask mask)
+    {
+        Vector2 origin = new Vector2(x, referenceY + startHeight);
+        var hit = RaycastMotor2D.RaycastPattern(origin, Vector2.down, distance, mask);
+        return hit.collider != null ? hit.point.y : referenceY;
+    }
+
+    protected void FaceTargetOnce(Transform target)
+    {
+        if (target == null) return;
+        float deltaX = target.position.x - controller.transform.position.x;
+        if (Mathf.Abs(deltaX) > 0.001f) controller.FacingUpdate(deltaX > 0f ? 1 : -1);
     }
 
     public bool IsReady()

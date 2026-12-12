@@ -51,20 +51,7 @@ public sealed class MineCartPassageEffectSO : DungeonPassageEffectSO
 
     /// <summary>화면 요소(한 번 만들어 재사용). 없으면 null.</summary>
     internal DungeonPassageOverlay Overlay(DungeonRulesSO rules)
-    {
-        if (overlay != null) return overlay;
-        var prefab = overlayPrefab != null ? overlayPrefab : rules != null ? rules.passageOverlayPrefab : null;
-        var instance = DungeonUiPlacement.Instantiate(prefab, DungeonUiPlacement.Slot.BeforeFade);
-        if (instance == null) return null;
-        if (!instance.TryGetComponent(out overlay))
-        {
-            Destroy(instance);
-            overlay = null;
-            return null;
-        }
-        overlay.Hide();
-        return overlay;
-    }
+        => DungeonPresentation.ResolveOverlay(ref overlay, rules, overlayPrefab);
 
     private void OnDestroy()
     {

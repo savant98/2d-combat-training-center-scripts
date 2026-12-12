@@ -197,9 +197,10 @@ public sealed class PioneerSandContact : MonoBehaviour
         if (hits >= 2 && max > min) spans.Add(new Vector2(min, max));
     }
 
+    private readonly List<int> stale = new List<int>();
     private void Prune(float now)
     {
-        var stale = new List<int>();
+        stale.Clear();
         foreach (var pair in lastEmit) if (now - pair.Value > 1f) stale.Add(pair.Key);
         foreach (int key in stale) lastEmit.Remove(key);
     }

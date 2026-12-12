@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using Unity.Cinemachine;
 using UnityEngine;
 
 /// <summary>
@@ -66,7 +65,7 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
             // 1) 구속: Wave 진행이 쓰는 WavePlayerStart로 잡는다(Wave가 끝나거나 초기화되면 WaveManager가 함께 푼다).
             hold = HoldFor(player, out ownsHold);
             var motor = player.Motor;
-            Face(player, from.Outward.x);
+            DungeonPresentation.Face(player, from.Outward.x);
             from.PlayIntake();
             Play(enterFeedback != null ? enterFeedback : rules != null ? rules.passageEnterFeedback : null, PointPosition(from));
 
@@ -83,7 +82,7 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
                     Vector2 point = Vector2.LerpUnclamped(start, end, Mathf.Pow(t, intakeAcceleration));
                     motor.ShiftConfinement(point - last);
                     last = point;
-                    Face(player, from.Outward.x);
+                    DungeonPresentation.Face(player, from.Outward.x);
                 }
                 // 마지막으로 넘긴 이동량이 반영된 뒤에 화면을 덮는다.
                 yield return tick;
@@ -108,8 +107,8 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
             IDungeonPassagePoint arrival = context.Arrival != null ? context.Arrival() : null;
             if (arrival == null && context.ArrivalDoor != null) arrival = context.ArrivalDoor();
             if (arrival == null) yield break;   // 도착 출입구가 없으면 DungeonManager가 즉시 교체·순간이동으로 마무리한다.
-            Warp(player, arrival.RecessPoint);
-            Face(player, -arrival.Outward.x);
+            DungeonPresentation.Warp(player, BodyCenter(player), arrival.RecessPoint);
+            DungeonPresentation.Face(player, -arrival.Outward.x);
 
             // 4) 관 속 진행 → 오버레이 걷기.
             for (float time = 0f; time < travelDuration; time += Time.deltaTime)
@@ -142,14 +141,14 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
                     Vector2 point = Vector2.LerpUnclamped(start, end, 1f - Mathf.Pow(1f - t, ejectDeceleration));
                     motor.ShiftConfinement(point - last);
                     last = point;
-                    Face(player, -arrival.Outward.x);
+                    DungeonPresentation.Face(player, -arrival.Outward.x);
                 }
                 yield return tick;
             }
             else
             {
                 // 구속하지 못했으면(WaveManager 없음) 이동 연출 없이 서는 자리로 바로 옮긴다.
-                Warp(player, arrival.StandPoint);
+                DungeonPresentation.Warp(player, BodyCenter(player), arrival.StandPoint);
             }
 
             // 6) 끝.
@@ -177,20 +176,7 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
     }
 
     private DungeonPassageOverlay Overlay(DungeonRulesSO rules)
-    {
-        if (overlay != null) return overlay;
-        var prefab = overlayPrefab != null ? overlayPrefab : rules != null ? rules.passageOverlayPrefab : null;
-        var instance = DungeonUiPlacement.Instantiate(prefab, DungeonUiPlacement.Slot.BeforeFade);
-        if (instance == null) return null;
-        if (!instance.TryGetComponent(out overlay))
-        {
-            Destroy(instance);
-            overlay = null;
-            return null;
-        }
-        overlay.Hide();
-        return overlay;
-    }
+        => DungeonPresentation.ResolveOverlay(ref overlay, rules, overlayPrefab);
 
     // 몸통 중심(월드). 구속 중이면 모터가 쓰는 몸통, 아니면 Collider 경계(물리 질의 없음).
     private static Vector2 BodyCenter(PlayerController player)
@@ -199,30 +185,6 @@ public sealed class PipePassageEffectSO : DungeonPassageEffectSO
         if (motor != null && motor.IsConfined) return motor.ConfinedBody.center;
         if (player.TryGetComponent(out Collider2D body)) return body.bounds.center;
         return (Vector2)player.transform.position + Vector2.up * .755f;
-    }
-
-    // 몸통 중심이 bodyCenter에 오도록 Transform 위치를 환산해 기존 순간이동 경로로 옮기고, 카메라를 끊김 없이 바로 맞춘다.
-    private static void Warp(PlayerController player, Vector2 bodyCenter)
-    {
-        Vector2 offset = BodyCenter(player) - (Vector2)player.transform.position;
-        Vector3 target = new Vector3(bodyCenter.x - offset.x, bodyCenter.y - offset.y, player.transform.position.z);
-        // ResetPlayerPosition(구속 영역 다시 맞춤 RefitConfinement 포함) + 대시·눌러 둔 입력 정리 + CinemachineCore.OnTargetObjectWarped.
-        WavePlayerStart.Relocate(player, target, false);
-        // 이전 카메라 상태에서 보간하지 않고 새 방 경계(SwapRoom이 즉시 맞춘 Confiner)로 바로 맞춘다(FieldElevatorRide 선례).
-        var room = RoomManager.Instance != null ? RoomManager.Instance.CurrentRoom : null;
-        if (room != null && room.VirtualCamera != null) room.VirtualCamera.PreviousStateIsValid = false;
-        var view = Camera.main;
-        if (view != null && view.TryGetComponent(out CinemachineBrain brain) && brain.ActiveVirtualCamera is CinemachineVirtualCameraBase active)
-            active.PreviousStateIsValid = false;
-    }
-
-    // Player가 sign 쪽(+1 = 오른쪽)을 보게 한다. 마우스 조준 중에는 조준 방향을 따르므로 건드리지 않는다.
-    private static void Face(PlayerController player, float sign)
-    {
-        if (player == null || Mathf.Abs(sign) < .01f || player.UsesMouseAim || player.LockFacing) return;
-        int facing = sign > 0f ? 1 : -1;
-        player.FacingUpdate(facing);
-        if (player.facingModel != null) player.facingModel.transform.localScale = new Vector3(facing, 1f, 1f);
     }
 
     // 지점의 월드 위치(소리·효과 재생용). 컴포넌트면 그 Transform, 아니면 몸통 중심.

@@ -28,6 +28,9 @@ public class PlayerController : CharacterController2D
     }
     public Vector2 MoveInput { get; private set; }
     public AbilityManager AbilityManager => abilityManager;
+    public bool IsPerformingAttack => abilityManager != null && abilityManager.AttackAbility != null
+        && abilityManager.AttackAbility.AttackPhase != AbilityState.None
+        && abilityManager.StateMachine.CurrentState == PlayerState.Attack;
     public PlayerHealth Health => health;
     public PlayerCounterState PlayerCounterState => playerCounterState;
 

@@ -180,14 +180,5 @@ public sealed class DungeonServerPanel : MonoBehaviour
         if (g != null && !Mathf.Approximately(g.alpha, a)) g.alpha = a;
     }
 
-    private bool SourceAlive()
-    {
-        if (source == null) return false;
-        if (source is Object unityObject && unityObject == null)
-        {
-            source = null;
-            return false;
-        }
-        return true;
-    }
+    private bool SourceAlive() => DungeonViewSource.IsAlive(ref source);
 }

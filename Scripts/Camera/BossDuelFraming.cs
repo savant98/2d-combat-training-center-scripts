@@ -228,7 +228,7 @@ public sealed class BossDuelFraming : CinemachineExtension
         CurrentBoss = boss;
         if (boss == null) return false;
         var rect = BodyRect(player);
-        rect = Union(rect, BossRect(boss));
+        rect = RoomRect.Union(rect, BossRect(boss));
         // 땅속에 숨은 보스(땅속 습격)는 바닥 아래까지 담지 않는다 — 방 실내(연결 공간) 위아래 1칸 안으로 자른다.
         if (TryRoomRect(out var room))
             rect = Rect.MinMaxRect(rect.xMin, Mathf.Clamp(rect.yMin, room.yMin - 1f, room.yMax), rect.xMax, Mathf.Clamp(rect.yMax, rect.yMin, room.yMax + 1f));
@@ -306,6 +306,4 @@ public sealed class BossDuelFraming : CinemachineExtension
         rect = Rect.MinMaxRect(Mathf.Min(min.x, max.x), Mathf.Min(min.y, max.y), Mathf.Max(min.x, max.x), Mathf.Max(min.y, max.y));
         return true;
     }
-
-    private static Rect Union(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
 }
