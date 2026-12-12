@@ -8,6 +8,9 @@ public class EnemyShieldSystem : MonoBehaviour
     [SerializeField] private EnemyShieldDataSO data;
     [SerializeField] private SpriteRenderer[] sprites;
 
+    // 에셋에서는 설정을 그대로 읽고, 실행 중에는 한 번 등장한 동안 같은 정책을 유지한다.
+    private bool? useShield;
+    public bool UsesShield => useShield ?? (data != null && data.useShield);
     public float CurrentShield { get; private set; }
     public bool IsSpawnLocked { get; set; }
 
@@ -22,7 +25,7 @@ public class EnemyShieldSystem : MonoBehaviour
     private float initialMaximumShield;
     public float InitialMaximumShield
     {
-        get => initialMaximumShield > 0f ? initialMaximumShield : data != null ? Mathf.Max(1f, data.maxShield) : 1f;
+        get => !UsesShield ? 0f : initialMaximumShield > 0f ? initialMaximumShield : data != null ? Mathf.Max(1f, data.maxShield) : 1f;
         private set => initialMaximumShield = value;
     }
     public int SuccessfulBreakCount { get; private set; }
@@ -86,17 +89,24 @@ public class EnemyShieldSystem : MonoBehaviour
     private Coroutine coroutine;
     private void Awake()
     {
-        InitialMaximumShield = Mathf.Max(1f, data.maxShield);
+        InitializeCapacity();
+    }
+
+    private void InitializeCapacity()
+    {
+        useShield = data != null && data.useShield;
+        enabled = UsesShield;
+        InitialMaximumShield = UsesShield ? Mathf.Max(1f, data.maxShield) : 0f;
         SuccessfulBreakCount = 0;
         CurrentShield = MaximumShield;
-        if (sprites != null)
+        if (UsesShield && shieldMaterials == null && sprites != null)
         {
             shieldMaterials = new Material[sprites.Length];
             for (int i = 0; i < sprites.Length; i++)
             {
                 if (sprites[i] != null)
                 {
-                    shieldMaterials[i] = Instantiate(sprites[i].material);
+                    shieldMaterials[i] = Instantiate(sprites[i].sharedMaterial);
                     sprites[i].material = shieldMaterials[i];
                 }
             }
@@ -104,9 +114,9 @@ public class EnemyShieldSystem : MonoBehaviour
     }
     public void ResetShield()
     {
-        InitialMaximumShield = Mathf.Max(1f, data.maxShield);
-        SuccessfulBreakCount = 0;
-        CurrentShield = MaximumShield;
+        bool wasEnabled = UsesShield;
+        InitializeCapacity();
+        if (!wasEnabled && !UsesShield) return;
         breakable = false;
         isBreaking = false;
         regenTimer = 0f;
@@ -130,7 +140,7 @@ public class EnemyShieldSystem : MonoBehaviour
         this.enemyUI = enemyUI;
         this.aiBrain = aiBrain;
         animator = aiBrain.gameObject.GetComponent<EnemyController>().animator;
-        breakAnimHash = Animator.StringToHash(data.breakAnimTrigger);
+        breakAnimHash = Animator.StringToHash(data != null ? data.breakAnimTrigger : "Break");
     }
     private void Update()
     {
@@ -192,7 +202,7 @@ public class EnemyShieldSystem : MonoBehaviour
 
     public void TakeDamage(WeaponBaseSO.DamageInfo info, Vector3 hitPosition)
     {
-        if (IsSpawnLocked || health.IsDamageBlocked)
+        if (!UsesShield || IsSpawnLocked || health.IsDamageBlocked)
             return;
 
         if (isBreaking)

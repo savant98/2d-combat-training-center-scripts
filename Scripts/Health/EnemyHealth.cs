@@ -17,8 +17,17 @@ public class EnemyHealth : HealthBase
     [Header("Ai Brain")]
     [SerializeField] private AiBrain brain;
 
-    [Header("Shild Data")]
-    public EnemyShieldSystem enemyShieldSystem;
+    [Header("쉴드")]
+    [UnityEngine.Serialization.FormerlySerializedAs("enemyShieldSystem")]
+    [SerializeField] private EnemyShieldSystem shieldComponent;
+    /// <summary>설정 및 스폰 초기화용 연결입니다. 사용을 끈 쉴드도 포함합니다.</summary>
+    public EnemyShieldSystem ShieldComponent => shieldComponent;
+    /// <summary>피해, 특성, 훈련과 HUD에서 사용할 활성 쉴드입니다. 소진과 브레이크 중에도 유지됩니다.</summary>
+    public EnemyShieldSystem enemyShieldSystem
+    {
+        get => shieldComponent != null && shieldComponent.UsesShield ? shieldComponent : null;
+        set => shieldComponent = value;
+    }
 
     [Header("Hit Sprite Effect")]
     [SerializeField] private FeedbackDataSO destroyFeedback;
@@ -80,8 +89,8 @@ public class EnemyHealth : HealthBase
         ApplyHealthData();
         base.Awake();
         controller = GetComponentInParent<EnemyController>();
-        if (enemyShieldSystem != null)
-            enemyShieldSystem.SetShieldSystem(this, enemyUI, brain);
+        if (shieldComponent != null)
+            shieldComponent.SetShieldSystem(this, enemyUI, brain);
     }
     // 연출 전투의 현재 인스턴스만 보호하고 공유 Prefab의 체력 설정은 바꾸지 않는다.
     public void SetMinimumHealth(float value)
@@ -124,8 +133,13 @@ public class EnemyHealth : HealthBase
         if (applied > 0f)
         {
             // 무적·0 피해·사망 후 풀 반환에는 외력을 남기지 않는다.
-            if (currentHP > damageInfo.damage && controller != null)
+            if (controller != null && enemyShieldSystem == null &&
+                (currentHP > damageInfo.damage || this is TrainingDummyHealth || this is PursuerHealth))
+            {
+                // 중단하면서 패턴이 소유한 외력 무시를 먼저 해제한 뒤 무기 외력을 적용한다.
+                if (damageInfo.canStagger) controller.EnterHit();
                 controller.ApplyWeaponKnockback(damageInfo);
+            }
             DamageApplied?.Invoke(this, damageInfo, applied);
         }
         base.TakeDamage(damageInfo, hitPosition);

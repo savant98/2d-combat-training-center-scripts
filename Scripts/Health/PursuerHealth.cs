@@ -165,7 +165,8 @@ public class PursuerHealth : EnemyHealth
         if (settings == null || owner == null || IsStaggered || Time.time < immuneUntil) return;
         // 등장·다른 정지 중에는 쌓지 않는다(정지를 경직 종료가 풀어 버리지 않게).
         var brain = owner.Brain;
-        if (brain == null || brain.IsPaused || !owner.isActiveAndEnabled) return;
+        // 짧은 피격 경직 중에도 게이지는 쌓이고, 문턱을 넘으면 고유 경직이 우선한다.
+        if (brain == null || brain.isPaused || !owner.isActiveAndEnabled) return;
         float now = Time.time;
         gauge = StaggerGauge + amount;
         gaugeTime = now;

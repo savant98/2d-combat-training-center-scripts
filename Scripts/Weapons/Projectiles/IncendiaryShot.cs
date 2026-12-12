@@ -7,7 +7,7 @@ using UnityEngine;
 // 2026-11-21 사용자 지시 4차 "작열탄의 추가 폭발이 크기가 별창폭발의 폭발범위만큼 커지고, 추가 폭발을 맞으면 그 대상도 화상스택이 올라가도록":
 // - 폭발은 맞은 자리를 중심으로 반경 IncendiaryRifleWeaponSO.blastRadius(별창 폭발 반경, 3.75칸) 안의 모든 적에게
 //   탄 피해 × blastDamageScale을 한 번씩 준다. 범위 질의는 별창 폭발처럼 탄 모터의 OverlapAttackCircle을 쓴다.
-//   넉백은 없고(추가타 규칙), 기술 게이지(OnHitEnemy)는 직격에서만 준다(화상 기폭과 같음).
+//   경직과 넉백은 폭발에서만, 기술 게이지(OnHitEnemy)는 직격에서만 준다(화상 기폭과 같음).
 // - 폭발에 피해가 들어간 적도 화상 1스택을 받는다. 한 탄이 한 적에게 주는 것은 최대로 직격 1회·폭발 피해 1회·화상 1스택이다.
 //   관통하며 화상 대상을 여럿 맞혀 폭발이 여러 번 나도, 이미 이 탄의 폭발을 맞은 적은 다시 맞지 않는다(연출은 폭발마다 낸다).
 // - '맞기 전 화상'은 이 탄이 그 적에게 처음 닿기 직전(폭발이든 직격이든)의 스택이다. 이 탄의 폭발로 처음 붙은 화상은 직격 판정에 세지 않는다.
@@ -53,7 +53,9 @@ public sealed class IncendiaryShot : StarShot
         if (health is not EnemyHealth enemy || !targets.Add(enemy)) return;
         // 이 탄이 닿기 전(그리고 기본 피해로 죽어 스택이 지워지기 전)의 스택으로 판정한다.
         int stacks = StacksBeforeThisShot(enemy);
-        bool directHit = WeaponTraitEffects.ApplyEnemyHit(enemy, damageInfo, hitPoint);
+        var direct = damageInfo;
+        direct.knockbackFacing = 0;
+        bool directHit = WeaponTraitEffects.ApplyEnemyHit(enemy, direct, hitPoint);
         // 화상 중인 브레이크 가능 대상에게는 일반 피해가 막혀도 폭발을 발동한다.
         bool canBlast = directHit || (enemy.enemyShieldSystem?.IsBreakable == true && !enemy.IsDamageBlocked);
         if (stacks >= 1 && ownerFaction == Faction.Player && canBlast) Blast(enemy, hitPoint);
@@ -80,7 +82,7 @@ public sealed class IncendiaryShot : StarShot
         var blast = damageInfo;
         blast.damage *= weapon != null ? weapon.blastDamageScale : 1f;
         blast.damageType = DamageType.Skill;
-        blast.knockbackFacing = 0;
+        blast.canStagger = true;
         blast.knockbackOrigin = center;
 
         int damaged = 0;

@@ -122,7 +122,7 @@ public sealed partial class EnemyBalanceWindow : EditorWindow
                 Brain = root.GetComponent<AiBrain>(),
                 Abilities = root.GetComponentsInChildren<AiAbility>(true)
             };
-            entry.Shield = entry.Health != null ? entry.Health.enemyShieldSystem : null;
+            entry.Shield = entry.Health != null ? entry.Health.ShieldComponent : null;
             enemies.Add(entry);
             RegisterUser(ReadAsset(entry.Health, "healthData"), enemy.name + " / 체력");
             RegisterUser(ReadAsset(entry.Shield, "data"), enemy.name + " / 쉴드");
@@ -263,7 +263,7 @@ public sealed partial class EnemyBalanceWindow : EditorWindow
 
     private static bool IsShieldActive(EnemyEntry entry)
     {
-        if (entry.Shield == null || !entry.Shield.enabled) return false;
+        if (entry.Shield == null || !entry.Shield.UsesShield) return false;
         for (Transform part = entry.Shield.transform; part != null; part = part.parent)
             if (!part.gameObject.activeSelf) return false;
         return true;
@@ -1019,6 +1019,7 @@ public sealed partial class EnemyBalanceWindow : EditorWindow
         switch (name)
         {
             case "maxHP": return "최대 체력";
+            case "useShield": return "쉴드 사용";
             case "maxShield": return "최대 쉴드";
             case "shieldRegenRate": return "쉴드 회복량 / 초";
             case "regenDelay": return "피격 후 회복 지연 / 초";

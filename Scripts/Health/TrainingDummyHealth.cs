@@ -30,8 +30,8 @@ public class TrainingDummyHealth : EnemyHealth
         dummyController = GetComponentInParent<EnemyController>(true);
         CaptureSpawnPose();
         trainingUI = dummyController != null ? dummyController.GetComponentInChildren<EnemyUI>(true) : null;
-        if (enemyShieldSystem != null)
-            enemyShieldSystem.OnShieldDamaged += RecordDamage;
+        if (ShieldComponent != null)
+            ShieldComponent.OnShieldDamaged += RecordDamage;
     }
 
     private void CaptureSpawnPose()
@@ -174,7 +174,7 @@ public class TrainingDummyHealth : EnemyHealth
 
     private void OnDestroy()
     {
-        if (enemyShieldSystem != null)
-            enemyShieldSystem.OnShieldDamaged -= RecordDamage;
+        if (ShieldComponent != null)
+            ShieldComponent.OnShieldDamaged -= RecordDamage;
     }
 }

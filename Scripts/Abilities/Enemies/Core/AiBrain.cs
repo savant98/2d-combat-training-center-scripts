@@ -5,7 +5,11 @@ public class AiBrain : MonoBehaviour
 {
     [SerializeField] private AiAbility[] abilities;
     public IReadOnlyList<AiAbility> Abilities => abilities;
-    public bool IsPaused => isPaused;
+    public bool IsPaused => isPaused || IsHit;
+    /// <summary>무기 피격에 의한 짧은 경직입니다. 쉴드 브레이크와 등장 정지에는 적용하지 않습니다.</summary>
+    public bool IsHit { get; private set; }
+    private float hitEndTime;
+    private EnemyController controller;
     public AiAbility current;
     public bool isPaused = false;
     public string LastAbilityKey { get; private set; }
@@ -28,7 +32,7 @@ public class AiBrain : MonoBehaviour
         if (initialized) return;
         initialized = true;
         abilities ??= new AiAbility[0];
-        var controller = GetComponent<EnemyController>();
+        controller = GetComponent<EnemyController>();
         patternDirector = GetComponent<AiPatternDirector>();
         foreach (var ability in abilities)
             if (ability != null) ability.Initialize(this, controller);
@@ -40,6 +44,12 @@ public class AiBrain : MonoBehaviour
     private void Update()
     {
         if (isPaused) return;
+        if (IsHit)
+        {
+            if (Time.time < hitEndTime) return;
+            IsHit = false;
+            controller.ExitHit();
+        }
         if (current != null && current.IsRunning)
         {
             current.UpdateAbility();
@@ -186,9 +196,28 @@ public class AiBrain : MonoBehaviour
         current = null;
     }
 
+    internal void EnterHit(float duration)
+    {
+        EnsureInitialized();
+        hitEndTime = Time.time + duration;
+        if (IsHit) return;
+        IsHit = true;
+        InterruptPatterns();
+    }
+
     public void PauseBrain()
     {
         isPaused = true;
+        if (IsHit)
+        {
+            IsHit = false;
+            if (controller.animator.isActiveAndEnabled) controller.ExitHit();
+        }
+        InterruptPatterns();
+    }
+
+    private void InterruptPatterns()
+    {
         StopAllAbilities();
         forcedAbility = null;
     }
@@ -205,6 +234,7 @@ public class AiBrain : MonoBehaviour
     {
         if (!initialized) { spawnPending = true; return; }
         spawnPending = false;
+        IsHit = false;
         StopAllAbilities();
         forcedAbility = null;
         selectionOrder = 0;

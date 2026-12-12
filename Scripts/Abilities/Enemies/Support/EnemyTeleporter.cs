@@ -23,6 +23,7 @@ public class EnemyTeleporter : MonoBehaviour
     private Color[][] originalEmissionColors;
 
     private Sequence teleportSequence;
+    internal bool IsTeleporting => teleportSequence != null;
     private Tween emissionRestoreTween;
 
     private void Awake()
@@ -197,7 +198,7 @@ public class EnemyTeleporter : MonoBehaviour
         // -------------------------------------------------------
         teleportSequence.OnComplete(() =>
         {
-            if (!controller.Brain.isPaused)
+            if (!controller.Brain.IsPaused)
             {
                 controller.CanTouchDamageActive(true);
             }

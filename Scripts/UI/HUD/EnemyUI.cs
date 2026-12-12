@@ -62,6 +62,7 @@ public class EnemyUI : MonoBehaviour
         owner = GetComponentInParent<EnemyController>();
 
         hpGroup.alpha = 0;
+        FitBarPlate();
 
         // ShieldSystem없으면 계산안함
         if (shieldBar == null)
@@ -70,6 +71,7 @@ public class EnemyUI : MonoBehaviour
         shieldGroup.alpha = 0;
         breakNowGroup.alpha = 0;
         knockDownGroup.alpha = 0;
+        if (!UsesShield) return;
 
         //Break시 효과
         // 무한 반복 트윈은 풀에서 비활성으로 대기하는 동안 멈추고 다시 켜지면 이어서 돈다(SetLink).
@@ -275,18 +277,35 @@ public class EnemyUI : MonoBehaviour
         else
             hideBarsTween.Restart(true);
     }
+    private bool UsesShield => owner != null && owner.Health != null && owner.Health.enemyShieldSystem != null;
+
+    // 프리팹의 아래쪽 여백을 유지하면서 현재 표시하는 가장 높은 줄까지 판을 늘린다.
+    private void FitBarPlate()
+    {
+        if (hpCells == null || shieldCells == null) return;
+        var plate = hpGroup.transform.Find("background") as RectTransform;
+        if (plate == null) return;
+        var hp = hpBar.rectTransform;
+        var top = UsesShield ? shieldBar.rectTransform : hp;
+        float lift = (top.anchoredPosition.y - hp.anchoredPosition.y + (top.sizeDelta.y - hp.sizeDelta.y) * .5f) * .5f;
+        float delta = hp.anchoredPosition.y + lift - plate.anchoredPosition.y;
+        if (Mathf.Abs(delta) < .001f) return;
+        plate.anchoredPosition += Vector2.up * delta;
+        plate.sizeDelta += Vector2.up * (2f * delta);
+    }
+
     private void SetBarAlpha(float alpha)
     {
         hpGroup.alpha = alpha;
         if (shieldCells != null && shieldGroup != null)
-            shieldGroup.alpha = alpha;
+            shieldGroup.alpha = UsesShield ? alpha : 0f;
     }
 
     // 보스가 아닌 쉴드 적: 브레이크 동안 받은 피해의 합을 몸 옆에 띄운다. 그 적이 실제로 잃은 체력만 센다(읽기만 한다).
     private void BeginBreakCounter()
     {
         EndBreakCounter();
-        if (breakDamageCounterPrefab == null || owner == null || owner.Health == null || owner.Health.IsBossEnemy)
+        if (breakDamageCounterPrefab == null || !UsesShield || !owner.Health.enemyShieldSystem.IsBreaking || owner.Health.IsBossEnemy)
             return;
         breakCounter = BreakDamageCounterView.Begin(breakDamageCounterPrefab, owner, breakDamageCounterScale);
         if (breakCounter == null)
@@ -335,6 +354,7 @@ public class EnemyUI : MonoBehaviour
     public void ResetEnemyHUD()
     {
         RefreshBossName();
+        FitBarPlate();
         breakTimerTween?.Kill();
         if (breakTimerFill != null) breakTimerFill.fillAmount = 1f;
         breaking = false;

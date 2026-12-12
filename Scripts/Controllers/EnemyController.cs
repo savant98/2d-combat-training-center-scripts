@@ -92,11 +92,8 @@ public class EnemyController : CharacterController2D
         if (enemyHealth == null)
             return;
 
-        // Shield 없다면 취소
-        if (enemyHealth.enemyShieldSystem == null)
-            return;
-
-        shieldSystem = enemyHealth.enemyShieldSystem;
+        shieldSystem = enemyHealth.ShieldComponent;
+        if (shieldSystem == null) return;
         shieldSystem.OnBreak += HandleBreak;
         shieldSystem.OnBreakEnd += HandleBreakEnd;
     }
@@ -108,6 +105,31 @@ public class EnemyController : CharacterController2D
             if (source != null) source.CaptureBodyContactStep();
         return Velocity;
     }
+    public const float HitDuration = 0.32f;
+    private static readonly int HitState = Animator.StringToHash("Base Layer.Hit");
+    private static readonly int IdleState = Animator.StringToHash("Base Layer.Idle");
+
+    internal void EnterHit()
+    {
+        if (!isActiveAndEnabled || brain == null || brain.isPaused) return;
+        brain.EnterHit(HitDuration);
+        // 행동 종료 후에도 남을 수 있는 순간이동 예약을 취소한다.
+        if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
+        Velocity = Vector2.zero;
+        animator.ResetTrigger("Idle");
+        animator.ResetTrigger("Spawn");
+        animator.SetInteger("Attack0", 0);
+        animator.Play(HitState, 0, 0f);
+    }
+
+    internal void ExitHit()
+    {
+        CanTouchDamageActive(true);
+        // 다음 패턴이 Override를 다시 바인딩하기 전에 피격 자세를 풀어 둔다.
+        animator.Play(IdleState, 0, 0f);
+        animator.Update(0f);
+    }
+
     public void ApplyWeaponKnockback(WeaponBaseSO.DamageInfo info)
     {
         // 쉴드 종류는 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다.
@@ -123,7 +145,8 @@ public class EnemyController : CharacterController2D
 
         float offset = transform.position.x - info.knockbackOrigin.x;
         float direction = Mathf.Abs(offset) > 0.001f ? Mathf.Sign(offset) : info.knockbackFacing;
-        AddKnockback(Vector2.right * (direction * power));
+        // 연타와 방향 전환 모두 마지막 무기 타격을 기준으로 한다. 세로 외력은 보존한다.
+        externalForce.x = direction * power;
     }
 
     private void HandleBreak()

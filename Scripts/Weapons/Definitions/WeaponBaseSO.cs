@@ -25,7 +25,7 @@ public abstract class WeaponBaseSO : ScriptableObject
     public float recoilPower = 2f;
 
     [Header("Enemy Knockback")]
-    [Tooltip("일반 피격 시 적에게 더하는 수평 외력 속도. 쉴드 적은 면역이며 0이면 밀리지 않는다.")]
+    [Tooltip("일반 피격 시 이전 넉백을 교체하는 수평 외력 속도. 쉴드 적은 면역이며 0이면 밀리지 않는다.")]
     [Min(0f)] public float knockbackPower;
 
     [Header("DamageInfo Settings")]
@@ -64,6 +64,8 @@ public abstract class WeaponBaseSO : ScriptableObject
     {
         public float damage;
         public DamageType damageType;
+        [Tooltip("쉴드를 사용하지 않는 적의 행동을 중단합니다. 일반/스킬 피해 구분 및 넉백과 독립입니다.")]
+        public bool canStagger;
         [NonSerialized] public int popupGroup;
         [NonSerialized] public bool popupAnchorOnly;
         [NonSerialized] public Vector3? popupPathPoint;
@@ -93,6 +95,8 @@ public abstract class WeaponBaseSO : ScriptableObject
 
     protected DamageInfo WithSource(DamageInfo info, CharacterController2D owner = null)
     {
+        // 콤보 키트와 별도 반격 판정도 무기의 기본 경직 설정을 상속한다.
+        info.canStagger |= damageInfo.canStagger;
         info.sourceWeapon = this;
         info.sourceOwner = owner;
         if (owner is PlayerController player)

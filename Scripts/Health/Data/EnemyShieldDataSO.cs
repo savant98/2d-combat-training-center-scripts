@@ -4,7 +4,9 @@ using UnityEngine;
 [UnityEngine.Scripting.APIUpdating.MovedFrom(false, sourceNamespace: "", sourceAssembly: "Assembly-CSharp", sourceClassName: "EnemyShieldData")]
 public class EnemyShieldDataSO : ScriptableObject
 {
-    [Header("Shild Settings")]
+    [Header("쉴드 설정")]
+    [Tooltip("등장할 때 쉴드를 적용합니다. 끄면 체력이 직접 피해를 받고 경직될 수 있습니다.")]
+    public bool useShield = true;
     public float maxShield = 50f;
     public float shieldRegenRate = 5f; // 초당 5씩 회복
     public float regenDelay = 2f; // 피해 후 2초 뒤 회복 시작

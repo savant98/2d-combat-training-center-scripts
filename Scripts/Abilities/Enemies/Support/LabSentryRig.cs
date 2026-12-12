@@ -190,7 +190,7 @@ public sealed class LabSentryRig : MonoBehaviour, IDungeonSentry
         {
             halted = true;
             mode = AimMode.Track;
-            if (brain != null && !brain.IsPaused) brain.PauseBrain();   // 패턴 OnStop이 조준을 끈다
+            if (brain != null && !brain.isPaused) brain.PauseBrain();   // 패턴 OnStop이 조준을 끈다
             ShowAimLine(false);
             if (instant)
             {
@@ -304,6 +304,12 @@ public sealed class LabSentryRig : MonoBehaviour, IDungeonSentry
     private void LateUpdate()
     {
         if (dead || pivot == null) return;
+        if (!halted && controller != null && controller.Brain != null && controller.Brain.IsPaused)
+        {
+            ShowAimLine(false);
+            ShowFlash(false);
+            return;
+        }
         float dt = Time.deltaTime;
         clock += dt;
         var settings = Settings;
