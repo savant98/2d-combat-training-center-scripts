@@ -2425,6 +2425,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     internal float? VerificationHorizontalInput { get; set; }
     PlayerController IWeaponAttackHost.Controller => controller;
     FeedbackPlayer IWeaponAttackHost.FeedbackPlayer => feedbackPlayer;
+    MonoBehaviour IWeaponAttackHost.CoroutineHost => this;
     float IWeaponAttackHost.HorizontalMoveInput => VerificationHorizontalInput ?? controller.MoveInput.x;
 
     IWeaponComboVisualRig IWeaponAttackHost.ResolveVisualRig(string rigIdentifier)

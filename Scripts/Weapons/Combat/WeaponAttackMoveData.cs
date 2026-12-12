@@ -49,6 +49,39 @@ public struct AttackAdvanceSpec
 }
 
 /// <summary>
+/// 공격 단계의 Execute 동안 일정 속도로 앞으로 지나가는 돌진(칼 5타처럼 적을 지나가며 베기) 사양.
+/// distanceForward가 0이면 돌진하지 않는다(돌진이 없는 기존 단계 데이터는 영향 없음).
+/// 이동은 다른 전진과 같이 CharacterController2D.Velocity → RaycastMotor2D.Move 경로만 쓰고, 벽에 막히면 그 자리에서 멈춘다.
+/// </summary>
+[Serializable]
+public struct AttackDashSpec
+{
+    [Tooltip("앞 방향키를 누를 때 돌진 거리(칸). 0이면 이 단계는 돌진하지 않는다.")]
+    public float distanceForward;
+    [Tooltip("방향키 중립·뒤 방향키일 때 돌진 거리(칸).")]
+    public float distanceNeutral;
+    [Tooltip("Execute 시작 기준 돌진 개시 시각(초).")]
+    public float startTime;
+    [Tooltip("돌진 속도(칸/초). 마지막 물리 틱은 남은 거리만큼만 간다.")]
+    public float speed;
+    [Tooltip("돌진하는 동안 바람·넉백 같은 외부 힘을 무시할지.")]
+    public bool ignoreExternalForces;
+
+    [Tooltip("0 이상이면 이 번호의 판정(PathMeleeHitbox)을 지나온 길 전체를 덮는 상자로 맞춘다. -1이면 쓰지 않는다.")]
+    public int pathHitboxIndex;
+    [Tooltip("길 상자를 돌진 시작점 뒤로 늘리는 거리(칸).")]
+    public float pathBack;
+    [Tooltip("길 상자를 현재 위치 앞으로 늘리는 거리(칸).")]
+    public float pathFront;
+    [Tooltip("길 상자 가운데 높이(Player 위치 기준, 칸).")]
+    public float pathCenterY;
+    [Tooltip("길 상자 높이의 절반(칸).")]
+    public float pathHalfHeight;
+
+    public bool Enabled => distanceForward > 0.001f && speed > 0.001f;
+}
+
+/// <summary>
 /// 공격 단계의 판정(MeleeHitbox) 활성 창과 피해·적중 피드백·다단 히트 주기 설정.
 /// </summary>
 [Serializable]
@@ -115,6 +148,10 @@ public class WeaponAttackStepSpec
 
     [Header("Directional Advance")]
     public AttackAdvanceSpec advance;
+
+    [Header("Dash Through")]
+    [Tooltip("Execute 중 일정 속도로 앞으로 지나가는 돌진. 거리가 0이면 쓰지 않고, 쓰는 동안 Execute의 advance는 무시한다.")]
+    public AttackDashSpec dash;
 
     [Header("Presentation Flags")]
     [Tooltip("2.5D 수평 스윙처럼 해머가 본체 뒤로 넘어갈 때 정렬 순서를 전환할지.")]

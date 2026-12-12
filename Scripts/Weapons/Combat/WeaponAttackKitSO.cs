@@ -17,6 +17,10 @@ public class WeaponAttackKitSO : ScriptableObject
     public WeaponAttackStepSpec[] groundSteps;
     public float comboResetTime = 0.65f;
 
+    [Header("Presentation")]
+    [Tooltip("켜면 단계·타이밍 피드백(VFX)을 보는 방향에 맞춰 좌우로 뒤집어 재생한다(왼쪽을 보면 Y축 180도 회전). 앞·뒤로 튀는 먼지·불티가 있는 키트에서 켠다.")]
+    public bool mirrorFeedbackWithFacing;
+
     [Header("Air Combo")]
     public WeaponAttackStepSpec[] airSteps;
     [Tooltip("켜면 체공당 공중 콤보를 1회만 사용할 수 있으며 착지 시 초기화된다.")]
@@ -69,8 +73,9 @@ public class WeaponAttackKitSO : ScriptableObject
                 if (ctx.ActiveKind == WeaponCommandKind.AirCombo)
                     return WeaponCommandKind.AirCombo;
             }
-            else if (HasGroundSteps && !ctx.IsAttackActive)
+            else if (HasGroundSteps && (!ctx.IsAttackActive || ctx.ActiveKind == WeaponCommandKind.GroundCombo))
             {
+                // 공중 전용 콤보가 없는 키트(칼 등)는 공중에서도 지상 콤보를 시작하고 이어 친다(기존 칼 일반 공격처럼 떨어지며 벤다).
                 return WeaponCommandKind.GroundCombo;
             }
 

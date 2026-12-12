@@ -19,6 +19,16 @@ public interface IWeaponComboVisualRig
 }
 
 /// <summary>
+/// 돌진 단계(AttackDashSpec)가 지나간 길을 그리는 리깅(선택 구현).
+/// 러너는 돌진을 시작한 뒤 그 단계가 끝날 때까지 Tick마다 돌진 시작점·현재 위치(월드)와 돌진 중인지를 넘긴다.
+/// 그리기·사라지기는 리깅이 맡고, ResetVisuals에서 함께 숨긴다.
+/// </summary>
+public interface IWeaponDashVisualRig
+{
+    void UpdateDashTrail(Vector2 start, Vector2 current, int facing, bool running);
+}
+
+/// <summary>
 /// PlayerWeaponAbility가 무기 공격 러너에게 제공하는 최소 실행 호스트 계약.
 /// </summary>
 public interface IWeaponAttackHost
@@ -26,6 +36,8 @@ public interface IWeaponAttackHost
     PlayerController Controller { get; }
     FeedbackPlayer FeedbackPlayer { get; }
     float HorizontalMoveInput { get; }
+    /// <summary>러너가 물리 틱마다 도는 코루틴(돌진 속도 보정 등)을 맡길 곳. 공격이 끊기면 호스트가 함께 멈춘다.</summary>
+    MonoBehaviour CoroutineHost { get; }
     IWeaponComboVisualRig ResolveVisualRig(string rigIdentifier);
     void NotifyStepStarted(WeaponBaseSO weapon, WeaponCommandKind kind, int stepIndex);
     void NotifyHitEnemy(WeaponBaseSO weapon, CharacterController2D owner, Vector2 hitPoint, float rewardScale);

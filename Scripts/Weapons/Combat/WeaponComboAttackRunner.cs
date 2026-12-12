@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -6,6 +7,7 @@ using UnityEngine;
 /// - 지상 N연타 콤보(방향키 전진·중립·제동, 다단 회전 판정, 자력 연결선, 2.5D 깊이 정렬)
 /// - 공중 전용 콤보(공중 전진, 체공 팝/감속 중력, 체공당 1회 제한)
 /// - 공중 ↓+공격 급강하 내려찍기(전방 선타 Windup → 전방 확장 직하강 Fall → RaycastMotor2D 접지 Impact → Recover)
+/// - 단계 돌진(AttackDashSpec): Execute 동안 일정 속도로 앞으로 지나가고, 지나온 길 전체를 판정(PathMeleeHitbox)으로 덮는다
 /// 모든 캐릭터 이동은 controller.Velocity → CharacterController2D.FixedUpdate → RaycastMotor2D.Move 경로만 사용한다.
 /// </summary>
 public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
@@ -38,6 +40,21 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     private bool plungeImpactVfxFired;
     private float plungeTrailTimer;
 
+    // 단계 돌진(AttackDashSpec) 진행 상태. 속도 제어는 기어 1번 기술(SwordDashWeaponSO)의 돌진과 같은 방식이다.
+    private const float DashArrived = 0.0005f;      // 남은 거리가 이보다 작으면 다 온 것으로 본다(칸)
+    private const float DashStuckMove = 0.001f;     // 한 물리 틱에 이보다 적게 움직이면 막힌 것으로 센다(칸)
+    private const int DashStuckTicks = 3;           // 연속으로 이만큼 막히면 돌진을 끝낸다
+    private bool dashBegun;
+    private bool dashRunning;
+    private int dashFacing = 1;
+    private float dashDistance;
+    private float dashSpeed;
+    private Vector2 dashStart;
+    private bool dashOwnsIgnoreForces;
+    private bool dashPrevIgnoreForces;
+    private Coroutine dashRoutine;
+    private PathMeleeHitbox dashPathHitbox;
+
     private sealed class HitWindowState
     {
         public AttackHitWindow spec;
@@ -58,6 +75,11 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     public int ActiveStepIndex => currentStepIndex;
     public bool ControlsMovement => isActive;
     public bool IsPlungeFalling => isActive && activeKind == WeaponCommandKind.AirPlunge && plungeStage == PlungeStage.Fall;
+    /// <summary>단계 돌진이 진행 중인지(검증·연출용).</summary>
+    public bool IsDashing => isActive && dashRunning;
+    /// <summary>이번 단계에서 돌진을 시작했는지와 시작 위치(검증·연출용).</summary>
+    public bool DashBegun => isActive && dashBegun;
+    public Vector2 DashStartPosition => dashStart;
 
     public WeaponComboAttackRunner(IWeaponAttackHost host, WeaponBaseSO weapon, WeaponAttackKitSO kit)
     {
@@ -168,6 +190,8 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     public void Interrupt()
     {
         if (!isActive && rig == null) return;
+        EndDash(stopRoutine: true);
+        ClearDashPath();
         CleanupPresentation(restoreGravity: true, zeroVelocity: true);
         isActive = false;
         phase = AbilityState.None;
@@ -189,6 +213,9 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         if (step == null || step.animationSet == null) return;
 
         PlayerController controller = host.Controller;
+        EndDash(stopRoutine: true);
+        ClearDashPath();
+        dashBegun = false;
         UpdateFacingFromInput(controller, inputX);
 
         rig?.DisableAllHitboxes();
@@ -237,13 +264,25 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         phaseElapsed += dt;
         phaseTimer -= dt;
 
-        // 1) 방향키 입력에 따른 수평 전진(RaycastMotor2D 경로)
-        float relTime = phase == AbilityState.Windup
-            ? -(step.windupTime - phaseElapsed)
-            : phase == AbilityState.Execute
-                ? phaseElapsed
-                : step.executeTime + phaseElapsed;
-        controller.Velocity.x = step.advance.EvaluateHorizontalSpeed(relTime, controller.Facing, host.HorizontalMoveInput);
+        // 1) 방향키 입력에 따른 수평 전진(RaycastMotor2D 경로). 돌진 단계의 Execute는 돌진이 속도를 맡는다.
+        if (step.dash.Enabled && phase == AbilityState.Execute)
+        {
+            if (!dashBegun && phaseElapsed >= step.dash.startTime)
+                BeginDash(step, controller);
+            if (dashRunning) ApplyDashVelocity(controller);
+            else controller.Velocity.x = 0f;
+        }
+        else
+        {
+            float relTime = phase == AbilityState.Windup
+                ? -(step.windupTime - phaseElapsed)
+                : phase == AbilityState.Execute
+                    ? phaseElapsed
+                    : step.executeTime + phaseElapsed;
+            controller.Velocity.x = step.advance.EvaluateHorizontalSpeed(relTime, controller.Facing, host.HorizontalMoveInput);
+        }
+        // 지나온 길 판정은 판정 창을 열기 전에 현재 위치까지 늘려 둔다(넉백 기준점 = 돌진 시작점).
+        if (dashBegun) UpdateDashPath(step, controller);
 
         // 2) 공중 콤보 체공 감속 중력
         if (activeKind == WeaponCommandKind.AirCombo)
@@ -280,6 +319,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
 
             case AbilityState.Execute:
                 CloseHitWindowsForPhase(AbilityState.Execute);
+                EndDash(stopRoutine: true);   // Execute 시간 안에 못 다 갔으면(막힘·느린 프레임) 그 자리에서 멈춘다
                 if (comboQueued && step.chainWithoutRecover && currentStepIndex + 1 < list.Length
                     && !(activeKind == WeaponCommandKind.AirCombo && (controller.IsGrounded || landedDuringAttack)))
                 {
@@ -324,7 +364,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         {
             Vector3 offset = feedback.offset;
             if (controller.Facing < 0) offset.x *= -1f;
-            host.FeedbackPlayer.PlayExact(feedback, controller.transform.position + offset, Quaternion.identity, controller);
+            host.FeedbackPlayer.PlayExact(feedback, controller.transform.position + offset, FeedbackRotation(controller), controller);
         }
     }
 
@@ -530,6 +570,109 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         }
     }
 
+    // ==================== 단계 돌진(지나가며 베기) ====================
+    private void BeginDash(WeaponAttackStepSpec step, PlayerController controller)
+    {
+        dashBegun = true;
+        AttackDashSpec d = step.dash;
+        dashFacing = controller.Facing >= 0 ? 1 : -1;
+        dashStart = controller.transform.position;
+        // 앞 방향키를 누르면 전체 거리, 중립·뒤 방향키면 짧은 거리(해머 전진의 앞·중립 구분과 같다)
+        float dirSign = host.HorizontalMoveInput * dashFacing;
+        dashDistance = dirSign > 0.1f ? d.distanceForward : Mathf.Max(0f, d.distanceNeutral);
+        dashSpeed = d.speed;
+        if (dashDistance <= DashArrived) return;
+
+        dashRunning = true;
+        dashOwnsIgnoreForces = d.ignoreExternalForces;
+        dashPrevIgnoreForces = controller.IgnoreExternalForces;
+        if (dashOwnsIgnoreForces) controller.IgnoreExternalForces = true;
+        controller.GravityOn = false;
+        controller.Velocity = Vector2.zero;
+        ApplyDashVelocity(controller);
+
+        // 한 프레임에 물리 틱이 여러 번 돌아도 거리를 넘지 않도록 틱마다 남은 거리에 맞춰 속도를 다시 준다.
+        MonoBehaviour coroutineHost = host.CoroutineHost;
+        if (dashRunning && coroutineHost != null && coroutineHost.isActiveAndEnabled)
+            dashRoutine = coroutineHost.StartCoroutine(DashFixedSteps(controller));
+    }
+
+    // 다음 물리 틱의 속도를 정한다. 마지막 틱은 남은 거리만큼만 가도록 줄인다.
+    private void ApplyDashVelocity(PlayerController controller)
+    {
+        if (!dashRunning || controller == null) return;
+        float travelled = (controller.transform.position.x - dashStart.x) * dashFacing;
+        float remaining = dashDistance - travelled;
+        if (remaining <= DashArrived)
+        {
+            EndDash(stopRoutine: true);
+            return;
+        }
+        float fixedDt = Mathf.Max(Time.fixedDeltaTime, 1e-4f);
+        controller.Velocity = new Vector2(dashFacing * Mathf.Min(dashSpeed, remaining / fixedDt), 0f);
+    }
+
+    private IEnumerator DashFixedSteps(PlayerController controller)
+    {
+        var wait = new WaitForFixedUpdate();
+        float lastX = controller.transform.position.x;
+        int stuck = 0;
+        while (dashRunning)
+        {
+            yield return wait;
+            if (!dashRunning) yield break;
+            float x = controller.transform.position.x;
+            stuck = Mathf.Abs(x - lastX) < DashStuckMove ? stuck + 1 : 0;
+            lastX = x;
+            if (stuck >= DashStuckTicks)
+            {
+                // 벽에 막혔다. 지나온 데까지만 길로 삼는다.
+                dashRoutine = null;
+                EndDash(stopRoutine: false);
+                yield break;
+            }
+            ApplyDashVelocity(controller);
+        }
+    }
+
+    // 돌진을 끝내고 돌진이 바꾼 이동 상태를 되돌린다(도착·막힘·Execute 종료·공격 끊김).
+    private void EndDash(bool stopRoutine)
+    {
+        if (!dashRunning) return;
+        dashRunning = false;
+        if (stopRoutine && dashRoutine != null)
+        {
+            MonoBehaviour coroutineHost = host.CoroutineHost;
+            if (coroutineHost != null) coroutineHost.StopCoroutine(dashRoutine);
+        }
+        dashRoutine = null;
+
+        PlayerController controller = host.Controller;
+        if (controller == null) return;
+        controller.Velocity = Vector2.zero;
+        if (dashOwnsIgnoreForces) controller.IgnoreExternalForces = dashPrevIgnoreForces;
+        dashOwnsIgnoreForces = false;
+        WeaponAttackStepSpec step = GetCurrentStep();
+        controller.GravityOn = activeKind != WeaponCommandKind.AirCombo && (step == null || step.keepGroundGravity);
+    }
+
+    private void UpdateDashPath(WeaponAttackStepSpec step, PlayerController controller)
+    {
+        if (rig == null || !step.dash.Enabled || step.dash.pathHitboxIndex < 0) return;
+        if (rig.GetHitbox(step.dash.pathHitboxIndex) is not PathMeleeHitbox path) return;
+        dashPathHitbox = path;
+        AttackDashSpec d = step.dash;
+        path.SetPath(dashStart, controller.transform.position, dashFacing, d.pathBack, d.pathFront, d.pathCenterY, d.pathHalfHeight);
+        if (rig is IWeaponDashVisualRig dashVisual)
+            dashVisual.UpdateDashTrail(dashStart, controller.transform.position, dashFacing, dashRunning);
+    }
+
+    private void ClearDashPath()
+    {
+        if (dashPathHitbox != null) dashPathHitbox.ClearPath();
+        dashPathHitbox = null;
+    }
+
     // ==================== 판정 창 · 피드백 추적 ====================
     private void PrepareStepTrackers(WeaponAttackStepSpec step)
     {
@@ -645,11 +788,20 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         Vector3 pos = rig != null
             ? rig.GetAnchorWorldPosition(anchor, controller.Facing, localOffset)
             : controller.transform.position + new Vector3(localOffset.x * controller.Facing, localOffset.y, 0f);
-        host.FeedbackPlayer.PlayExact(feedback, pos, Quaternion.identity, controller);
+        host.FeedbackPlayer.PlayExact(feedback, pos, FeedbackRotation(controller), controller);
+    }
+
+    // 키트가 켜 두면 왼쪽을 볼 때 VFX를 Y축으로 180도 돌려 앞·뒤 방향(먼지·불티)을 맞춘다. 끈 키트(해머)는 예전처럼 회전 없이 재생한다.
+    private Quaternion FeedbackRotation(PlayerController controller)
+    {
+        if (!kit.mirrorFeedbackWithFacing || controller == null || controller.Facing >= 0) return Quaternion.identity;
+        return Quaternion.Euler(0f, 180f, 0f);
     }
 
     private void FinishAttack(bool recoverEndsAtIdle)
     {
+        EndDash(stopRoutine: true);
+        ClearDashPath();
         rig?.DisableAllHitboxes();
         isActive = false;
         phase = AbilityState.None;
