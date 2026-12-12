@@ -50,6 +50,7 @@ public sealed class PathMeleeHitbox : MeleeHitbox
             box.offset = Vector2.zero;
             box.size = new Vector2(Mathf.Max(0.05f, maxX - minX) / sx, Mathf.Max(0.05f, highY - lowY) / sy);
         }
+        Physics2D.SyncTransforms();
     }
 
     public void ClearPath() => hasPath = false;

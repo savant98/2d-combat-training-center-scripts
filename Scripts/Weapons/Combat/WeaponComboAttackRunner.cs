@@ -315,6 +315,15 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         {
             case AbilityState.Windup:
                 EnterComboPhase(AbilityState.Execute, step.executeTime, step.executeFeedback, 2, "WeaponExecute");
+                if (step.explosion.Enabled && rig is IWeaponExplosionVisualRig explRig)
+                    explRig.StartExplosion(controller.transform.position, controller.Facing, step.explosion.offset, step.explosion.duration);
+                if (step.dash.Enabled && step.dash.startTime <= 0f)
+                {
+                    BeginDash(step, controller);
+                    UpdateDashPath(step, controller);
+                    TickHitWindows(AbilityState.Execute, 0f);
+                    TickTimedFeedbacks(AbilityState.Execute, 0f);
+                }
                 break;
 
             case AbilityState.Execute:
@@ -621,6 +630,8 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         {
             yield return wait;
             if (!dashRunning) yield break;
+            WeaponAttackStepSpec step = GetCurrentStep();
+            if (step != null && dashBegun) UpdateDashPath(step, controller);
             float x = controller.transform.position.x;
             stuck = Mathf.Abs(x - lastX) < DashStuckMove ? stuck + 1 : 0;
             lastX = x;
@@ -653,6 +664,8 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         if (dashOwnsIgnoreForces) controller.IgnoreExternalForces = dashPrevIgnoreForces;
         dashOwnsIgnoreForces = false;
         WeaponAttackStepSpec step = GetCurrentStep();
+        if (isActive && dashBegun && phase == AbilityState.Execute && step != null)
+            UpdateDashPath(step, controller);
         controller.GravityOn = activeKind != WeaponCommandKind.AirCombo && (step == null || step.keepGroundGravity);
     }
 

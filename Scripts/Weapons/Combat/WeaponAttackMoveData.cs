@@ -82,6 +82,19 @@ public struct AttackDashSpec
 }
 
 /// <summary>
+/// 칼 6타 블러드 소드 폭발(10개 곡선 초승달 검격 파열) 연출 사양.
+/// </summary>
+[Serializable]
+public struct AttackExplosionSpec
+{
+    public bool enabled;
+    public Vector2 offset;
+    public float duration;
+
+    public bool Enabled => enabled && duration > 0.01f;
+}
+
+/// <summary>
 /// 공격 단계의 판정(MeleeHitbox) 활성 창과 피해·적중 피드백·다단 히트 주기 설정.
 /// </summary>
 [Serializable]
@@ -152,6 +165,10 @@ public class WeaponAttackStepSpec
     [Header("Dash Through")]
     [Tooltip("Execute 중 일정 속도로 앞으로 지나가는 돌진. 거리가 0이면 쓰지 않고, 쓰는 동안 Execute의 advance는 무시한다.")]
     public AttackDashSpec dash;
+
+    [Header("Explosion Arcs")]
+    [Tooltip("켜면 Execute 시작 시 전방 지정 오프셋에 360도 곡선 초승달 검격 파열(PlayerSwordComboRig)을 전개한다.")]
+    public AttackExplosionSpec explosion;
 
     [Header("Presentation Flags")]
     [Tooltip("2.5D 수평 스윙처럼 해머가 본체 뒤로 넘어갈 때 정렬 순서를 전환할지.")]

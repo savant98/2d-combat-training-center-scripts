@@ -23,6 +23,7 @@ public enum AttackVfxAnchor
     Feet,
     Core,
     SpinPivot,
+    OffTip,
 }
 
 /// <summary>

@@ -29,6 +29,14 @@ public interface IWeaponDashVisualRig
 }
 
 /// <summary>
+/// 전방 지정 지점에서 사방 초승달 검격 폭발(칼 6타 블러드 소드 파열)을 그리는 리깅(선택 구현).
+/// </summary>
+public interface IWeaponExplosionVisualRig
+{
+    void StartExplosion(Vector2 origin, int facing, Vector2 offset, float duration);
+}
+
+/// <summary>
 /// PlayerWeaponAbility가 무기 공격 러너에게 제공하는 최소 실행 호스트 계약.
 /// </summary>
 public interface IWeaponAttackHost
