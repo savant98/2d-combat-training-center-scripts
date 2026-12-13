@@ -33,7 +33,7 @@ public interface IWeaponDashVisualRig
 /// </summary>
 public interface IWeaponExplosionVisualRig
 {
-    void StartExplosion(Vector2 origin, int facing, Vector2 offset, float duration);
+    void StartExplosion(Vector2 origin, int facing, Vector2 offset, float duration, float radiusScale = 1f, bool followActor = false);
 }
 
 /// <summary>

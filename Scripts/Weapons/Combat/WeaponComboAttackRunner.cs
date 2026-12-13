@@ -48,6 +48,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     private const float DashStuckMove = 0.001f;     // 한 물리 틱에 이보다 적게 움직이면 막힌 것으로 센다(칸)
     private const int DashStuckTicks = 3;           // 연속으로 이만큼 막히면 돌진을 끝낸다
     private bool dashBegun;
+    private bool explosionStarted;
     private bool dashRunning;
     private int dashFacing = 1;
     private float dashDistance;
@@ -203,6 +204,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         ClearDashPath();
         CleanupPresentation(restoreGravity: true, zeroVelocity: true);
         isActive = false;
+        explosionStarted = false;
         inStepPlunge = false;
         phase = AbilityState.None;
         activeKind = WeaponCommandKind.None;
@@ -228,6 +230,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         EndDash(stopRoutine: true);
         ClearDashPath();
         dashBegun = false;
+        explosionStarted = false;
         inStepPlunge = false;
         UpdateFacingFromInput(controller, inputX);
 
@@ -323,9 +326,15 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
             }
         }
 
-        // 3) 3D 깊이 정렬 · 3타 자력 연결선(회전 히트박스 위치 선반영) · 판정 창 · 타이밍 피드백
+        // 3) 3D 깊이 정렬 · 3타 자력 연결선(회전 히트박스 위치 선반영) · 지연 폭발 · 판정 창 · 타이밍 피드백
         rig?.UpdateDepthSorting(step.useDepthSortBehindBody);
         rig?.UpdateRecallTether(step.useRecallTether && phase == AbilityState.Execute, phaseElapsed);
+        if (phase == AbilityState.Execute && !explosionStarted && step.explosion.Enabled && phaseElapsed >= step.explosion.startDelay)
+        {
+            explosionStarted = true;
+            if (rig is IWeaponExplosionVisualRig delayedExplRig)
+                delayedExplRig.StartExplosion(controller.transform.position, controller.Facing, step.explosion.offset, step.explosion.duration, step.explosion.EffectiveRadiusScale, step.explosion.followActor);
+        }
         TickHitWindows(phase, phaseElapsed);
         TickTimedFeedbacks(phase, phaseElapsed);
         if (draggedEnemies.Count > 0 && step.stepPlunge.Enabled)
@@ -362,8 +371,11 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         {
             case AbilityState.Windup:
                 EnterComboPhase(AbilityState.Execute, step.executeTime, step.executeFeedback, 2, "WeaponExecute");
-                if (step.explosion.Enabled && rig is IWeaponExplosionVisualRig explRig)
-                    explRig.StartExplosion(controller.transform.position, controller.Facing, step.explosion.offset, step.explosion.duration);
+                if (step.explosion.Enabled && step.explosion.startDelay <= 0.0001f && rig is IWeaponExplosionVisualRig explRig)
+                {
+                    explosionStarted = true;
+                    explRig.StartExplosion(controller.transform.position, controller.Facing, step.explosion.offset, step.explosion.duration, step.explosion.EffectiveRadiusScale, step.explosion.followActor);
+                }
                 if (step.dash.Enabled && step.dash.startTime <= 0f)
                 {
                     BeginDash(step, controller);
@@ -1180,6 +1192,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         ClearDashPath();
         rig?.DisableAllHitboxes();
         isActive = false;
+        explosionStarted = false;
         inStepPlunge = false;
         phase = AbilityState.None;
         activeKind = WeaponCommandKind.None;

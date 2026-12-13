@@ -87,6 +87,8 @@ public sealed class PlayerSwordComboRig : MonoBehaviour, IWeaponComboVisualRig, 
     private int explFacing = 1;
     private float explStartTime;
     private float explDuration;
+    private float explRadiusScale = 1f;
+    private bool explFollowActor;
     private MaterialPropertyBlock explBlock;
     private static readonly int HeadProp = Shader.PropertyToID("_Head");
     private static readonly int TailProp = Shader.PropertyToID("_Tail");
@@ -231,7 +233,7 @@ public sealed class PlayerSwordComboRig : MonoBehaviour, IWeaponComboVisualRig, 
         if (!running && trailFadeTime < 0f) trailFadeTime = Time.time + Mathf.Max(0f, dashBeamHold);
     }
 
-    public void StartExplosion(Vector2 origin, int facing, Vector2 offset, float duration)
+    public void StartExplosion(Vector2 origin, int facing, Vector2 offset, float duration, float radiusScale = 1f, bool followActor = false)
     {
         if (explosionArcRenderers == null || explosionArcRenderers.Length == 0 || explosionArcSpecs == null || explosionArcSpecs.Length == 0)
             return;
@@ -241,6 +243,8 @@ public sealed class PlayerSwordComboRig : MonoBehaviour, IWeaponComboVisualRig, 
         explOffset = offset;
         explStartTime = Time.time;
         explDuration = Mathf.Max(0.15f, duration);
+        explRadiusScale = radiusScale > 0.01f ? radiusScale : 1f;
+        explFollowActor = followActor;
         if (explBlock == null) explBlock = new MaterialPropertyBlock();
     }
 
@@ -301,8 +305,11 @@ public sealed class PlayerSwordComboRig : MonoBehaviour, IWeaponComboVisualRig, 
         int count = Mathf.Min(explosionArcRenderers.Length, explosionArcSpecs.Length);
         bool anyAlive = false;
         if (explBlock == null) explBlock = new MaterialPropertyBlock();
-        Vector2 baseCenter = new Vector2(explOrigin.x + explFacing * explOffset.x, explOrigin.y + explOffset.y);
+        Vector2 curOrigin = explFollowActor && actorTransform != null ? (Vector2)actorTransform.position : explOrigin;
+        Vector2 baseCenter = new Vector2(curOrigin.x + explFacing * explOffset.x, curOrigin.y + explOffset.y);
         Quaternion rot = explFacing >= 0 ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
+        float rScale = explRadiusScale > 0.01f ? explRadiusScale : 1f;
+        float wScale = Mathf.Lerp(1f, rScale, 0.35f);
 
         for (int i = 0; i < count; i++)
         {
@@ -326,12 +333,12 @@ public sealed class PlayerSwordComboRig : MonoBehaviour, IWeaponComboVisualRig, 
             float pu = Mathf.Clamp01(pAge / life);
             float easeP = 1f - Mathf.Pow(1f - pu, 2.5f);
             float pFade = 1f - Mathf.Clamp01((pAge - life * 0.36f) / Mathf.Max(0.01f, life * 0.64f));
-            float rad = Mathf.Lerp(sp.r0, sp.r1, easeP);
+            float rad = Mathf.Lerp(sp.r0, sp.r1, easeP) * rScale;
             float aTail = sp.a0 + sp.sweep * 0.45f * Mathf.Pow(pu, 1.4f);
             float aHead = sp.a0 + sp.sweep * easeP;
-            float width = Mathf.Max(0.04f, sp.width * (1f - 0.35f * pu));
+            float width = Mathf.Max(0.04f, sp.width * wScale * (1f - 0.35f * pu));
             float flare = Mathf.Clamp01(1f - pu * 1.4f);
-            Vector2 c = baseCenter + new Vector2(explFacing * sp.offset.x * easeP, sp.offset.y * easeP);
+            Vector2 c = baseCenter + new Vector2(explFacing * sp.offset.x * easeP * rScale, sp.offset.y * easeP * rScale);
             float quadWorldSize = 2f * rad / ArcRadiusUnit;
 
             Transform tr = sr.transform;

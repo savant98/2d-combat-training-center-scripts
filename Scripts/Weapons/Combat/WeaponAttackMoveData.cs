@@ -90,8 +90,15 @@ public struct AttackExplosionSpec
     public bool enabled;
     public Vector2 offset;
     public float duration;
+    [Tooltip("Execute 시작 후 파열 초승달 전개를 시작하기까지 지연 시간(초). 0이면 Execute 시작 즉시 전개한다.")]
+    public float startDelay;
+    [Tooltip("파열 초승달 반경 배율. 0 이하면 기본값 1.0을 사용한다.")]
+    public float radiusScale;
+    [Tooltip("켜면 파열 중심이 플레이어 이동을 따라간다(공중 360도 원형 난무 등).")]
+    public bool followActor;
 
     public bool Enabled => enabled && duration > 0.01f;
+    public float EffectiveRadiusScale => radiusScale > 0.01f ? radiusScale : 1f;
 }
 
 /// <summary>
