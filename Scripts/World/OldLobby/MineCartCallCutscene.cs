@@ -607,7 +607,7 @@ public sealed class MineCartCallCutscene : MonoBehaviour, ISkippableCinematic, M
 
     // ===================== 카메라 =====================
 
-    /// <summary>컷씬 화면 중심(정박대 + viewFromDock을 방 카메라 상자에 렌즈·화면비로 가둔 값). 렌즈 = viewLens(0이면 방 렌즈).</summary>
+    /// <summary>컷씬 화면 중심(정박대 + viewFromDock을 방 카메라 상자에 렌즈·화면비로 가둔 값). 호출 카메라도 방의 줌을 쓴다.</summary>
     public Vector2 ViewCenter()
     {
         var settings = active != null ? active : Settings;
@@ -616,7 +616,7 @@ public sealed class MineCartCallCutscene : MonoBehaviour, ISkippableCinematic, M
             : roomCamera != null ? roomCamera.Lens.OrthographicSize : 7f;
         Vector2 offset = settings != null ? settings.viewFromDock : new Vector2(-3.7f, 4f);
         Vector2 dockPoint = station != null ? station.DockPoint : (Vector2)transform.position;
-        return RoomClamped(dockPoint + offset, lens);
+        return RoomClamped(dockPoint + offset, PlayerCameraFraming.LensFor(OwnRoom, lens));
     }
 
     /// <summary>
@@ -659,10 +659,9 @@ public sealed class MineCartCallCutscene : MonoBehaviour, ISkippableCinematic, M
         var roomCamera = RoomCamera();
         if (roomCamera != null) callCamera.Lens = roomCamera.Lens;
         var lens = callCamera.Lens;
-        if (active.viewLens > 0f) lens.OrthographicSize = active.viewLens;
+        lens.OrthographicSize = PlayerCameraFraming.LensFor(OwnRoom, active.viewLens > 0f ? active.viewLens : lens.OrthographicSize);
         callCamera.Lens = lens;
-        Vector2 dockPoint = station != null ? station.DockPoint : (Vector2)transform.position;
-        Vector2 center = RoomClamped(dockPoint + active.viewFromDock, lens.OrthographicSize);
+        Vector2 center = ViewCenter();
         float z = roomCamera != null ? roomCamera.transform.position.z : -20f;
         callCamera.transform.position = new Vector3(center.x, center.y, z);
         callCamera.Priority = active.cameraPriority;

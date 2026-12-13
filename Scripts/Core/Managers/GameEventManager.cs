@@ -24,7 +24,7 @@ public enum GameEventId
 ///   훈련 목록에서 시설별 선행 훈련을 읽는다. 카메라가 시설 쪽으로 옮겨 가 해금 Animation과 소리를 보여 주고 돌아온다.
 /// - 이미 끝난 해금은 세이브에 남고, 다음 접속에서 시설이 바로 가동 상태로 선다.
 /// - 엘리베이터 입장 훈련을 선택하면 천장 해치가 열리고 엘리베이터가 내려온다. 탑승하면 선택한 훈련장으로 출발한다.
-///   시설 해금과 실행자·조건이 달라 elevatorEvent 칸에 따로 둔다. 연출 동안 Lobby 카메라의 렌즈를 넓혀 천장 해치와 위층 바닥을 한 화면에 담는다.
+///   시설 해금과 실행자·조건이 달라 elevatorEvent 칸에 따로 둔다. 같은 줌으로 해치에서 착지 지점까지 내려오는 케이지를 비춘다.
 /// - 최초 시작 도입부 끄기(2026-11-26, 사용자 요청 "Intro컷씬에서 Nightmare나오는 부분 삭제(의미없다고 피드백받음). 화면 노이즈부분부터
 ///   Nightmare가 나오는 부분까지 통째로 제거. 완전 삭제는 하지 말고, 해당 이벤트를 비활성화"): playFirstStartIntro(기본 꺼짐)가 꺼져 있으면
 ///   도입부(도착 노이즈 → 가짜 Lobby → 경로 이탈 경고 → Nightmare 방·등장·전투·패배 → 단말기 → Lobby 이동)를 시작하지 않고,
@@ -51,7 +51,6 @@ public sealed class GameEventManager : MonoBehaviour
         [Tooltip("천장 해치가 열리고 케이지가 내려오는 연출을 맡는 Lobby 엘리베이터")] public FieldElevator elevator;
         [Tooltip("훈련 목록에 엘리베이터 목적지가 지정되지 않은 경우 쓸 기존 훈련 키")]
         public string beforeTrainingId = "CombatBasic";
-        [Min(1f), Tooltip("연출 동안 Lobby 카메라의 Orthographic Size. 천장 해치와 위층 바닥을 한 화면에 담는다")] public float cameraSize = 9f;
     }
 
     [SerializeField] private NightmareIntroSequence intro;
@@ -84,8 +83,6 @@ public sealed class GameEventManager : MonoBehaviour
     private Coroutine lobbyRoutine;
     private Transform focusTarget;
     private bool ownsBlock;
-    // 엘리베이터 연출이 넓히기 전의 Lobby 렌즈 크기(넓히지 않았으면 -1)
-    private float savedLobbyLens = -1f;
     private readonly Queue<GameEventId> pending = new();
 
     private void Awake()
@@ -111,7 +108,6 @@ public sealed class GameEventManager : MonoBehaviour
     {
         if (lobbyRoutine != null) { StopCoroutine(lobbyRoutine); lobbyRoutine = null; }
         EndCameraFocus();
-        RestoreLobbyLens();
         ReleaseBlock();
         CurrentEvent = null;
         pending.Clear();
@@ -266,7 +262,7 @@ public sealed class GameEventManager : MonoBehaviour
                 }
                 var id = pending.Dequeue();
                 // 연출 루틴을 Unity의 중첩 코루틴으로 맡기지 않고 직접 돌린다. 연출 루틴 안에서 예외가 나도 그 루틴과 이 루틴의 finally
-                // (입력 막기·카메라·렌즈 복구, lobbyRoutine 비우기)가 돌아 다음 Lobby 도착 이벤트가 막히지 않는다.
+                // (입력 막기·카메라 복구, lobbyRoutine 비우기)가 돌아 다음 Lobby 도착 이벤트가 막히지 않는다.
                 for (var step = IsElevator(id) ? PlayElevatorRoutine(false) : PlayUnlockRoutine(id, true); step.MoveNext();) yield return step.Current;
             }
         }
@@ -361,7 +357,7 @@ public sealed class GameEventManager : MonoBehaviour
         }
     }
 
-    // 엘리베이터 등장 연출: 해금 연출과 같은 틀(입력 막기 → 카메라를 옮김 → 실행자 연출 → 기록 → 복귀)에 렌즈 넓히기만 더한다.
+    // 엘리베이터 등장 연출: 해금 연출과 같은 순서로 진행하며 해치와 착지 지점을 차례로 비춘다.
     // 실행자(FieldElevator)는 꺼지면 그 자리에서 등장 상태로 확정한다(멈춘 코루틴의 finally는 돌지 않는다).
     // 실행자 연출은 중첩 코루틴(yield return IEnumerator)으로 넘기지 않는다: 안쪽 예외는 바깥 finally를 실행하지 않아 입력 막기가 영구히 남는다.
     private IEnumerator PlayElevatorRoutine(bool record)
@@ -379,48 +375,43 @@ public sealed class GameEventManager : MonoBehaviour
         {
             var player = GameManager.Instance.Player;
             player.Velocity = new Vector2(0f, player.Velocity.y);
-            BeginCameraFocus(FollowPointFor(elevator.Focus.position));
-            float from = LobbyLens(), wide = Mathf.Max(1f, reveal.cameraSize);
+            // 한 화면에 다 들어오지 않으면 해치가 먼저 보이게 한 뒤 케이지를 따라 바닥까지 내린다.
+            var center = elevator.Focus.position;
+            var lobby = GameManager.Instance.LobbyRoom;
+            float size = PlayerCameraFraming.LensFor(lobby, lobby.VirtualCamera.Lens.OrthographicSize);
+            const float margin = 1.5f;
+            float top = Mathf.Max(center.y, elevator.CeilingBottomY + margin - size);
+            float bottom = Mathf.Min(center.y, elevator.FloorY - margin + size);
+            center.y = top;
+            BeginCameraFocus(FollowPointFor(center));
             float t = 0f;
-            while (t < cameraArriveTime)
-            {
-                t += Time.deltaTime;
-                SetLobbyLens(Mathf.Lerp(from, wide, Ease(t / Mathf.Max(.0001f, cameraArriveTime))));
-                yield return null;
-            }
-            SetLobbyLens(wide);
+            while (t < cameraArriveTime) { t += Time.deltaTime; yield return null; }
 
-            // 실행자 연출도 직접 돌린다(PlayReveal은 null만 넘긴다). 안쪽에서 예외가 나면 아래 finally까지 올라와 입력 막기·렌즈·카메라를 되돌린다.
-            for (var step = elevator.PlayReveal(); step.MoveNext();) yield return step.Current;
+            // PlayReveal을 직접 돌려 안쪽 예외에도 finally에서 입력과 카메라를 되돌린다.
+            for (var step = elevator.PlayReveal(); step.MoveNext();)
+            {
+                var car = elevator.Car;
+                if (focusTarget != null && car != null && car.gameObject.activeInHierarchy)
+                {
+                    center.y = Mathf.Clamp(car.transform.position.y + 2f, bottom, top);
+                    focusTarget.position = FollowPointFor(center);
+                }
+                yield return step.Current;
+            }
             if (record && DataManager.Instance != null) DataManager.Instance.CompleteEvent(reveal.id.ToString());
 
             t = 0f;
             while (t < cameraHoldTime) { t += Time.deltaTime; yield return null; }
             EndCameraFocus();
-            float back = savedLobbyLens > 0f ? savedLobbyLens : from, duration = Mathf.Max(.0001f, cameraArriveTime * .8f);
             t = 0f;
-            while (t < duration)
-            {
-                t += Time.deltaTime;
-                SetLobbyLens(Mathf.Lerp(wide, back, Ease(t / duration)));
-                yield return null;
-            }
-            RestoreLobbyLens();
+            while (t < cameraArriveTime * .8f) { t += Time.deltaTime; yield return null; }
         }
         finally
         {
             EndCameraFocus();
-            RestoreLobbyLens();
             ReleaseBlock();
             CurrentEvent = null;
         }
-    }
-
-    // 0~1을 처음과 끝이 느린 곡선으로 바꾼다(Mathf.SmoothStep은 보간 함수라 쓰지 않는다).
-    private static float Ease(float t)
-    {
-        t = Mathf.Clamp01(t);
-        return t * t * (3f - 2f * t);
     }
 
     // 카메라 중심이 center에 오게 하는 Follow 지점: Lobby 카메라의 FollowOffset만큼 뺀다(오프셋을 상수로 박지 않는다).
@@ -430,41 +421,6 @@ public sealed class GameEventManager : MonoBehaviour
         var follow = lobby != null && lobby.VirtualCamera != null ? lobby.VirtualCamera.GetComponent<CinemachineFollow>() : null;
         Vector3 offset = follow != null ? follow.FollowOffset : Vector3.zero;
         return new Vector3(center.x - offset.x, center.y - offset.y, center.z);
-    }
-
-    private static CinemachineCamera LobbyCamera()
-    {
-        var lobby = GameManager.Instance != null ? GameManager.Instance.LobbyRoom : null;
-        return lobby != null ? lobby.VirtualCamera : null;
-    }
-
-    private static float LobbyLens()
-    {
-        var camera = LobbyCamera();
-        return camera != null ? camera.Lens.OrthographicSize : 7f;
-    }
-
-    // Lobby 렌즈를 바꾼다(처음 바꿀 때 원래 크기를 적어 둔다). 범위 제한이 새 렌즈로 다시 계산되게 Confiner의 렌즈 캐시를 지운다(Room.SetCameraSize와 같다).
-    private void SetLobbyLens(float size)
-    {
-        var camera = LobbyCamera();
-        if (camera == null) return;
-        if (savedLobbyLens < 0f) savedLobbyLens = camera.Lens.OrthographicSize;
-        camera.Lens.OrthographicSize = size;
-        var confiner = camera.GetComponent<CinemachineConfiner2D>();
-        if (confiner != null) confiner.InvalidateLensCache();
-    }
-
-    private void RestoreLobbyLens()
-    {
-        if (savedLobbyLens < 0f) return;
-        float size = savedLobbyLens;
-        savedLobbyLens = -1f;
-        var camera = LobbyCamera();
-        if (camera == null) return;
-        camera.Lens.OrthographicSize = size;
-        var confiner = camera.GetComponent<CinemachineConfiner2D>();
-        if (confiner != null) confiner.InvalidateLensCache();
     }
 
     // Lobby 카메라가 따라가는 대상을 시설 쪽 빈 지점으로 바꿔 부드럽게 옮겨 간다(카메라 감쇠 1초, 방 범위 제한은 그대로).

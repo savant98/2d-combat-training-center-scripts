@@ -277,10 +277,10 @@ public sealed class FieldElevatorRide : MonoBehaviour
             if (lobbyCamera != null)
             {
                 var lens = lobbyCamera.Lens;
-                lens.OrthographicSize = rideLens;
+                lens.OrthographicSize = PlayerCameraFraming.LensFor(null, rideLens);
                 rideCamera.Lens = lens;
             }
-            else rideCamera.Lens.OrthographicSize = rideLens;
+            else rideCamera.Lens.OrthographicSize = PlayerCameraFraming.LensFor(null, rideLens);
             UpdateAnchor();
             rideCamera.PreviousStateIsValid = false;
             rideCamera.Priority = ridePriority;
@@ -819,6 +819,8 @@ public sealed class FieldElevatorRide : MonoBehaviour
             float distanceProgress = Mathf.InverseLerp(LandingY - framingStart, LandingY, floor.y);
             float timeProgress = Mathf.InverseLerp(.35f, 1f, arrivalProgress);
             float progress = SmoothArrival(Mathf.Min(distanceProgress, timeProgress));
+            rideCamera.Lens.OrthographicSize = Mathf.Lerp(PlayerCameraFraming.LensFor(null, rideLens),
+                PlayerCameraFraming.LensFor(room, rideLens), progress);
             Vector2 view = RoomClamped(new Vector2(floor.x, floor.y + playerAboveFloor) + trainingOffset);
             anchor = Vector2.Lerp(anchor, view, progress);
         }
@@ -830,7 +832,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
     {
         var area = RoomCameraBox();
         var view = Camera.main;
-        float halfHeight = rideLens, halfWidth = rideLens * (view != null ? view.aspect : 16f / 9f);
+        float halfHeight = rideCamera.Lens.OrthographicSize, halfWidth = halfHeight * (view != null ? view.aspect : 16f / 9f);
         float x = area.width > halfWidth * 2f ? Mathf.Clamp(point.x, area.xMin + halfWidth, area.xMax - halfWidth) : area.center.x;
         float y = area.height > halfHeight * 2f ? Mathf.Clamp(point.y, area.yMin + halfHeight, area.yMax - halfHeight) : area.center.y;
         return new Vector2(x, y);

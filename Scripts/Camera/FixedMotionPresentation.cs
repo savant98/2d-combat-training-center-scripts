@@ -108,7 +108,7 @@ public sealed class FixedMotionPresentation : MonoBehaviour
             for (int i = 0; i < CinemachineCore.VirtualCameraCount; i++)
             {
                 if (!(CinemachineCore.GetVirtualCamera(i) is CinemachineCamera camera)) continue;
-                // 모든 VCam 공통 Player 프레이밍(Follow가 Player인 VCam에서만 작동한다).
+                // 방의 줌은 컷씬에도 적용하고 플레이어 중심 추적은 Follow 대상에 따라 전환한다.
                 PlayerCameraFraming.Ensure(camera);
                 var saved = camera.Target;
                 var replaced = saved;

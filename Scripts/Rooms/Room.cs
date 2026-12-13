@@ -1,7 +1,6 @@
 using Unity.Cinemachine;
 using UnityEngine;
 using System.Collections;
-using DG.Tweening;
 
 public class Room : MonoBehaviour
 {
@@ -14,6 +13,20 @@ public class Room : MonoBehaviour
     [Header("Camera")]
     [SerializeField] private CinemachineCamera virtualCamera;   // 해당 방이 담당하는 카메라
 
+    [Tooltip("기본 직교 크기에 더할 값. 0은 표준, 양수는 더 넓게, 음수는 더 가깝게 비춘다.")]
+    public float cameraZoomOffset;
+
+    // 던전은 미리보기 중에도 지금 화면에 세운 방의 설정을 쓴다.
+    public float CameraZoomOffset
+    {
+        get
+        {
+            var template = waveManager != null && waveManager.TryGetComponent<DungeonManager>(out var dungeon)
+                ? dungeon.Stage?.Room?.node?.template : null;
+            return cameraZoomOffset + (template != null ? template.cameraZoomOffset : 0f);
+        }
+    }
+
     [Header("Effects")]
     [SerializeField] private FeedbackDataSO spawnPortalFeedback;
 
@@ -23,9 +36,7 @@ public class Room : MonoBehaviour
     public bool SuppressAutomaticWaves { get; set; }
     public Vector3 SpawnPoint => currentSpawnPoint;
 
-    private float defaultOrthographicSize = 7f;
     private float waitForBossEntryTime = 3.5f;
-    private Tween bossEntryCameraTween;
     private bool ownsBossWarning;
     private uint bossEntryVersion;
     private Coroutine bossPhaseRoutine;
@@ -71,7 +82,6 @@ public class Room : MonoBehaviour
         waveManager = content.waves;
         virtualCamera = content.roomCamera;
         clearPortalPrefab = content.clearPortal;
-        defaultOrthographicSize = virtualCamera.Lens.OrthographicSize;
         virtualCamera.enabled = false;
         waveManager.OnAllWavesCleared += HandleWavesCleared;
         waveManager.WavesReset += CancelWaveComplete;
@@ -81,7 +91,6 @@ public class Room : MonoBehaviour
         if (GetComponent<RoomViewRules>() == null) gameObject.AddComponent<RoomViewRules>();
         var host = GetComponent<TrainingRoomHost>();
         if (host != null) { host.Load(host.defaultData); rootObject.SetActive(false); return; }
-        defaultOrthographicSize = virtualCamera.Lens.OrthographicSize;
         virtualCamera.enabled = false;
 
         if (waveManager != null)
@@ -112,8 +121,6 @@ public class Room : MonoBehaviour
 
         virtualCamera.enabled = true;
         currentSpawnPoint = spawnPoint;
-
-        defaultOrthographicSize = virtualCamera.Lens.OrthographicSize;
     }
     private IEnumerator BeginWavesAfterLoading(TrainingRoomHost host)
     {
@@ -159,8 +166,7 @@ public class Room : MonoBehaviour
             UIManager.Instance.ShowWarningLine();
             ownsBossWarning = true;
 
-            // 10차: Pioneer 등장 시에는 급격한 0.75배 줌 스냅·Player 포커스 튐을 피하고
-            // 아레나 착지 기준점 → 보스 등장 지점 → 보스 등장 완료 후 Player 순서로 부드럽게 블렌드한다.
+            // Pioneer는 결투 렌즈를 유지한 채 아레나 착지 기준점 → 보스 등장 지점 → 보스 등장 완료 후 Player 순서로 부드럽게 블렌드한다.
             if (landingFocus == null)
             {
                 Vector3 currentPos = virtualCamera.transform.position;
@@ -170,7 +176,6 @@ public class Room : MonoBehaviour
             {
                 virtualCamera.Follow = landingFocus;
             }
-            SetCameraSize(defaultOrthographicSize);
 
             Vector3 startFocusPos = landingFocus.position;
             float waited = 0f;
@@ -234,10 +239,6 @@ public class Room : MonoBehaviour
         ownsBossWarning = true;
 
         virtualCamera.Follow = bossTr;
-        bossEntryCameraTween = DOTween.To(() => virtualCamera.Lens.OrthographicSize,
-            SetCameraSize,
-            defaultOrthographicSize * 0.75f,
-            0.3f);
 
         yield return new WaitForSeconds(waitForBossEntryTime);
 
@@ -252,10 +253,6 @@ public class Room : MonoBehaviour
         ownsBossWarning = false;
         UIManager.Instance.ShowBossHP(true, bossTr.GetComponent<EnemyController>());
         virtualCamera.Follow = GameManager.Instance.Player.transform;
-        bossEntryCameraTween = DOTween.To(() => virtualCamera.Lens.OrthographicSize,
-            SetCameraSize,
-            defaultOrthographicSize,
-            0.3f);
     }
     public void PresentBossPhase(EnemyController boss)
     {
@@ -358,11 +355,6 @@ public class Room : MonoBehaviour
 
     private void OnDisable() => CancelBossPhase();
 
-    private void SetCameraSize(float size)
-    {
-        virtualCamera.Lens.OrthographicSize = size;
-        virtualCamera.GetComponent<CinemachineConfiner2D>()?.InvalidateLensCache();
-    }
     public void ResetBossEntryCamera() => ResetBossEntryCameraInternal(releaseLanding: true);
 
     private void ResetBossEntryCameraInternal(bool releaseLanding)
@@ -371,11 +363,8 @@ public class Room : MonoBehaviour
         bossEntryVersion++;
         if (ownsBossWarning && UIManager.Instance != null) UIManager.Instance.HideWarningLine();
         ownsBossWarning = false;
-        bossEntryCameraTween?.Kill();
-        bossEntryCameraTween = null;
         if (releaseLanding) ReleaseLandingFocus();
         if (virtualCamera == null) return;
-        SetCameraSize(defaultOrthographicSize);
         if (releaseLanding && GameManager.Instance != null && GameManager.Instance.Player != null)
             virtualCamera.Follow = GameManager.Instance.Player.transform;
     }

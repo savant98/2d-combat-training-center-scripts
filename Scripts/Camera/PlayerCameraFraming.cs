@@ -4,16 +4,9 @@ using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// 모든 가상 카메라(CinemachineCamera)에 공통으로 붙는 Player 프레이밍 확장(CinemachineExtension 상속).
-// FixedMotionPresentation이 카메라 갱신 전에 모든 VCam에 붙이고(Ensure), 각 VCam은 Body 단계 직후·Confiner 앞에서 카메라 위치를 정한다.
-// Follow가 Player이고(보간 대리 MotionTarget_*는 원래 대상으로 확인) Body가 CinemachineFollow인 VCam만 적용한다. 다른 대상(보스 소개·시설 포커스·
-// 컷씬)으로 바뀌면 blendTime 동안 원래 Cinemachine 위치로 섞는다. VCam의 Lens·Follow·Damping·Confiner 설정은 바꾸지 않는다(FollowOffset은 목표에 더한다).
-// - 세로: 서 있으면 몸보다 groundLift 위(발밑은 최소 minRowsBelowFeet칸 보장). 점프는 jumpWindow 높이까지 카메라를 두고 착지할 때 맞춘다(점프 창).
-//   서 있던 높이보다 fallLookDepth 넘게 떨어지면 낙하 속도에 따라 아래를 보이고, 떨어지거나 빠르게 오를 때는 속도만큼 앞세워 바짝 따라간다.
-// - 가로: 몸이 데드존(deadZoneX) 안에서 움직이면 카메라 기준점이 움직이지 않는다. 움직이는 동안 그 방향으로 moveLead만큼 천천히 앞세운다.
-// - 멈춰 서서 ↑·↓를 lookDelay 넘게 누르면 위·아래를 더 본다. 추적 지연은 maxLag를 넘지 않고, 순간이동은 OnTargetObjectWarped로 함께 옮긴다.
-// - 세로 고정(LockedBottomY — 던전 방 템플릿 lockCameraY를 켠 방): 높이를 고정값으로 둔다(가로는 그대로).
-// 설정은 CameraFramingSO(Resources/Camera/CameraFraming).
+// FixedMotionPresentation이 Player 표시 위치를 계산한 뒤, CinemachineFollow의 Body 단계에서 몸 중심을 추적한다.
+// 두 축의 감쇠는 고정한다. 두꺼운 바닥은 화면 비율로 여백을 두고, 방의 최종 경계는 Confiner2D가 정한다.
+// 방의 줌은 추적 대상과 독립적이다. 컷씬·보스 등장에서는 위치만 원래 Cinemachine에 넘긴다.
 [DisallowMultipleComponent]
 [AddComponentMenu("Cinemachine/Procedural/Extensions/Player Camera Framing")]
 public sealed class PlayerCameraFraming : CinemachineExtension
@@ -23,9 +16,9 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     {
         public int frame;
         public float weight;
-        public bool grounded, settled, dropping, rising, lockedY;
-        public float referenceY, frameY, lead, look, anchorX, feedX, ortho;
-        public Vector2 aim, target, framed, bodyVelocity, output;
+        public bool lockedY;
+        public float look, ortho;
+        public Vector2 body, aim, target, framed, output;
     }
 
     private static readonly PropertyInfo ExtensionsProperty =
@@ -39,8 +32,8 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     public static bool? RuntimeOverride { get; set; }
 
     /// <summary>
-    /// 세로 고정(던전 방 템플릿 lockCameraY — 2026-12-04 전투훈련 Wave 2 Stomper 보스방): 값이 있으면 Player를 따르는 동안 화면 아랫변을 이 월드 높이에 둔다
-    /// (카메라 중심 = 값 + 직교 크기 — 둘러보기·점프 창·낙하 앞세우기 무시). 크레인에 매달려도 바닥의 보스가 화면에 남는다. 가로 프레이밍은 그대로.
+    /// 세로 고정 방에서는 화면 아랫변을 이 월드 높이에 두고 가로만 Player를 따라간다.
+    /// 크레인에 매달려도 바닥의 보스가 화면에 남는다.
     /// DungeonManager가 방에 들어갈 때 켜고 나갈 때 끈다.
     /// </summary>
     public static float? LockedBottomY { get; set; }
@@ -53,16 +46,25 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         lastState = default;
     }
 
-    private bool hasState;
+    private const int FloorDepthRows = 3;
+    private Room room;
+    private bool hasState, approachingFloor;
     private int lastFrame = -10;
-    private float weight;
-    private Vector2 current, velocity, lastBody, bodyVelocity, feedVelocity, aim, aimVelocity;
-    private float anchorX, referenceY, groundY, hangTime, pendingTime, sustain;
-    private int leadDirection = 1, pendingDirection, lookSign;
-    private float lead, leadVelocity, frameY, frameVelocity, look, lookVelocity, lookHeld;
-    private float halfHeight = -1f;
+    private float weight, lastLens;
+    private float floorLift, floorVelocity;
+    private Vector2 current, velocity, lastBody, aim, aimVelocity;
+    private int lookSign;
+    private float look, lookVelocity, lookHeld;
 
-    /// <summary>VCam에 프레이밍 확장이 없으면 붙인다. Player를 따라가지 않는 VCam에서는 아무 일도 하지 않는다.</summary>
+    // 방 밖의 이동 연출은 같은 기본값을 사용하되 출발·도착 방과의 보간은 각 이동 카메라가 담당한다.
+    public static float LensFor(Room room, float fallback)
+    {
+        var settings = CameraFramingSO.Default;
+        if (settings == null || !(RuntimeOverride ?? settings.framingEnabled)) return fallback;
+        return Mathf.Max(.1f, settings.playerOrthographicSize + (room != null ? room.CameraZoomOffset : 0f));
+    }
+
+    /// <summary>VCam에 프레이밍 확장이 없으면 붙인다.</summary>
     public static void Ensure(CinemachineCamera camera)
     {
         if (camera == null || camera.TryGetComponent<PlayerCameraFraming>(out _)) return;
@@ -72,6 +74,8 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     protected override void ConnectToVcam(bool connect)
     {
         base.ConnectToVcam(connect);
+        // 방 안의 메뉴 전용 카메라는 패널 배치에 맞춘 원본 렌즈를 유지한다.
+        room = connect && GetComponentInParent<IUIInputReceiver>(true) == null ? GetComponentInParent<Room>(true) : null;
         // Prefab에 먼저 붙은 확장(Confiner2D 등)보다 앞에서 위치를 정해야 경계 보정이 프레이밍 결과에 적용된다.
         if (connect && ComponentOwner != null && ExtensionsProperty?.GetValue(ComponentOwner) is List<CinemachineExtension> list && list.Remove(this))
             list.Insert(0, this);
@@ -82,12 +86,9 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         base.OnTargetObjectWarped(vcam, target, positionDelta);
         if (!hasState) return;
         Vector2 d = positionDelta;
-        // 세로 고정 중에는 화면 높이를 옮기지 않는다(기준 높이는 몸을 따라간다 — 고정이 풀리면 그 자리에서 이어서 맞춘다).
-        current += LockedBottomY.HasValue ? new Vector2(d.x, 0f) : d;
-        lastBody += d;
-        anchorX += d.x;
-        referenceY += d.y;
-        groundY += d.y;
+        if (LockedBottomY.HasValue) d.y = 0f;
+        current += d;
+        lastBody += (Vector2)positionDelta;
     }
 
     public override void ForceCameraPosition(CinemachineVirtualCameraBase vcam, Vector3 pos, Quaternion rot) => hasState = false;
@@ -104,7 +105,26 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         Vector3 output = state.RawPosition;
         int frame = Time.frameCount;
-        if (settings == null || player == null || camera == null || !state.Lens.Orthographic)
+        if (settings == null || camera == null || !state.Lens.Orthographic)
+        {
+            weight = 0f;
+            hasState = false;
+            return;
+        }
+        // Pioneer 전용 렌즈는 결투가 끝난 뒤 같은 방에서 재생되는 입구 붕괴 카메라까지 보존한다.
+        var roomCamera = room != null && room.VirtualCamera != null ? room.VirtualCamera : camera;
+        bool duel = roomCamera.TryGetComponent<BossDuelFraming>(out _);
+        if (room != null && !duel)
+        {
+            // 지형 생성용 원본 Lens는 보존하고 Confiner가 경계를 계산하기 전에 출력 렌즈를 정한다.
+            var lens = state.Lens;
+            lens.OrthographicSize = LensFor(room, lens.OrthographicSize);
+            state.Lens = lens;
+            if (lastLens != lens.OrthographicSize && camera.TryGetComponent<CinemachineConfiner2D>(out var confiner))
+                confiner.InvalidateLensCache();
+            lastLens = lens.OrthographicSize;
+        }
+        if (player == null)
         {
             weight = 0f;
             hasState = false;
@@ -121,124 +141,64 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         bool continuous = hasState && deltaTime >= 0f && frame == lastFrame + 1;
         lastFrame = frame;
         float dt = deltaTime >= 0f ? deltaTime : Time.deltaTime;
-        weight = continuous ? Mathf.MoveTowards(weight, follows ? 1f : 0f, dt / Mathf.Max(.01f, settings.blendTime)) : (follows ? 1f : 0f);
+        float step = continuous ? dt / Mathf.Max(.01f, settings.blendTime) : 1f;
+        weight = Mathf.MoveTowards(weight, follows ? 1f : 0f, step);
 
         FixedMotionBody.GetPresentationPose(player.transform, out var bodyPosition, out _);
         Vector2 body = bodyPosition;
-        if (halfHeight < 0f)
-            halfHeight = player.TryGetComponent<Collider2D>(out var collider) ? Mathf.Max(.1f, collider.bounds.extents.y) : .75f;
         float ortho = state.Lens.OrthographicSize;
         float scale = ortho / Mathf.Max(.01f, settings.referenceOrthographicSize);
         float snap = settings.snapDistance * Mathf.Max(1f, scale);
         bool cut = !continuous || (body - lastBody).sqrMagnitude > snap * snap;
-        // 보간 위치로 잰 실제 이동 속도(운반·크레인처럼 모터 속도와 다른 이동도 포함). 앞세우기에는 대시처럼 짧게 튀는 값을 더 거른 속도를 쓴다.
-        Vector2 measured = !cut && dt > 1e-5f ? (body - lastBody) / dt : Vector2.zero;
-        bodyVelocity = cut ? measured : Vector2.Lerp(bodyVelocity, measured, 1f - Mathf.Exp(-dt / .05f));
-        feedVelocity = cut ? Vector2.zero : Vector2.Lerp(feedVelocity, bodyVelocity, 1f - Mathf.Exp(-dt / Mathf.Max(.01f, settings.velocityFilterTime)));
         lastBody = body;
         hasState = true;
-
         if (weight <= 0f)
         {
-            // Cinemachine 위치를 그대로 쓰는 동안은 내부 상태를 그 위치에 맞춰 둔다(돌아올 때 그 자리에서 섞기 시작한다).
-            ResetOffsets();
             current = output;
-            anchorX = body.x;
-            referenceY = groundY = body.y;
+            velocity = aim = aimVelocity = Vector2.zero;
+            approachingFloor = false;
+            floorLift = floorVelocity = 0f;
+            look = lookVelocity = lookHeld = 0f;
+            lookSign = 0;
             return;
         }
 
-        Vector2 offset = camera.TryGetComponent<CinemachineFollow>(out var follow) ? (Vector2)follow.FollowOffset : Vector2.zero;
-        // 점프를 누른 첫 틱은 아직 땅으로 읽히므로 위로 뜨는 속도가 있으면 서 있는 것으로 보지 않는다(모터 속도는 점프 즉시 바뀐다).
-        bool grounded = player.IsGrounded && player.Velocity.y <= .5f;
-        Vector2 v = bodyVelocity;
-
-        // 1) 세로 기준 높이: 서 있거나(크레인 매달림처럼 공중에 멈춘 것 포함) 빠르게 오르면 몸 높이, 점프는 창 안에서 그대로, 기준 아래로 떨어지면 따라간다.
-        hangTime = !grounded && Mathf.Abs(v.y) < .5f ? hangTime + dt : 0f;
-        bool settled = grounded || hangTime >= settings.hangSettleTime;
-        bool rising = !grounded && v.y > settings.fastRiseSpeed;
-        float window = settings.jumpWindow * scale;
-        if (cut || settled || rising) referenceY = groundY = body.y;
-        else if (body.y > referenceY + window) referenceY = body.y - window;
-        else if (body.y < referenceY) referenceY = body.y;
-        // 서 있던 높이보다 fallLookDepth 넘게 떨어지는 중일 때만 아래를 본다(같은 발판으로 내려오는 점프·짧은 층 사이 낙하는 제외).
-        bool dropping = !settled && v.y < 0f && body.y <= referenceY + 1e-4f && groundY - body.y > settings.fallLookDepth * scale;
-        float fall = dropping ? Mathf.InverseLerp(settings.fallSpeedRange.x, settings.fallSpeedRange.y, -v.y) : 0f;
-        float frameGoal = Mathf.Lerp(settings.groundLift, -settings.fallLookDown, fall) * scale;
-        if (cut) { frameY = frameGoal; frameVelocity = 0f; }
-        else frameY = Mathf.SmoothDamp(frameY, frameGoal, ref frameVelocity, frameGoal < frameY ? .25f : settings.landingSettleTime, Mathf.Infinity, dt);
-
-        // 2) 가로: 데드존 기준점과 진행 방향 선행. 반대 방향이 turnDelay 동안 이어져야 선행 방향을 바꾸고,
-        //    선행·속도 앞세우기는 한 방향으로 sustainTime 넘게 계속 움직일 때만 켠다(짧게 오가는 전투 움직임에는 화면을 움직이지 않는다).
-        int moving = Mathf.Abs(v.x) > .75f ? (v.x > 0f ? 1 : -1) : 0;
-        float deadZone = settings.deadZoneX * scale;
-        if (cut) anchorX = body.x;
-        else if (body.x > anchorX + deadZone) anchorX = body.x - deadZone;
-        else if (body.x < anchorX - deadZone) anchorX = body.x + deadZone;
-        else if (moving == 0) anchorX = Mathf.MoveTowards(anchorX, body.x, settings.recenterSpeed * scale * dt);
-        int wanted = moving != 0 ? moving : (player.Facing >= 0 ? 1 : -1);
-        if (cut) { leadDirection = wanted; pendingTime = 0f; }
-        else if (wanted != leadDirection)
-        {
-            if (pendingDirection != wanted) { pendingDirection = wanted; pendingTime = 0f; }
-            pendingTime += dt;
-            if (pendingTime >= settings.turnDelay) { leadDirection = wanted; pendingTime = 0f; }
-        }
-        else pendingTime = 0f;
-        sustain = moving != 0 && moving == leadDirection && !cut ? sustain + dt : 0f;
-        float sustainWeight = Mathf.Clamp01((sustain - settings.sustainTime) / .3f);
-        sustainWeight = sustainWeight * sustainWeight * (3f - 2f * sustainWeight);
-        bool mouseAim = player.UsesMouseAim;
-        float leadGoal = leadDirection * (moving != 0 ? settings.moveLead * sustainWeight : mouseAim ? 0f : settings.idleLead) * scale;
-        if (cut) { lead = leadGoal; leadVelocity = 0f; }
-        else lead = Mathf.SmoothDamp(lead, leadGoal, ref leadVelocity, settings.leadSmoothTime, Mathf.Infinity, dt);
-
-        // 3) 둘러보기(멈춰 서서 ↑·↓ 유지)와 마우스 조준 선행(화면 기준 커서 위치라 카메라가 움직여도 되먹임이 없다)
-        bool input = CanUseInput();
-        int lookInput = 0;
-        if (input && settled && moving == 0 && InputManager.Instance != null)
-        {
-            float y = InputManager.Instance.Move.y;
-            lookInput = y > .5f ? 1 : y < -.5f ? -1 : 0;
-        }
-        if (lookInput != 0 && lookInput == lookSign) lookHeld += dt;
-        else { lookSign = lookInput; lookHeld = 0f; }
-        float lookGoal = lookSign != 0 && lookHeld >= settings.lookDelay ? (lookSign > 0 ? settings.lookUp : -settings.lookDown) * scale : 0f;
-        if (cut) { look = lookGoal; lookVelocity = 0f; }
-        else look = Mathf.SmoothDamp(look, lookGoal, ref lookVelocity, settings.lookSmoothTime, Mathf.Infinity, dt);
-        Vector2 aimGoal = Vector2.zero;
-        var view = Camera.main;
-        if (mouseAim && input && Mouse.current != null && view != null)
-        {
-            Vector3 viewport = view.ScreenToViewportPoint(Mouse.current.position.ReadValue());
-            aimGoal = new Vector2(Mathf.Clamp(viewport.x * 2f - 1f, -1f, 1f) * settings.mouseAimLead.x,
-                                  Mathf.Clamp(viewport.y * 2f - 1f, -1f, 1f) * settings.mouseAimLead.y) * scale;
-        }
-        if (cut) { aim = aimGoal; aimVelocity = Vector2.zero; }
-        else aim = Vector2.SmoothDamp(aim, aimGoal, ref aimVelocity, .35f, Mathf.Infinity, dt);
-
-        // 4) 목표와 추적. 걷는 속도는 거른 값만큼 앞세워 추적 지연을 없애고, 서 있던 높이 아래로 떨어지거나 빠르게 오를 때는 세로도 앞세워 바짝 따라간다.
+        // 방의 FollowOffset은 시설·컷씬용 원본에만 남긴다. 일반 추적은 점프 높이·속도·착지와 관계없이 같은 기준을 쓴다.
         bool lockedY = LockedBottomY.HasValue;
-        bool fastY = !lockedY && (rising || (!settled && v.y < 0f && body.y < groundY - .2f * scale));
-        Vector2 maxLag = settings.maxLag * scale;
-        float feedX = Mathf.Clamp(feedVelocity.x * settings.smoothTimeX, -maxLag.x * .5f, maxLag.x * .5f) * sustainWeight;
-        float feedY = fastY ? Mathf.Clamp(v.y * settings.fastSmoothTimeY, -maxLag.y, maxLag.y) : 0f;
-        var target = new Vector2(anchorX + offset.x + lead + aim.x + feedX, referenceY + offset.y + frameY + look + aim.y + feedY);
-        // 서 있을 때는 발밑 minRowsBelowFeet칸이 늘 화면에 남게 카메라를 그보다 위로 올리지 않는다(위 보기·마우스 조준 선행 포함).
-        if (settled) target.y = Mathf.Min(target.y, body.y - halfHeight + ortho - settings.minRowsBelowFeet * scale);
-        // 방 세로 고정: 높이는 고정값(화면 아랫변 = LockedBottomY). Confiner 경계 보정은 아래 HardLimit·Confiner2D가 그대로 맡는다.
-        if (lockedY) target.y = LockedBottomY.Value + ortho;
+        UpdateLook(player, settings, follows && !lockedY, scale, dt, cut);
+        // 세로 고정과 Pioneer 결투가 우선이다. 발판 끝과 이륙 순간에는 보정량만 부드럽게 푼다.
+        float lift = 0f;
+        bool landing = !player.IsGrounded && player.Velocity.y < 0f;
+        if (follows && !lockedY && !duel && (landing || player.IsGrounded && player.Velocity.y <= .5f))
+        {
+            // 바닥 판정은 월드 칸 수, 노출량은 화면 비율이다. 낙하 때는 바닥이 이 선에 닿는 순간부터
+            // 같은 하한을 적용해 착지 직전에 화면이 바닥 속으로 내려갔다가 다시 올라오지 않게 한다.
+            float centerHeight = ortho * (1f - 2f * settings.floorViewport);
+            if (player.Motor.TryGetSolidFloor(FloorDepthRows, out float surfaceY, landing ? centerHeight : 0f))
+                lift = Mathf.Max(0f, surfaceY + centerHeight - (landing ? body.y : player.transform.position.y));
+        }
+        // 착지한 첫 틱까지 하한을 이어서, 마지막 물리 틱의 낙하량이 카메라에 남지 않게 한다.
+        bool touchDown = approachingFloor && player.IsGrounded;
+        approachingFloor = landing && lift > 0f;
+        if (cut || lockedY || duel || ((landing || touchDown) && lift > floorLift))
+        {
+            floorLift = lift;
+            floorVelocity = 0f;
+        }
+        else if (dt > 0f)
+            floorLift = Mathf.SmoothDamp(floorLift, lift, ref floorVelocity, .2f, Mathf.Infinity, dt);
+
+        Vector2 target = body + aim;
+        target.y = lockedY ? LockedBottomY.Value + ortho : target.y + floorLift + look;
         if (cut)
         {
             current = target;
             velocity = Vector2.zero;
         }
-        else
+        else if (dt > 0f)
         {
             current.x = Mathf.SmoothDamp(current.x, target.x, ref velocity.x, settings.smoothTimeX, Mathf.Infinity, dt);
-            current.y = Mathf.SmoothDamp(current.y, target.y, ref velocity.y, fastY ? settings.fastSmoothTimeY : settings.smoothTimeY, Mathf.Infinity, dt);
-            if (Mathf.Abs(current.x - target.x) > maxLag.x) current.x = target.x + Mathf.Sign(current.x - target.x) * maxLag.x;
-            if (Mathf.Abs(current.y - target.y) > maxLag.y) current.y = target.y + Mathf.Sign(current.y - target.y) * maxLag.y;
+            current.y = Mathf.SmoothDamp(current.y, target.y, ref velocity.y, settings.smoothTimeY, Mathf.Infinity, dt);
         }
         // 내부 위치가 Confiner 상자의 실제 한계를 넘어가면 그 축은 멈춘다(경계 밖에서 되돌아오는 지연이 없게).
         // Confiner2D의 감속 거리·모서리 감쇠는 이 뒤 출력에만 그대로 적용된다(그 보정은 내부 상태에 섞지 않는다).
@@ -246,10 +206,40 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         state.RawPosition = Place(output);
         lastState = new State
         {
-            frame = frame, weight = weight, grounded = grounded, settled = settled, dropping = dropping, rising = rising, lockedY = lockedY,
-            referenceY = referenceY, frameY = frameY, lead = lead, look = look, anchorX = anchorX, feedX = feedX, ortho = ortho, aim = aim, target = target,
-            framed = state.RawPosition, bodyVelocity = bodyVelocity, output = output,
+            frame = frame, weight = weight, lockedY = lockedY, ortho = ortho, body = body,
+            look = look, aim = aim, target = target, framed = state.RawPosition, output = output,
         };
+    }
+
+    // 제자리에서 의도적으로 누른 위·아래 입력과 선택한 마우스 조준만 중앙 구도에서 벗어날 수 있다.
+    private void UpdateLook(PlayerController player, CameraFramingSO settings, bool enabledForPlayer, float scale, float dt, bool cut)
+    {
+        bool input = enabledForPlayer && CanUseInput();
+        bool standing = input && player.IsGrounded && player.Velocity.sqrMagnitude < .25f;
+        float y = standing && InputManager.Instance != null ? InputManager.Instance.Move.y : 0f;
+        int sign = y > .5f ? 1 : y < -.5f ? -1 : 0;
+        lookHeld = !cut && sign != 0 && sign == lookSign ? lookHeld + dt : 0f;
+        lookSign = sign;
+        float goal = sign != 0 && lookHeld >= settings.lookDelay ? (sign > 0 ? settings.lookUp : -settings.lookDown) * scale : 0f;
+        Vector2 aimGoal = Vector2.zero;
+        if (input && settings.mouseAimLead != Vector2.zero && player.UsesMouseAim && Mouse.current != null && Camera.main is Camera view)
+        {
+            Vector3 viewport = view.ScreenToViewportPoint(Mouse.current.position.ReadValue());
+            aimGoal = new Vector2(Mathf.Clamp(viewport.x * 2f - 1f, -1f, 1f) * settings.mouseAimLead.x,
+                                  Mathf.Clamp(viewport.y * 2f - 1f, -1f, 1f) * settings.mouseAimLead.y) * scale;
+        }
+        if (cut)
+        {
+            look = goal;
+            lookVelocity = 0f;
+            aim = aimGoal;
+            aimVelocity = Vector2.zero;
+        }
+        else if (dt > 0f)
+        {
+            look = Mathf.SmoothDamp(look, goal, ref lookVelocity, standing ? settings.lookSmoothTime : settings.smoothTimeY, Mathf.Infinity, dt);
+            aim = Vector2.SmoothDamp(aim, aimGoal, ref aimVelocity, .35f, Mathf.Infinity, dt);
+        }
     }
 
     // VCam Confiner2D의 상자(BoxCollider2D) 안에서 화면이 머물 수 있는 중심 범위로 내부 위치를 자른다. 다각형·회전 범위는 Confiner2D가 출력에서 맡는다.
@@ -273,15 +263,6 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     {
         float w = weight >= 1f ? 1f : weight * weight * (3f - 2f * weight);
         return new Vector3(Mathf.Lerp(output.x, current.x, w), Mathf.Lerp(output.y, current.y, w), output.z);
-    }
-
-    private void ResetOffsets()
-    {
-        current = velocity = Vector2.zero;
-        hangTime = pendingTime = sustain = 0f;
-        lead = leadVelocity = frameY = frameVelocity = look = lookVelocity = lookHeld = 0f;
-        lookSign = 0;
-        aim = aimVelocity = Vector2.zero;
     }
 
     private static bool CanUseInput()

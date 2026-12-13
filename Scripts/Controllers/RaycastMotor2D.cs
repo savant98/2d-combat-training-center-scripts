@@ -236,6 +236,37 @@ public class RaycastMotor2D : MonoBehaviour
     // 마지막 이동에서 찾은 바닥 Collider(물리 질의 없음). 움직이는 발판이 자기 위에 선 Player를 알 때 쓴다.
     public Collider2D GroundCollider => groundCollider;
 
+    // 발 중심 아래에 일반 Platform이 연속으로 쌓였는지 확인한다. 합성 충돌체는 빈 곳까지 bounds에 들어가므로
+    // 각 칸 안쪽을 직접 확인하고, 서로 다른 충돌체를 쌓아 만든 바닥도 허용한다.
+    public bool TryGetSolidFloor(int rows, out float surfaceY, float distance = 0f)
+    {
+        surfaceY = 0f;
+        if (col == null || rows <= 0) return false;
+        var body = col.bounds;
+        var floor = groundCollider;
+        surfaceY = body.min.y;
+        if (distance > 0f)
+        {
+            var hit = RaycastFloorBelow(new Vector2(body.center.x, surfaceY), .05f, distance);
+            floor = hit.collider;
+            surfaceY = hit.point.y;
+        }
+        if (floor == null || floor.isTrigger || floor.gameObject.layer != LayerMask.NameToLayer("Platform")) return false;
+
+        var filter = new ContactFilter2D { useTriggers = false };
+        filter.SetLayerMask(1 << floor.gameObject.layer);
+        // 칸 중심과 마지막 칸의 하단까지 확인한다. 접촉 오차만큼 안쪽에서 잰다.
+        for (int i = 0; i <= rows; i++)
+        {
+            float depth = i < rows ? i + .5f : rows - .01f;
+            var point = new Vector2(body.center.x, surfaceY - depth);
+            if (floor.OverlapPoint(point)) continue;
+            if (Physics2D.OverlapPoint(point, filter, bodyOverlaps) == 0) return false;
+            bodyOverlaps.Clear();
+        }
+        return true;
+    }
+
     // ───── [경사] 경사면·레일 공통 처리 ─────
     // 축 정렬이 아닌 면(경사 법선)을 만났거나 레일(통과 발판 층의 EdgeCollider2D)이 있을 때만 들어가는 분기를 기존 이동 계산에 덧붙인다.
     // 축 정렬 지형만 있는 장면에서는 새 분기 조건이 모두 거짓이라 이동 결과가 예전과 같고 새 광선도 쏘지 않는다.

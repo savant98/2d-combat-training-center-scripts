@@ -802,10 +802,10 @@ public sealed class MineCartTransitRide : MonoBehaviour
         if (source != null)
         {
             var lens = source.Lens;
-            lens.OrthographicSize = rideLens;
+            lens.OrthographicSize = PlayerCameraFraming.LensFor(null, rideLens);
             rideCamera.Lens = lens;
         }
-        else rideCamera.Lens.OrthographicSize = rideLens;
+        else rideCamera.Lens.OrthographicSize = PlayerCameraFraming.LensFor(null, rideLens);
         var view = Camera.main;
         cameraStart = view != null ? view.transform.position : cameraAnchor.position;
         cameraTakeover = from != null ? 0f : 1f;
@@ -830,7 +830,7 @@ public sealed class MineCartTransitRide : MonoBehaviour
             float distanceProgress = Mathf.InverseLerp(framingStart, 0f, Mathf.Abs(StopPoint.x - deck.x));
             float timeProgress = Mathf.InverseLerp(.3f, 1f, arrivalProgress);
             float progress = CurrentPhase >= Phase.Landing ? 1f : SmoothArrival(Mathf.Min(distanceProgress, timeProgress));
-            float lens = Mathf.Lerp(rideLens, roomLens, progress);
+            float lens = Mathf.Lerp(PlayerCameraFraming.LensFor(null, rideLens), roomLens, progress);
             rideCamera.Lens.OrthographicSize = lens;
             Vector2 view = RoomClamped(Feet() + Vector2.up * playerAboveFloor + roomOffset, lens);
             anchor = Vector2.Lerp(anchor, view, progress);
@@ -842,7 +842,7 @@ public sealed class MineCartTransitRide : MonoBehaviour
     {
         var follow = room.VirtualCamera != null ? room.VirtualCamera.GetComponent<CinemachineFollow>() : null;
         roomOffset = follow != null ? (Vector2)follow.FollowOffset : Vector2.zero;
-        roomLens = room.VirtualCamera != null ? room.VirtualCamera.Lens.OrthographicSize : rideLens;
+        roomLens = PlayerCameraFraming.LensFor(room, room.VirtualCamera != null ? room.VirtualCamera.Lens.OrthographicSize : rideLens);
     }
 
     // 방 카메라 범위(방 카메라의 Confiner 상자)에 렌즈·화면비로 가둔 중심.

@@ -1060,6 +1060,7 @@ public partial class WaveEditorWindow
         var limit = serialized.FindProperty("maxPerFloor");
         if (limit != null) EditorGUILayout.PropertyField(limit, new GUIContent("던전당 최대 수", "한 던전에 이 템플릿을 둘 수 있는 최대 수입니다. 0이면 던전 설정의 '같은 템플릿 최대 수'를 씁니다."));
         // 2026-12-04: 카메라 세로 고정(크레인에 매달려도 바닥의 보스가 화면에 남게 — 전투훈련 Wave 2 Stomper 보스방).
+        EditorGUILayout.PropertyField(serialized.FindProperty("cameraZoomOffset"), new GUIContent("카메라 줌 보정", "기본 직교 크기에 더합니다. 0은 표준, 양수는 더 넓게, 음수는 더 가깝게 비춥니다."));
         var lockY = serialized.FindProperty("lockCameraY");
         if (lockY != null)
         {

@@ -65,6 +65,8 @@ public class DungeonRoomTemplateSO : WaveDataSO
     [Min(0)] public int maxPerFloor;
     [Tooltip("설계 메모(왜 이렇게 배치했는지). 6차에 사양 JSON의 note를 옮겼다 — 실행에는 쓰이지 않으며 던전 템플릿 편집기에서 고친다.")]
     [TextArea(3, 12)] public string designNote = "";
+    [Tooltip("이 방을 비출 때 기본 직교 크기에 더할 값. 0은 표준, 양수는 더 넓게, 음수는 더 가깝게 비춘다.")]
+    public float cameraZoomOffset;
     [Tooltip("이 방에서는 카메라 세로 위치를 고정합니다(가로는 Player를 따라감). 크레인에 매달리거나 높이 올라가도 바닥의 보스가 화면에 남습니다(2026-12-04 — 전투훈련 Wave 2 Stomper 보스방).")]
     public bool lockCameraY;
     [Tooltip("세로 고정 때 화면 아랫변이 실내 바닥(실내 아랫변)보다 몇 칸 아래에 오는지. 2면 바닥 아래 벽 2줄이 보입니다.")]

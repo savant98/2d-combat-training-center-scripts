@@ -1150,9 +1150,9 @@ public sealed class CombatSecretShaft : MonoBehaviour
             baseLens = targetRoom.VirtualCamera.Lens.OrthographicSize;
             var duel = targetRoom.VirtualCamera.GetComponent<BossDuelFraming>();
             if (duel != null && duel.RoomZoomScale > 0.1f)
-                baseLens *= duel.RoomZoomScale;
+                return Mathf.Max(4f, baseLens * duel.RoomZoomScale);
         }
-        return Mathf.Max(4f, baseLens);
+        return PlayerCameraFraming.LensFor(targetRoom, Mathf.Max(4f, baseLens));
     }
 
     private void UpdateAnchor()
@@ -1178,10 +1178,10 @@ public sealed class CombatSecretShaft : MonoBehaviour
     {
         Vector2 floor = TrackedFeet();
         Vector2 anchor = floor + Vector2.up * (liftMode ? carLookY : descentLookY);
-        lens = rideLens;
+        lens = PlayerCameraFraming.LensFor(null, rideLens);
         if (!HasSwitchedRoom)
         {
-            if (departViewBottom.HasValue) anchor.y = SoftMax(anchor.y, departViewBottom.Value + rideLens);
+            if (departViewBottom.HasValue) anchor.y = SoftMax(anchor.y, departViewBottom.Value + lens);
             return anchor;
         }
         if (CurrentPhase < Phase.Arriving) return anchor;
@@ -1199,7 +1199,7 @@ public sealed class CombatSecretShaft : MonoBehaviour
             // 자유낙하는 천장 지형을 지나는 동안부터 천천히 아레나 시점으로 옮겨 착지 직전에 카메라가 급하게 꺾이지 않는다.
             else blend = SmoothArrival(Mathf.InverseLerp(0.4f, 1f, arrivalProgress));
         }
-        lens = Mathf.Lerp(rideLens, destLens, blend);
+        lens = Mathf.Lerp(lens, destLens, blend);
         // 자유낙하(Pioneer 보스방) 도착 시에는 Player를 쫓지 않고 안정된 아레나 시점으로 부드럽게 정착한다.
         Vector2 desired = !liftMode
             ? new Vector2(interior.center.x + 12f, interior.yMin + destLens * 0.62f)
