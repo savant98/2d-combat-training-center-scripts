@@ -70,10 +70,26 @@ public class EnemyController : CharacterController2D
     // 검증용: 브레이크로 떨어지는 중인지, 패턴이 통과 발판 착지를 요청했는지
     public bool IsBreakFalling => breakFalling;
     public bool IsOneWayLandingRequested => oneWayLandingRequested;
+    private bool plungeDragged;
+    private float plungeDragTargetY;
+    private float plungeDragMaxSpeed = 48f;
+    private bool plungeDragTouchSuppressed;
+    public bool IsPlungeDragged => plungeDragged;
+    /// <summary>쉴드가 없고 강제 이동이 허용된 생존 적만 공중 내려찍기 동반 하강 대상이 됩니다.</summary>
+    public bool CanBePlungeDragged => isActiveAndEnabled && CanReceiveWeaponKnockback && enemyHealth != null
+        && enemyHealth.currentHP > 0f && !enemyHealth.IsDamageBlocked && enemyHealth.enemyShieldSystem == null
+        && (brain == null || !brain.isPaused);    private bool forwardPushed;
+    private float forwardPushTargetX;
+    private int forwardPushFacing = 1;
+    private float forwardPushMaxSpeed = 38f;
+    public bool IsForwardPushed => forwardPushed;
+    /// <summary>쉴드가 없고 강제 이동이 허용된 생존 적만 전방 투척 밀기 대상이 됩니다.</summary>
+    public bool CanBeForwardPushed => CanBePlungeDragged && !plungeDragged;
 
     protected override void Awake()
     {
         base.Awake();
+        OnWallHit += EndForwardPush;
         initialGravity = Gravity;
         // 평소 값은 Awake에서 정한 그대로 둔다(브레이크 낙하·패턴 요청이 끝나면 이 값으로 돌아간다).
         baseOneWayLanding = motor.SupportsOneWayPlatforms;
@@ -99,6 +115,49 @@ public class EnemyController : CharacterController2D
     }
     protected override Vector2 CalculateVelocity()
     {
+        if (plungeDragged)
+        {
+            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.enemyShieldSystem != null)
+            {
+                EndPlungeDrag(false);
+            }
+            else
+            {
+                externalForce = Vector2.zero;
+                float fixedDt = Mathf.Max(Time.fixedDeltaTime, 1e-4f);
+                float deltaY = plungeDragTargetY - transform.position.y;
+                // Y축 하강만 동반하며 X축 몹 모으기·상향 견인은 하지 않는다.
+                if (IsGrounded || deltaY > 0f) deltaY = 0f;
+                float vy = Mathf.Clamp(deltaY / fixedDt, -plungeDragMaxSpeed, 0f);
+                Velocity = new Vector2(0f, vy);
+                return Velocity;
+            }
+        }
+        if (forwardPushed)
+        {
+            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.enemyShieldSystem != null)
+            {
+                EndForwardPush();
+            }
+            else
+            {
+                externalForce = Vector2.zero;
+                float fixedDt = Mathf.Max(Time.fixedDeltaTime, 1e-4f);
+                float signedRemaining = (forwardPushTargetX - transform.position.x) * forwardPushFacing;
+                // 전방(해머 진행 방향)으로만 밀며, 이미 회전 위치 앞쪽에 있는 적은 절대 뒤로 당기지 않는다.
+                if (signedRemaining <= 0.04f)
+                {
+                    EndForwardPush();
+                }
+                else
+                {
+                    float vx = forwardPushFacing * Mathf.Min(forwardPushMaxSpeed, signedRemaining / fixedDt);
+                    float vy = GravityOn || breakFalling ? Velocity.y + Gravity * Time.deltaTime : 0f;
+                    Velocity = new Vector2(vx, vy);
+                    return Velocity;
+                }
+            }
+        }
         Velocity.y += GravityOn || breakFalling ? Gravity * Time.deltaTime : 0;
         // 착지 콜백이 Recover로 바꾸기 전에 이번 물리 이동의 공격 구간과 피해량을 보존한다.
         foreach (var source in contactSources)
@@ -111,7 +170,7 @@ public class EnemyController : CharacterController2D
 
     internal void EnterHit()
     {
-        if (!isActiveAndEnabled || brain == null || brain.isPaused) return;
+        if (!isActiveAndEnabled || plungeDragged || forwardPushed || brain == null || brain.isPaused) return;
         brain.EnterHit(HitDuration);
         // 행동 종료 후에도 남을 수 있는 순간이동 예약을 취소한다.
         if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
@@ -134,7 +193,7 @@ public class EnemyController : CharacterController2D
     {
         // 쉴드 종류는 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다.
         // 쉴드 브레이크 순간의 기존 전용 외력은 HandleBreak에서 별도로 처리한다.
-        if (!CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.enemyShieldSystem != null ||
+        if (plungeDragged || forwardPushed || !CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.enemyShieldSystem != null ||
             IgnoreExternalForces || !isActiveAndEnabled || info.knockbackFacing == 0 ||
             info.sourceWeapon == null)
             return;
@@ -234,7 +293,11 @@ public class EnemyController : CharacterController2D
         server.TakeContactDamage(this, damageInfo, transform.position);
     }
 
-    private void OnDisable() => TargetOverride = null;
+    private void OnDisable()
+    {
+        TargetOverride = null;
+        ClearPlungeDragSilent();
+    }
 
     public void RequestTouchDamage(PlayerHealth player, float dmg, bool isBodyContact = true)
     {
@@ -279,6 +342,83 @@ public class EnemyController : CharacterController2D
         facingModel.transform.localScale = new Vector3(Facing, 1, 1);
     }
 
+    /// <summary>공중 해머 급강하 낙하 타격에 맞은 비쉴드 적을 RaycastMotor2D 경로로 Y축만 바닥까지 동반 하강시킵니다(X축 몹 모으기 없음).</summary>
+    public bool BeginPlungeDrag(float targetY, float maxSpeed = 48f)
+    {
+        if (!CanBePlungeDragged) return false;
+        plungeDragged = true;
+        plungeDragTargetY = targetY;
+        plungeDragMaxSpeed = Mathf.Max(10f, maxSpeed);
+        externalForce = Vector2.zero;
+        if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
+        brain?.SetExternalHold(true);
+        if (!plungeDragTouchSuppressed)
+        {
+            plungeDragTouchSuppressed = true;
+            CanTouchDamageActive(false);
+        }
+        ApplyGroundBody();
+        return true;
+    }
+    public void UpdatePlungeDragTargetY(float targetY)
+    {
+        if (!plungeDragged) return;
+        plungeDragTargetY = targetY;
+    }
+    public void EndPlungeDrag(bool applyLandingStagger = false)
+    {
+        if (!plungeDragged) return;
+        plungeDragged = false;
+        Velocity = Vector2.zero;
+        externalForce = Vector2.zero;
+        ApplyGroundBody();
+        brain?.SetExternalHold(false);
+        if (plungeDragTouchSuppressed)
+        {
+            plungeDragTouchSuppressed = false;
+            CanTouchDamageActive(true);
+        }
+        if (applyLandingStagger && isActiveAndEnabled && enemyHealth != null && enemyHealth.currentHP > 0f && brain != null && !brain.isPaused)
+            EnterHit();
+    }
+    /// <summary>해머 3타 전방 투척에 맞은 비쉴드 적을 RaycastMotor2D 경로로 회전 중심 위치까지 전방으로만 밀어냅니다.</summary>
+    public bool BeginForwardPush(float targetX, int facing, float maxSpeed = 38f)
+    {
+        if (!CanBeForwardPushed) return false;
+        int dir = facing >= 0 ? 1 : -1;
+        if ((targetX - transform.position.x) * dir <= 0.12f) return false;
+        forwardPushed = true;
+        forwardPushTargetX = targetX;
+        forwardPushFacing = dir;
+        forwardPushMaxSpeed = Mathf.Max(8f, maxSpeed);
+        externalForce = Vector2.zero;
+        if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
+        brain?.SetExternalHold(true);
+        return true;
+    }
+    public void UpdateForwardPushTargetX(float targetX)
+    {
+        if (!forwardPushed) return;
+        // 진행 방향 앞쪽으로만 갱신해 역방향 당김을 막는다.
+        if ((targetX - forwardPushTargetX) * forwardPushFacing > 0f)
+            forwardPushTargetX = targetX;
+    }
+    public void EndForwardPush()
+    {
+        if (!forwardPushed) return;
+        forwardPushed = false;
+        Velocity.x = 0f;
+        externalForce = Vector2.zero;
+        if (!plungeDragged) brain?.SetExternalHold(false);
+    }
+    private void ClearPlungeDragSilent()
+    {
+        bool hadHold = plungeDragged || forwardPushed;
+        plungeDragged = false;
+        forwardPushed = false;
+        plungeDragTouchSuppressed = false;
+        if (hadHold) brain?.SetExternalHold(false);
+    }
     // 패턴이 잠시 통과 발판 위에 내려앉아야 할 때(Aegis 내려찍기) 켠다. 패턴이 끝나거나 멈출 때 반드시 끈다.
     public void SetOneWayLanding(bool value)
     {
@@ -292,20 +432,21 @@ public class EnemyController : CharacterController2D
     }
     private void ResetGroundBody()
     {
+        ClearPlungeDragSilent();
         breakFalling = false;
         oneWayLandingRequested = false;
         ApplyGroundBody();
     }
-    // 평소 값에 브레이크 낙하와 패턴 요청을 더해 통과 발판 착지와 착지 때 세로 속도 정리를 정한다.
+    // 평소 값에 브레이크 낙하·패턴 요청·동반 하강을 더해 통과 발판 착지와 착지 때 세로 속도 정리를 정한다.
     // 위로 오를 때는 통과 발판을 늘 지나가므로(모터 규칙) 바닥에서 다시 떠오를 때 걸리지 않는다.
     private void ApplyGroundBody()
     {
         if (motor != null)
         {
-            motor.SupportsOneWayPlatforms = baseOneWayLanding || breakFalling || oneWayLandingRequested;
+            motor.SupportsOneWayPlatforms = baseOneWayLanding || breakFalling || oneWayLandingRequested || plungeDragged;
             motor.SupportsSlopes = motor.SupportsOneWayPlatforms;   // [경사] 통과 발판에 서는 동안(브레이크 낙하 포함)만 경사·레일을 걷는다
         }
-        floorDetectionSpeedControl = baseFloorDetection || breakFalling;
+        floorDetectionSpeedControl = baseFloorDetection || breakFalling || plungeDragged;
     }
     public void CanTouchDamageActive(bool value)
     {

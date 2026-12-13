@@ -25,6 +25,12 @@ public class PlayerWeaponDataSO : PlayerAbilityDataSO
 
     public WeaponBaseSO[] secondaryWeapons;
 
+    public const float DefaultMinAirAttackHeight = 1.10f;
+
+    [Header("Air Attack")]
+    [Tooltip("모든 공중 공격(해머·칼 등 공통) 발동에 필요한 최소 발밑 지면 높이(칸). 이 높이 미만에서는 지상 공격으로 판정한다.")]
+    [Min(0f)] public float minAirAttackHeight = DefaultMinAirAttackHeight;
+
     [Header("SkillGauge")]
     public float maxSkillGauge;
 

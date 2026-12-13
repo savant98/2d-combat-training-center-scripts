@@ -32,6 +32,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     public bool IsMachineGunAttacking => IsNormalAttackRunning && selectedWeapon is MachineGunWeaponSO;
     public bool ControlsAttackMovement => activeAttackRunner != null && activeAttackRunner.ControlsMovement;
     public bool IsAirComboUsed => airComboUsed;
+    public float MinAirAttackHeight => minAirAttackHeight;
     public WeaponCommandKind ActiveAttackCommandKind => activeAttackRunner != null && activeAttackRunner.IsActive ? activeAttackRunner.ActiveKind : WeaponCommandKind.None;
     public int ActiveAttackStepIndex => activeAttackRunner != null && activeAttackRunner.IsActive ? activeAttackRunner.ActiveStepIndex : meleeComboIndex;
     public bool IsPlungeFalling => activeAttackRunner != null && activeAttackRunner.IsPlungeFalling;
@@ -132,6 +133,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private readonly Dictionary<WeaponAttackKitSO, IWeaponAttackRunner> attackRunners = new();
     private IWeaponAttackRunner activeAttackRunner;
     private bool airComboUsed;
+    private float minAirAttackHeight = PlayerWeaponDataSO.DefaultMinAirAttackHeight;
     // 공격·기술 중에 새로 누른 Gear 키(2026-11-17). 끝났을 때 키를 아직 누르고 있으면 충전을 시작한다.
     private bool gearPressQueued;
     private bool gearKeyDown;
@@ -260,6 +262,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         weaponData = CreateRuntimeData((PlayerWeaponDataSO)data);
         maxSkillGauge = weaponData.maxSkillGauge;
         weaponSwapCoolTime = weaponData.swapCoolTime;
+        minAirAttackHeight = weaponData.minAirAttackHeight;
 
         normalWeaponBuffer.SetBufferTime(data.inputBufferTime);
         storedSkillBuffer.SetBufferTime(data.inputBufferTime);
@@ -344,6 +347,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         airComboUsed = false;
         activeAttackRunner?.Interrupt();
         activeAttackRunner = null;
+        attackRunners.Clear();
         restartAfterHit = false;
         normalWeaponBuffer.Reset();
         secondaryWeaponBuffer.Reset();
@@ -2493,7 +2497,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (activeAttackRunner != null && activeAttackRunner.IsActive)
         {
             activeAttackRunner.OnLanded();
-            if (activeAttackRunner.ActiveKind != WeaponCommandKind.AirPlunge)
+            if (activeAttackRunner.ActiveKind != WeaponCommandKind.AirPlunge && !activeAttackRunner.IsPlungeFalling)
                 airComboUsed = false;
         }
         else
@@ -2513,9 +2517,15 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private WeaponCommandContext BuildCommandContext(bool downHeld, bool isFreshPress)
     {
         bool runnerActive = activeAttackRunner != null && activeAttackRunner.IsActive;
+        bool grounded = controller.IsGrounded;
+        float clearance = grounded
+            ? 0f
+            : (minAirAttackHeight > 0f && controller.Motor != null
+                ? controller.Motor.GetGroundClearance(minAirAttackHeight + 0.05f)
+                : float.PositiveInfinity);
         return new WeaponCommandContext(
             controller,
-            controller.IsGrounded,
+            grounded,
             VerificationHorizontalInput.HasValue ? new Vector2(VerificationHorizontalInput.Value, controller.MoveInput.y) : controller.MoveInput,
             controller.Facing,
             downHeld,
@@ -2524,7 +2534,9 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             runnerActive,
             runnerActive ? activeAttackRunner.ActiveKind : WeaponCommandKind.None,
             runnerActive ? activeAttackRunner.ActiveStepIndex : -1,
-            abilityState);
+            abilityState,
+            clearance,
+            minAirAttackHeight);
     }
 
     private void TickActiveAttackRunner()

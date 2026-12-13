@@ -11,6 +11,7 @@ public class MeleeHitbox : WorldEntityBase
 
     private FeedbackDataSO hitFeedbackData;
     private Action<CharacterController2D, Vector2> OnHitEnemy;
+    private Action<EnemyHealth, Vector2> OnHitEnemyTarget;
 
     private readonly HashSet<HealthBase> hitSet = new();
     private Coroutine lifeRoutine;
@@ -21,6 +22,7 @@ public class MeleeHitbox : WorldEntityBase
 
         hitSet.Clear();
         OnHitEnemy = null;
+        OnHitEnemyTarget = null;
 
         StopLifeRoutine();
     }
@@ -39,6 +41,10 @@ public class MeleeHitbox : WorldEntityBase
     {
         this.hitFeedbackData = hitFeedbackData;
         this.OnHitEnemy = OnHitEnemy;
+    }
+    public void SetEnemyHitTargetCallback(Action<EnemyHealth, Vector2> callback)
+    {
+        OnHitEnemyTarget = callback;
     }
     // Animation Event
     public void EnableHitbox()
@@ -105,6 +111,7 @@ public class MeleeHitbox : WorldEntityBase
         if (ownerFaction == Faction.Player && health is EnemyHealth enemy)
         {
             enemy.ReceiveWeaponHit(damageInfo, hitPoint);
+            OnHitEnemyTarget?.Invoke(enemy, hitPoint);
 
             OnHitEnemy?.Invoke(owner, hitPoint);
             FeedbackPlayer.Instance.Play(hitFeedbackData, hitPoint);

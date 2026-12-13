@@ -46,6 +46,13 @@ public readonly struct WeaponCommandContext
     public readonly WeaponCommandKind ActiveKind;
     public readonly int ActiveStepIndex;
     public readonly AbilityState ActivePhase;
+    /// <summary>발밑 지면(고체·통과·움직이는 발판·레일)까지의 수직 거리(칸). 접지 중이면 0, 미검출 시 +Infinity.</summary>
+    public readonly float GroundClearance;
+    /// <summary>전체 무기 공통 최소 공중 공격 가능 높이(칸). 0 이하면 높이 제한 없음.</summary>
+    public readonly float MinAirAttackHeight;
+
+    /// <summary>새 공중 공격을 시작할 수 있는 최소 높이를 충족했는지(접지 중이면 항상 false).</summary>
+    public bool MeetsAirAttackHeight => !IsGrounded && (MinAirAttackHeight <= 0f || GroundClearance >= MinAirAttackHeight);
 
     public WeaponCommandContext(
         PlayerController controller,
@@ -58,7 +65,9 @@ public readonly struct WeaponCommandContext
         bool isAttackActive,
         WeaponCommandKind activeKind,
         int activeStepIndex,
-        AbilityState activePhase)
+        AbilityState activePhase,
+        float groundClearance = float.PositiveInfinity,
+        float minAirAttackHeight = 0f)
     {
         Controller = controller;
         IsGrounded = isGrounded;
@@ -75,5 +84,7 @@ public readonly struct WeaponCommandContext
         ActiveKind = activeKind;
         ActiveStepIndex = activeStepIndex;
         ActivePhase = activePhase;
+        GroundClearance = isGrounded ? 0f : groundClearance;
+        MinAirAttackHeight = minAirAttackHeight;
     }
 }

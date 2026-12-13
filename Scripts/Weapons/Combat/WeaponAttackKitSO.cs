@@ -45,7 +45,14 @@ public class WeaponAttackKitSO : ScriptableObject
     /// </summary>
     public virtual WeaponCommandKind ResolveCommand(in WeaponCommandContext ctx)
     {
-        if (!ctx.IsGrounded)
+        // 이미 공중 공격(공중 콤보·급강하)을 진행 중이면 실제 착지(IsGrounded) 전까지 공중 연계를 유지한다.
+        bool inActiveAirAttack = ctx.IsAttackActive
+            && (ctx.ActiveKind == WeaponCommandKind.AirCombo || ctx.ActiveKind == WeaponCommandKind.AirPlunge);
+        // 새 공중 공격 시작은 모든 무기 공통 최소 발밑 높이(MinAirAttackHeight) 이상일 때만 허용한다.
+        // 살짝 점프하거나 바닥 직전에서 입력하면 지상 공격으로 판정한다.
+        bool useAirRules = !ctx.IsGrounded && (inActiveAirAttack || ctx.MeetsAirAttackHeight);
+
+        if (useAirRules)
         {
             if (ctx.DownHeld && ctx.IsFreshPress && HasAirPlunge)
             {

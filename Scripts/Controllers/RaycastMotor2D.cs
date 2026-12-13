@@ -182,6 +182,51 @@ public class RaycastMotor2D : MonoBehaviour
         return nearest;
     }
 
+    // 발밑 지면(고체 플랫폼·통과 발판·움직이는 발판·레일)까지의 수직 거리(칸)를 구한다.
+    // 머리 위 천장 겹침 오검출을 막기 위해 발바닥 바로 위 얇은 가로 조각(skinWidth*2)만 아래로 투사한다.
+    // maxDistance 안에 지면이 없으면 float.PositiveInfinity를 반환한다.
+    public float GetGroundClearance(float maxDistance)
+    {
+        if (col == null || maxDistance <= 0f) return float.PositiveInfinity;
+        GetBodyBox(transform.position, out Vector2 center, out Vector2 bodySize);
+        float bodyBottom = center.y - bodySize.y * .5f;
+        float inset = skinWidth * 2f;
+        Vector2 sliceSize = new Vector2(Mathf.Max(.01f, bodySize.x - inset), Mathf.Max(.01f, inset));
+        // 조각의 아랫면이 bodyBottom + skinWidth에 놓여 바닥과 맞닿아 있어도 겹치지 않고 거리 skinWidth로 맞는다.
+        Vector2 sliceCenter = new Vector2(center.x, bodyBottom + skinWidth * 2f);
+        int movingBit = MovingLayer;
+        int moving = SupportsMovingPlatforms ? movingBit : 0;
+        int mask = collisionLayer.value | (SupportsOneWayPlatforms ? OneWayLayer : 0) | moving;
+        var filter = new ContactFilter2D();
+        filter.SetLayerMask(mask); filter.useTriggers = Physics2D.queriesHitTriggers;
+        movementHits.Clear();
+        Physics2D.BoxCast(sliceCenter, sliceSize, 0f, Vector2.down, filter, movementHits, maxDistance + skinWidth);
+        float nearestDistance = float.PositiveInfinity;
+        foreach (var hit in movementHits)
+        {
+            if (hit.collider == null || hit.collider == col) continue;
+            if (OneWayPlatform.IsSurface(hit.collider))
+            {
+                if (!SupportsOneWayPlatforms || hit.collider == ignoredOneWay) continue;
+                if (IsCenterHit(hit))
+                {
+                    CountSlope(0);
+                    if (!RailsVisible || hit.distance <= 0f || !AcceptsRail(hit, bodyBottom, 0f)) continue;
+                }
+                else if (bodyBottom < hit.collider.bounds.max.y - skinWidth * 2f) continue;
+            }
+            else if ((mask & movingBit) != 0 && MovingPlatform.IsSurface(hit.collider))
+            {
+                if (moving == 0 || hit.collider == ignoredOneWay) continue;
+                if (bodyBottom < hit.collider.bounds.max.y - skinWidth * 2f) continue;
+            }
+            else if ((collisionLayer.value & (1 << hit.collider.gameObject.layer)) == 0) continue;
+            if (hit.distance < nearestDistance) nearestDistance = hit.distance;
+        }
+        movementHits.Clear();
+        return float.IsPositiveInfinity(nearestDistance) ? float.PositiveInfinity : Mathf.Max(0f, nearestDistance - skinWidth);
+    }
+
     // position에 놓인 몸통 상자(중심·크기). 원·상자·캡슐은 모양으로 계산해 꺼진 Collider나 물리 동기화 전의 Transform 이동도 반영한다.
     private void GetBodyBox(Vector2 position, out Vector2 center, out Vector2 size)
     {

@@ -5,9 +5,11 @@ public class AiBrain : MonoBehaviour
 {
     [SerializeField] private AiAbility[] abilities;
     public IReadOnlyList<AiAbility> Abilities => abilities;
-    public bool IsPaused => isPaused || IsHit;
+    public bool IsPaused => isPaused || IsHit || IsExternallyHeld;
     /// <summary>무기 피격에 의한 짧은 경직입니다. 쉴드 브레이크와 등장 정지에는 적용하지 않습니다.</summary>
     public bool IsHit { get; private set; }
+    /// <summary>공중 내려찍기 동반 하강 등 외부 강제 이동 동안 AI 패턴을 잠시 멈춘 상태입니다.</summary>
+    public bool IsExternallyHeld { get; private set; }
     private float hitEndTime;
     private EnemyController controller;
     public AiAbility current;
@@ -43,7 +45,7 @@ public class AiBrain : MonoBehaviour
 
     private void Update()
     {
-        if (isPaused) return;
+        if (isPaused || IsExternallyHeld) return;
         if (IsHit)
         {
             if (Time.time < hitEndTime) return;
@@ -205,9 +207,18 @@ public class AiBrain : MonoBehaviour
         InterruptPatterns();
     }
 
+    internal void SetExternalHold(bool held)
+    {
+        EnsureInitialized();
+        if (IsExternallyHeld == held) return;
+        IsExternallyHeld = held;
+        if (held) InterruptPatterns();
+    }
+
     public void PauseBrain()
     {
         isPaused = true;
+        IsExternallyHeld = false;
         if (IsHit)
         {
             IsHit = false;
@@ -235,6 +246,7 @@ public class AiBrain : MonoBehaviour
         if (!initialized) { spawnPending = true; return; }
         spawnPending = false;
         IsHit = false;
+        IsExternallyHeld = false;
         StopAllAbilities();
         forcedAbility = null;
         selectionOrder = 0;

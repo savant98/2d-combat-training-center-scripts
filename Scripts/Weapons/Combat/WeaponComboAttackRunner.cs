@@ -23,6 +23,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     private AbilityState phase = AbilityState.None;
     private WeaponCommandKind activeKind = WeaponCommandKind.None;
     private PlungeStage plungeStage = PlungeStage.None;
+    private bool inStepPlunge;
     private int currentStepIndex = -1;
     private float phaseTimer;
     private float phaseElapsed;
@@ -36,6 +37,8 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     // 단계별 판정·타이밍 피드백 진행 상태
     private readonly List<HitWindowState> activeHitStates = new(4);
     private readonly List<TimedFeedbackState> activeFeedbackStates = new(8);
+    private readonly List<EnemyController> draggedEnemies = new(8);
+    private readonly List<EnemyController> forwardPushedEnemies = new(8);
     private bool plungeWindupSwingFired;
     private bool plungeImpactVfxFired;
     private float plungeTrailTimer;
@@ -74,7 +77,9 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     public WeaponCommandKind ActiveKind => activeKind;
     public int ActiveStepIndex => currentStepIndex;
     public bool ControlsMovement => isActive;
-    public bool IsPlungeFalling => isActive && activeKind == WeaponCommandKind.AirPlunge && plungeStage == PlungeStage.Fall;
+    public bool IsPlungeFalling => isActive && plungeStage == PlungeStage.Fall;
+    /// <summary>공중 내려찍기로 현재 끌고 내려오는 중인 비쉴드 적 수(검증용).</summary>
+    public int DraggedEnemyCount => draggedEnemies.Count;
     /// <summary>단계 돌진이 진행 중인지(검증·연출용).</summary>
     public bool IsDashing => isActive && dashRunning;
     /// <summary>이번 단계에서 돌진을 시작했는지와 시작 위치(검증·연출용).</summary>
@@ -173,7 +178,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
     {
         if (!isActive) return;
         landedDuringAttack = true;
-        if (activeKind == WeaponCommandKind.AirPlunge && plungeStage == PlungeStage.Fall)
+        if (plungeStage == PlungeStage.Fall)
             landedDuringPlungeFall = true;
     }
 
@@ -183,17 +188,22 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
 
         if (activeKind == WeaponCommandKind.AirPlunge)
             TickAirPlunge(dt);
+        else if (inStepPlunge)
+            TickStepPlunge(dt);
         else
             TickComboStep(dt);
     }
 
     public void Interrupt()
     {
+        ReleaseDraggedEnemies(applyLandingStagger: false);
+        ReleaseForwardPushedEnemies();
         if (!isActive && rig == null) return;
         EndDash(stopRoutine: true);
         ClearDashPath();
         CleanupPresentation(restoreGravity: true, zeroVelocity: true);
         isActive = false;
+        inStepPlunge = false;
         phase = AbilityState.None;
         activeKind = WeaponCommandKind.None;
         plungeStage = PlungeStage.None;
@@ -213,9 +223,12 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         if (step == null || step.animationSet == null) return;
 
         PlayerController controller = host.Controller;
+        ReleaseDraggedEnemies(applyLandingStagger: false);
+        ReleaseForwardPushedEnemies();
         EndDash(stopRoutine: true);
         ClearDashPath();
         dashBegun = false;
+        inStepPlunge = false;
         UpdateFacingFromInput(controller, inputX);
 
         rig?.DisableAllHitboxes();
@@ -241,6 +254,8 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
             controller.GravityOn = step.keepGroundGravity;
             controller.Velocity.x = 0f;
             if (!step.keepGroundGravity) controller.Velocity.y = 0f;
+            // 최소 공중 공격 높이 미만(살짝 점프)에서 지상 공격으로 판정된 경우, 상승 속도를 꺾어 중력으로 바닥에 안착시키며 스윙한다.
+            else if (!controller.IsGrounded && controller.Velocity.y > 0f) controller.Velocity.y = 0f;
         }
 
         host.NotifyStepStarted(weapon, kind, stepIndex);
@@ -284,22 +299,54 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         // 지나온 길 판정은 판정 창을 열기 전에 현재 위치까지 늘려 둔다(넉백 기준점 = 돌진 시작점).
         if (dashBegun) UpdateDashPath(step, controller);
 
-        // 2) 공중 콤보 체공 감속 중력
+        // 2) 공중 콤보 체공 감속 중력 (시안 C 스파이럴 다이브처럼 후반부 조기 하강을 쓰는 단계는 지정 시각부터 하강 가속 합류)
         if (activeKind == WeaponCommandKind.AirCombo)
         {
-            float g = (phase == AbilityState.Windup || phase == AbilityState.Execute)
-                ? (step.airHangGravity < 0f ? step.airHangGravity : -7f)
-                : (step.airRecoverGravity < 0f ? step.airRecoverGravity : -38f);
             controller.GravityOn = false;
-            if (!controller.IsGrounded)
-                controller.Velocity.y = Mathf.Max(-controller.MaxFallSpeed, controller.Velocity.y + g * dt);
+            bool earlyDiveActive = phase == AbilityState.Execute
+                && step.stepPlunge.Enabled
+                && step.stepPlunge.earlyDiveGravity < 0f
+                && phaseElapsed >= step.stepPlunge.earlyDiveStartTime;
+            if (earlyDiveActive)
+            {
+                float maxDown = step.stepPlunge.earlyDiveMaxSpeed < 0f ? step.stepPlunge.earlyDiveMaxSpeed : -24f;
+                if (!controller.IsGrounded)
+                    controller.Velocity.y = Mathf.Max(maxDown, controller.Velocity.y + step.stepPlunge.earlyDiveGravity * dt);
+            }
+            else
+            {
+                float g = (phase == AbilityState.Windup || phase == AbilityState.Execute || comboQueued)
+                    ? (step.airHangGravity < 0f ? step.airHangGravity : -7f)
+                    : (step.airRecoverGravity < 0f ? step.airRecoverGravity : -38f);
+                if (!controller.IsGrounded)
+                    controller.Velocity.y = Mathf.Max(-controller.MaxFallSpeed, controller.Velocity.y + g * dt);
+            }
         }
 
-        // 3) 판정 창 · 타이밍 피드백 · 3D 깊이 정렬 · 3타 자력 연결선
-        TickHitWindows(phase, phaseElapsed);
-        TickTimedFeedbacks(phase, phaseElapsed);
+        // 3) 3D 깊이 정렬 · 3타 자력 연결선(회전 히트박스 위치 선반영) · 판정 창 · 타이밍 피드백
         rig?.UpdateDepthSorting(step.useDepthSortBehindBody);
         rig?.UpdateRecallTether(step.useRecallTether && phase == AbilityState.Execute, phaseElapsed);
+        TickHitWindows(phase, phaseElapsed);
+        TickTimedFeedbacks(phase, phaseElapsed);
+        if (draggedEnemies.Count > 0 && step.stepPlunge.Enabled)
+            UpdateDraggedEnemies(controller, step.stepPlunge);
+        if (forwardPushedEnemies.Count > 0)
+        {
+            if (phase == AbilityState.Execute && step.forwardPush.Enabled && phaseElapsed <= Mathf.Max(step.forwardPush.captureEndTime, step.forwardPush.pushDuration))
+                UpdateForwardPushedEnemies(controller, step.forwardPush);
+            else
+                ReleaseForwardPushedEnemies();
+        }
+
+        // 공중 스파이럴 다이브 후반부 중 바닥에 닿으면 바로 착탄 내려찍기로 연결한다.
+        if (activeKind == WeaponCommandKind.AirCombo && phase == AbilityState.Execute
+            && step.stepPlunge.Enabled && phaseElapsed >= step.stepPlunge.earlyDiveStartTime
+            && (controller.IsGrounded || landedDuringAttack))
+        {
+            CloseHitWindowsForPhase(AbilityState.Execute);
+            EnterStepPlungeImpact(step);
+            return;
+        }
 
         // 공중 Recover 중 착지하면 즉시 깔끔하게 지상 대기 복귀
         if (activeKind == WeaponCommandKind.AirCombo && phase == AbilityState.Recover && (controller.IsGrounded || landedDuringAttack))
@@ -328,7 +375,16 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
 
             case AbilityState.Execute:
                 CloseHitWindowsForPhase(AbilityState.Execute);
+                ReleaseForwardPushedEnemies();
                 EndDash(stopRoutine: true);   // Execute 시간 안에 못 다 갔으면(막힘·느린 프레임) 그 자리에서 멈춘다
+                if (step.stepPlunge.Enabled)
+                {
+                    if (controller.IsGrounded || landedDuringAttack)
+                        EnterStepPlungeImpact(step);
+                    else
+                        EnterStepPlungeFall(step);
+                    return;
+                }
                 if (comboQueued && step.chainWithoutRecover && currentStepIndex + 1 < list.Length
                     && !(activeKind == WeaponCommandKind.AirCombo && (controller.IsGrounded || landedDuringAttack)))
                 {
@@ -558,6 +614,8 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
             controller.animator.Play("WeaponExecute", 0, 0f);
             controller.animator.Update(0f);
         }
+        // 착지 프레임 지연 없이 착탄 광역 판정 창을 즉시 개방한다.
+        TickHitWindows(AbilityState.Execute, 0f);
     }
 
     private void EnterPlungeRecover(WeaponPlungeSpec p)
@@ -577,6 +635,308 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
             controller.animator.Play("WeaponRecover", 0, 0f);
             controller.animator.Update(0f);
         }
+    }
+
+    // ==================== 공중 스텝 통합 급강하 내려찍기 (예: 공중 3타 2회전 → 급강하 + 비쉴드 적 동반 하강) ====================
+    private void EnterStepPlungeFall(WeaponAttackStepSpec step)
+    {
+        AttackStepPlungeSpec sp = step.stepPlunge;
+        PlayerController controller = host.Controller;
+        inStepPlunge = true;
+        plungeStage = PlungeStage.Fall;
+        phase = AbilityState.Execute;
+        phaseElapsed = 0f;
+        phaseTimer = sp.maxFallDuration > 0.05f ? sp.maxFallDuration : 2.5f;
+        plungeTrailTimer = 0f;
+        landedDuringPlungeFall = false;
+
+        activeHitStates.Clear();
+        AddHitStateIfValid(sp.fallHit);
+
+        rig?.PrepareForAnimatorRebind();
+        controller.ApplyWeaponAnimation(sp.diveAnimationSet, weapon.weaponAnim);
+        rig?.SetAttackRigVisible(true);
+        controller.animator.SetInteger(weapon.weaponAnim, 2);
+        if (controller.animator.isActiveAndEnabled)
+        {
+            controller.animator.Play("WeaponExecute", 0, 0f);
+            controller.animator.Update(0f);
+        }
+
+        controller.Velocity = new Vector2(ComputePlungeFallSteerX(controller, sp.steerForward, sp.steerNeutral), sp.fallSpeed < 0f ? sp.fallSpeed : -36f);
+        if (sp.fallStartFeedback != null)
+            PlayAnchoredFeedback(sp.fallStartFeedback, AttackVfxAnchor.Actor, sp.fallTrailOffset);
+        if (sp.fallTrailFeedback != null)
+            PlayAnchoredFeedback(sp.fallTrailFeedback, AttackVfxAnchor.Actor, sp.fallTrailOffset);
+        // 진입 직후 첫 FixedUpdate(-0.72칸 낙하) 사각지대를 없애기 위해 즉시 판정 창을 연다.
+        TickHitWindows(AbilityState.Execute, 0f);
+    }
+
+    private void EnterStepPlungeImpact(WeaponAttackStepSpec step)
+    {
+        AttackStepPlungeSpec sp = step.stepPlunge;
+        PlayerController controller = host.Controller;
+        inStepPlunge = true;
+        plungeStage = PlungeStage.Impact;
+        phase = AbilityState.Execute;
+        phaseElapsed = 0f;
+        phaseTimer = Mathf.Max(0.01f, sp.impactTime > 0f ? sp.impactTime : 0.16f);
+        plungeImpactVfxFired = false;
+
+        controller.GravityOn = true;
+        controller.Velocity = Vector2.zero;
+
+        // 바닥에 도착한 끌기 적을 해제 + 짧은 경직을 준 뒤 바닥 착탄 광역 판정이 정확히 맞도록 한다.
+        ReleaseDraggedEnemies(applyLandingStagger: true);
+
+        activeHitStates.Clear();
+        AddHitStateIfValid(sp.impactHit);
+
+        rig?.PrepareForAnimatorRebind();
+        controller.ApplyWeaponAnimation(sp.impactAnimationSet, weapon.weaponAnim);
+        rig?.SetAttackRigVisible(true);
+        controller.animator.SetInteger(weapon.weaponAnim, 2);
+        if (controller.animator.isActiveAndEnabled)
+        {
+            controller.animator.Play("WeaponExecute", 0, 0f);
+            controller.animator.Update(0f);
+        }
+        // 착지 프레임 지연 없이 착탄 광역 판정 창을 즉시 개방한다.
+        TickHitWindows(AbilityState.Execute, 0f);
+    }
+
+    private void EnterStepPlungeRecover(WeaponAttackStepSpec step)
+    {
+        AttackStepPlungeSpec sp = step.stepPlunge;
+        PlayerController controller = host.Controller;
+        plungeStage = PlungeStage.Recover;
+        phase = AbilityState.Recover;
+        phaseElapsed = 0f;
+        phaseTimer = Mathf.Max(0.01f, sp.recoverTime > 0f ? sp.recoverTime : 0.18f);
+
+        controller.GravityOn = true;
+        controller.Velocity.x = 0f;
+
+        controller.animator.SetInteger(weapon.weaponAnim, 3);
+        if (controller.animator.isActiveAndEnabled)
+        {
+            controller.animator.Play("WeaponRecover", 0, 0f);
+            controller.animator.Update(0f);
+        }
+    }
+
+    private void TickStepPlunge(float dt)
+    {
+        WeaponAttackStepSpec step = GetCurrentStep();
+        if (step == null || !step.stepPlunge.Enabled)
+        {
+            FinishAttack(true);
+            return;
+        }
+
+        AttackStepPlungeSpec sp = step.stepPlunge;
+        PlayerController controller = host.Controller;
+        phaseElapsed += dt;
+        rig?.UpdateDepthSorting(false);
+        rig?.UpdateRecallTether(false, 0f);
+
+        switch (plungeStage)
+        {
+            case PlungeStage.Fall:
+                controller.GravityOn = false;
+                float steerX = ComputePlungeFallSteerX(controller, sp.steerForward, sp.steerNeutral);
+                float vy = sp.fallSpeed < 0f ? sp.fallSpeed : -36f;
+                controller.Velocity = new Vector2(steerX, vy);
+                TickHitWindows(AbilityState.Execute, phaseElapsed);
+                if (sp.dragEnemies && draggedEnemies.Count > 0)
+                    UpdateDraggedEnemies(controller, sp);
+
+                if (sp.fallTrailFeedback != null)
+                {
+                    float interval = Mathf.Max(0.018f, sp.trailInterval > 0f ? sp.trailInterval : 0.045f);
+                    plungeTrailTimer += dt;
+                    if (plungeTrailTimer >= interval)
+                    {
+                        plungeTrailTimer -= interval;
+                        PlayAnchoredFeedback(sp.fallTrailFeedback, AttackVfxAnchor.Actor, sp.fallTrailOffset);
+                    }
+                }
+
+                float maxDur = sp.maxFallDuration > 0.05f ? sp.maxFallDuration : 2.5f;
+                if (controller.IsGrounded || landedDuringPlungeFall || phaseElapsed >= maxDur)
+                {
+                    CloseHitWindowsForPhase(AbilityState.Execute);
+                    EnterStepPlungeImpact(step);
+                }
+                break;
+
+            case PlungeStage.Impact:
+                controller.GravityOn = true;
+                controller.Velocity.x = 0f;
+                TickHitWindows(AbilityState.Execute, phaseElapsed);
+
+                if (!plungeImpactVfxFired && phaseElapsed >= sp.impactFeedbackTime)
+                {
+                    plungeImpactVfxFired = true;
+                    PlayAnchoredFeedback(sp.impactFeedback, AttackVfxAnchor.Feet, sp.impactOffset);
+                }
+
+                phaseTimer -= dt;
+                if (phaseTimer <= 0f)
+                {
+                    CloseHitWindowsForPhase(AbilityState.Execute);
+                    EnterStepPlungeRecover(step);
+                }
+                break;
+
+            case PlungeStage.Recover:
+                controller.GravityOn = true;
+                controller.Velocity.x = 0f;
+                phaseTimer -= dt;
+                if (phaseTimer <= 0f)
+                {
+                    lastGroundStepIndex = -1;
+                    FinishAttack(true);
+                }
+                break;
+        }
+    }
+
+    private System.Action<EnemyHealth, Vector2> ResolveEnemyDragCallback()
+    {
+        WeaponAttackStepSpec step = GetCurrentStep();
+        if (step == null) return null;
+        // 회전 공격이 아니라 실제 급강하 낙하 타격(PlungeStage.Fall)에 맞은 적만 Y축으로 동반 하강시킨다.
+        if (step.stepPlunge.Enabled && step.stepPlunge.dragEnemies && inStepPlunge && plungeStage == PlungeStage.Fall)
+            return HandlePlungeDragHit;
+        // 3타 전방 투척 구간에 맞은 적을 회전 위치까지 전방으로만 밀어낸다(몹 모으기 없음).
+        if (!inStepPlunge && step.forwardPush.Enabled && phase == AbilityState.Execute)
+            return HandleForwardPushHit;
+        return null;
+    }
+
+    private void HandleForwardPushHit(EnemyHealth enemy, Vector2 hitPoint)
+    {
+        if (enemy == null) return;
+        WeaponAttackStepSpec step = GetCurrentStep();
+        if (step == null || !step.forwardPush.Enabled) return;
+        if (phase != AbilityState.Execute || phaseElapsed > step.forwardPush.captureEndTime) return;
+
+        EnemyController ec = enemy.GetComponentInParent<EnemyController>();
+        if (ec == null || !ec.CanBeForwardPushed) return;
+
+        PlayerController controller = host.Controller;
+        if (controller == null) return;
+        int facing = controller.Facing >= 0 ? 1 : -1;
+        // 플레이어 전방에 있는 적만 대상(등 뒤 적 제외)
+        float relX = (ec.transform.position.x - controller.transform.position.x) * facing;
+        if (relX < -0.35f) return;
+
+        float targetX = controller.transform.position.x + facing * step.forwardPush.targetForwardOffset;
+        // 이미 회전 위치 앞쪽에 있는 적은 절대 뒤로 당기지 않는다.
+        if ((targetX - ec.transform.position.x) * facing <= 0.12f) return;
+
+        float maxSpeed = step.forwardPush.maxSpeed > 1f ? step.forwardPush.maxSpeed : 38f;
+        if (!forwardPushedEnemies.Contains(ec))
+        {
+            if (ec.BeginForwardPush(targetX, facing, maxSpeed))
+                forwardPushedEnemies.Add(ec);
+        }
+        else
+        {
+            ec.UpdateForwardPushTargetX(targetX);
+        }
+    }
+
+    private void UpdateForwardPushedEnemies(PlayerController controller, in AttackForwardPushSpec fp)
+    {
+        if (controller == null) return;
+        int facing = controller.Facing >= 0 ? 1 : -1;
+        float targetX = controller.transform.position.x + facing * fp.targetForwardOffset;
+        for (int i = forwardPushedEnemies.Count - 1; i >= 0; i--)
+        {
+            EnemyController ec = forwardPushedEnemies[i];
+            if (ec == null || !ec.isActiveAndEnabled || !ec.IsForwardPushed)
+            {
+                forwardPushedEnemies.RemoveAt(i);
+                continue;
+            }
+            ec.UpdateForwardPushTargetX(targetX);
+        }
+    }
+
+    private void ReleaseForwardPushedEnemies()
+    {
+        for (int i = 0; i < forwardPushedEnemies.Count; i++)
+        {
+            EnemyController ec = forwardPushedEnemies[i];
+            if (ec != null) ec.EndForwardPush();
+        }
+        forwardPushedEnemies.Clear();
+    }
+
+    private void HandlePlungeDragHit(EnemyHealth enemy, Vector2 hitPoint)
+    {
+        if (enemy == null) return;
+        WeaponAttackStepSpec step = GetCurrentStep();
+        if (step == null || !step.stepPlunge.Enabled || !step.stepPlunge.dragEnemies) return;
+        EnemyController ec = enemy.GetComponentInParent<EnemyController>();
+        if (ec == null || !ec.CanBePlungeDragged) return;
+
+        PlayerController controller = host.Controller;
+        if (controller == null) return;
+        float targetY = ComputeDragTargetY(controller, step.stepPlunge.dragTargetOffset);
+        float maxSpeed = step.stepPlunge.dragMaxSpeed > 1f ? step.stepPlunge.dragMaxSpeed : 52f;
+        if (!draggedEnemies.Contains(ec))
+        {
+            if (ec.BeginPlungeDrag(targetY, maxSpeed))
+                draggedEnemies.Add(ec);
+        }
+        else
+        {
+            ec.UpdatePlungeDragTargetY(targetY);
+        }
+    }
+
+    private void UpdateDraggedEnemies(PlayerController controller, in AttackStepPlungeSpec sp)
+    {
+        if (controller == null) return;
+        float targetY = ComputeDragTargetY(controller, sp.dragTargetOffset);
+        for (int i = draggedEnemies.Count - 1; i >= 0; i--)
+        {
+            EnemyController ec = draggedEnemies[i];
+            if (ec == null || !ec.isActiveAndEnabled || !ec.IsPlungeDragged)
+            {
+                draggedEnemies.RemoveAt(i);
+                continue;
+            }
+            ec.UpdatePlungeDragTargetY(targetY);
+        }
+    }
+
+    private static float ComputeDragTargetY(PlayerController controller, Vector2 localOffset)
+    {
+        return controller.transform.position.y + localOffset.y;
+    }
+
+    private float ComputePlungeFallSteerX(PlayerController controller, float steerForward, float steerNeutral)
+    {
+        float dirSign = host.HorizontalMoveInput * controller.Facing;
+        return dirSign > 0.1f
+            ? controller.Facing * steerForward
+            : dirSign < -0.1f
+                ? 0f
+                : controller.Facing * steerNeutral;
+    }
+
+    private void ReleaseDraggedEnemies(bool applyLandingStagger)
+    {
+        for (int i = 0; i < draggedEnemies.Count; i++)
+        {
+            EnemyController ec = draggedEnemies[i];
+            if (ec != null) ec.EndPlungeDrag(applyLandingStagger);
+        }
+        draggedEnemies.Clear();
     }
 
     // ==================== 단계 돌진(지나가며 베기) ====================
@@ -755,6 +1115,7 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         box.gameObject.SetActive(true);
         box.Initialize(controller, info);
         box.SetHitFeedback(spec.hitFeedback, (owner, hitPoint) => host.NotifyHitEnemy(weapon, owner, hitPoint, rewardScale));
+        box.SetEnemyHitTargetCallback(ResolveEnemyDragCallback());
         box.EnableHitbox();
     }
 
@@ -813,10 +1174,13 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
 
     private void FinishAttack(bool recoverEndsAtIdle)
     {
+        ReleaseDraggedEnemies(applyLandingStagger: false);
+        ReleaseForwardPushedEnemies();
         EndDash(stopRoutine: true);
         ClearDashPath();
         rig?.DisableAllHitboxes();
         isActive = false;
+        inStepPlunge = false;
         phase = AbilityState.None;
         activeKind = WeaponCommandKind.None;
         plungeStage = PlungeStage.None;

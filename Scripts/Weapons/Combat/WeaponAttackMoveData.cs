@@ -95,6 +95,59 @@ public struct AttackExplosionSpec
 }
 
 /// <summary>
+/// 공중 마지막 타수 등 단일 콤보 단계의 Execute 종료 직후 자동으로 이어지는 급강하 내려찍기 사양.
+/// Execute(예: 고속 2회전) → Fall(고속 하강 루프 + 비쉴드 적 동반 하강) → Impact(바닥 착탄) → Recover를 하나의 공격으로 잇는다.
+/// </summary>
+[Serializable]
+public struct AttackStepPlungeSpec
+{
+    public bool enabled;
+    [Tooltip("급강하 Fall(루프) + Recover를 담은 AnimationSetSO.")]
+    public AnimationSetSO diveAnimationSet;
+    [Tooltip("바닥 착탄 Impact + Recover를 담은 AnimationSetSO.")]
+    public AnimationSetSO impactAnimationSet;
+
+    [Header("Spiral Early Dive (Execute 후반부 조기 하강)")]
+    [Tooltip("Execute 구간에서 조기 하강 가속을 시작할 시각(초). 0 이하이거나 earlyDiveGravity >= 0이면 사용하지 않는다.")]
+    public float earlyDiveStartTime;
+    [Tooltip("Execute 후반부 조기 하강 중력(음수, 칸/초²).")]
+    public float earlyDiveGravity;
+    [Tooltip("Execute 후반부 조기 하강 최대 속도(음수, 칸/초).")]
+    public float earlyDiveMaxSpeed;
+    [Tooltip("Execute 중 이 시각 이후 적중된 비쉴드 적을 동반 하강 대상에 선포착한다.")]
+    public float captureStartTime;
+
+    [Header("Fall & Impact Timing")]
+    public float fallSpeed;
+    public float steerForward;
+    public float steerNeutral;
+    public float maxFallDuration;
+    public float impactTime;
+    public float recoverTime;
+
+    [Header("Enemy Drag-Down")]
+    [Tooltip("켜면 급강하에 맞은 비쉴드 적을 무기와 함께 바닥까지 끌고 내려온다.")]
+    public bool dragEnemies;
+    [Tooltip("끌려오는 적이 추종할 플레이어 기준 목표 오프셋(facing 적용).")]
+    public Vector2 dragTargetOffset;
+    [Tooltip("끌려오는 적의 최대 추종 속도(칸/초).")]
+    public float dragMaxSpeed;
+
+    [Header("Feedbacks & Hitboxes")]
+    public FeedbackDataSO fallStartFeedback;
+    public FeedbackDataSO fallTrailFeedback;
+    public float trailInterval;
+    public Vector2 fallTrailOffset;
+    public FeedbackDataSO impactFeedback;
+    public float impactFeedbackTime;
+    public Vector2 impactOffset;
+    public AttackHitWindow fallHit;
+    public AttackHitWindow impactHit;
+
+    public bool Enabled => enabled && diveAnimationSet != null && impactAnimationSet != null;
+}
+
+/// <summary>
 /// 공격 단계의 판정(MeleeHitbox) 활성 창과 피해·적중 피드백·다단 히트 주기 설정.
 /// </summary>
 [Serializable]
@@ -127,6 +180,26 @@ public struct AttackTimedFeedback
     public FeedbackDataSO feedback;
     public AttackVfxAnchor anchor;
     public Vector2 localOffset;
+}
+
+/// <summary>
+/// 투척 회전(예: 해머 지상 3타) 등 전방으로 날아가는 구간에서 맞은 비쉴드 적을 회전 중심 위치까지 전방으로만 밀어주는 사양.
+/// 이미 목표 앞쪽에 있는 적은 절대 뒤로 당기지 않으며(몹 모으기 없음), 이동은 RaycastMotor2D 경로만 사용한다.
+/// </summary>
+[Serializable]
+public struct AttackForwardPushSpec
+{
+    public bool enabled;
+    [Tooltip("Execute 시작 후 전방 밀기 포착이 유효한 시간 창(예: 해머 전방 투척 구간 0.095초).")]
+    public float captureEndTime;
+    [Tooltip("밀기가 유지되는 최대 시간(예: 0.145초).")]
+    public float pushDuration;
+    [Tooltip("플레이어 기준 전방 목표 X 오프셋(회전 중심 근방). 이미 이보다 앞에 있는 적은 당기지 않는다.")]
+    public float targetForwardOffset;
+    [Tooltip("최대 전방 밀기 속도(칸/초).")]
+    public float maxSpeed;
+
+    public bool Enabled => enabled && captureEndTime > 0f && targetForwardOffset > 0f;
 }
 
 /// <summary>
@@ -169,6 +242,14 @@ public class WeaponAttackStepSpec
     [Header("Explosion Arcs")]
     [Tooltip("켜면 Execute 시작 시 전방 지정 오프셋에 360도 곡선 초승달 검격 파열(PlayerSwordComboRig)을 전개한다.")]
     public AttackExplosionSpec explosion;
+
+    [Header("Integrated Follow-Up Plunge")]
+    [Tooltip("켜면 Execute 직후 바닥까지 급강하 내려찍기(비쉴드 적 동반 하강 포함)로 바로 이어진다.")]
+    public AttackStepPlungeSpec stepPlunge;
+
+    [Header("Forward Throw Push")]
+    [Tooltip("켜면 Execute 초반 전방 투척 구간에 맞은 비쉴드 적을 회전 위치까지 전방으로만 밀어낸다(역방향 당김·몹 모으기 없음).")]
+    public AttackForwardPushSpec forwardPush;
 
     [Header("Presentation Flags")]
     [Tooltip("2.5D 수평 스윙처럼 해머가 본체 뒤로 넘어갈 때 정렬 순서를 전환할지.")]
