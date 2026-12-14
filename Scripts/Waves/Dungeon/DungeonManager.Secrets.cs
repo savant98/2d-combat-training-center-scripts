@@ -228,7 +228,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
 
         if (secretBarrier == null && asset.exitBarrier != null)
         {
-            secretBarrier = Instantiate(asset.exitBarrier, origin + (Vector3)secret.ChamberFace, Quaternion.identity, transform);
+            secretBarrier = Instantiate(asset.exitBarrier, origin + (Vector3)secret.ArenaEntrance, Quaternion.identity, transform);
             secretBarrier.SetActiveBarrier(false);
         }
 
@@ -246,11 +246,12 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
 
     private void StartSecretAmbush(DungeonSecretRoom secret)
     {
-        if (secret == null || secret.Solved || secretAmbushActive || insideSecret != secret || WaveHalted()) return;
+        if (secret == null || secret.Solved || secretAmbushActive || insideSecret != secret || WaveHalted() || courseReturn.IsRunning) return;
         if (secret.EncounterOrder < 0) secret.EncounterOrder = nextSecretEncounterOrder++;
         int order = Mathf.Clamp(secret.EncounterOrder, 0, CombatSecretEventSO.RoomCount - 1);
 
         secretAmbushActive = true;
+        courseStage?.HaltHazards(PlayerPoint());
         secret.AmbushActive = true;
         secretAmbushOrder = order;
         secretAmbushStage = 0;
@@ -412,9 +413,11 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         WaveSpawnInfo[] result = Array.Empty<WaveSpawnInfo>();
         try
         {
-            var input = DungeonRoomSpawnInput.Build(secret.Chamber, null, null, feet, rules.firstWaveClearance, out int empty);
-            // 비밀방 출입구 앞(왼쪽 벽 4×4)과 중앙 잠금 단말기(3×3)를 생성 제외 구역으로 지정
-            input.exclusions.Add(new Rect(secret.ChamberFace.x, secret.ChamberFace.y, DungeonRoomSpawnInput.DoorFrontWidth, DungeonDoor.Height + 1f));
+            // 코스의 빈 칸과 발판은 전투 인원 산정과 생성 후보에서 모두 뺀다.
+            var input = DungeonRoomSpawnInput.Build(secret.Chamber, null, null, feet, rules.firstWaveClearance, out _);
+            input.interior = DungeonRoomSpawnInput.InteriorCells(secret.Arena);
+            int empty = DungeonRoomSpawnInput.EmptyCells(secret.Chamber, input.interior, input.solidProps);
+            input.exclusions.Add(new Rect(secret.Arena.xMin, secret.Arena.yMin, DungeonRoomSpawnInput.DoorFrontWidth, DungeonDoor.Height + 1f));
             input.exclusions.Add(new Rect(secret.TerminalPosition.x - 1.8f, secret.TerminalPosition.y, 3.6f, 3.2f));
             map = DungeonSpawnPointMap.Build(input);
             var request = new DungeonEncounterRequest
@@ -486,7 +489,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         var asset = SecretEvent;
         if (asset == null || secret?.Chamber == null) return;
 
-        Rect room = secret.Chamber.interior;
+        Rect room = secret.Arena;
         float floorY = room.yMin;
         float leftX = room.xMin + 3.2f;
         float rightX = room.xMax - 3.2f;
@@ -581,6 +584,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         secretAliveBuffer.Clear();
         secret.AmbushActive = false;
         secret.Solved = true;
+        MoveSecretExitToArena(secret);
 
         secretBarrier?.SetActiveBarrier(false);
         secretTerminal?.SetLockState(CombatSecretTerminal.LockState.Unlocked);
@@ -633,7 +637,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         var player = GameManager.Instance?.Player;
         if (player == null) return;
 
-        Rect room = secret.Chamber.interior;
+        Rect room = secret.Arena;
         float playerLocalX = player.transform.position.x - Origin().x;
         float targetX = playerLocalX < room.center.x ? room.xMax - 4.4f : room.xMin + 4.4f;
         for (int i = 0; i < items.Length; i++)
@@ -694,8 +698,10 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         var player = GameManager.Instance?.Player;
         if (player == null || !player.isActiveAndEnabled || player.Health == null || player.Health.IsDead
             || player.Motor == null || player.Motor.IsConfined || WaveHalted()) return returning;
+        if (returning && TickSecretCourse(secret, player)) return true;
         var body = BodyCenter(player) - (Vector2)Origin();
-        Vector2 face = returning ? secret.ChamberFace : secret.HostFace;
+        // 일방 낙하가 있는 코스도 전투 후 아레나 왼쪽 문으로 바로 나갈 수 있다.
+        Vector2 face = returning ? (secret.Solved ? secret.ArenaEntrance : secret.ChamberFace) : secret.HostFace;
         int direction = returning ? secret.ChamberDirection : secret.Direction;
         float depth = (body.x - face.x) * direction;
         if (depth >= .55f && depth < 2.1f && body.y >= face.y && body.y < face.y + DungeonDoor.Height)
@@ -718,6 +724,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         {
             if (returning)
             {
+                LeaveSecretCourse();
                 insideSecret = null;
                 terrain?.ShowRoom(secret.OpenCells, secret.ToHost);
                 ActiveStage.ReapplyBackdrop();
@@ -725,12 +732,13 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
             else
             {
                 insideSecret = secret;
-                terrain?.ShowRoom(secret.OpenCells, secret.ToChamber);
+                terrain?.ShowRoom(secret.OpenCells, secret.EntryPoint);
                 ActiveStage.ApplySecretBackdrop(secret.Chamber);
                 PlaceSecretRoomFixtures(secret);
+                EnterSecretCourse(secret, player);
                 if (!secret.Visited) RevealSecret(secret);
             }
-            Teleport(player, (Vector2)Origin() + (returning ? secret.ToHost : secret.ToChamber));
+            Teleport(player, (Vector2)Origin() + (returning ? secret.ToHost : secret.EntryPoint));
             SoundManager.Instance?.SetBGMEnclosure(!returning);
             Raise(HostilesChanged, HostilesRemaining, HostilesTotal);
             NotifyMapChanged();
@@ -786,6 +794,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
 
     private void LeaveSecretStage()
     {
+        LeaveSecretCourse();
         AbortSecretAmbush();
         if (secretWall != null) secretWall.Broken -= OpenSecretWall;
         secretWall = null;

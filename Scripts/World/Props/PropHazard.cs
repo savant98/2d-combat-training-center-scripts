@@ -149,19 +149,31 @@ public sealed class PropHazard : MonoBehaviour, IDungeonPropPart, IDungeonPropSe
         haltedPose = false;
     }
 
+    internal System.Action CaptureCoursePhase(bool initial)
+    {
+        float time = initial ? activeOffset : clock;
+        return () => SetCycle(time, true);
+    }
+
     private void Begin()
     {
         running = true;
         haltedPose = false;
         PlayerHits = 0;
         trapDamage.Cancel();
-        clock = activeOffset;
+        SetCycle(activeOffset, false);
+    }
+
+    private void SetCycle(float time, bool restoring)
+    {
+        clock = time;
         nextCheck = 0f;
-        StopParticles(false);
+        StopParticles(restoring);
         danger?.Restore();
         phase = PhaseAt(clock);
         louverOpen = phase == Phase.Idle ? 0f : 1f;
         ApplyLouvers();
+        if (restoring && phase == Phase.Warning) PlayParticles(warningParticles);
         if (phase == Phase.Venting) { PlayParticles(steamParticles); PlayParticles(overheatParticles); }
         UpdateGlow();
     }

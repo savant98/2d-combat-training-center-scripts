@@ -131,6 +131,8 @@ public sealed class TrainingRoomHost : MonoBehaviour, ILoadingSource
                 foreach (var room in floor.rooms)
                 {
                     var items = new List<WaveSpawnInfo>(room.props);
+                    // 비밀 통로에 들어가도 원래 방은 남는다. 두 곳에 함께 쓰일 장치와 폭별 분쇄기 몸체를 준비한다.
+                    if (room.secret?.Chamber != null) items.AddRange(room.secret.Chamber.props);
                     items.AddRange(room.encounter);
                     foreach (var door in room.doors) if (door != null && door.Connected && door.prefab != null) items.Add(new WaveSpawnInfo { prefab = door.prefab, isRequiredToClear = false });
                     // 4차: 시작 방 출구 문(목표가 시작 방 출구 방식일 때)도 함께 준비한다.

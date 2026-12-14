@@ -260,6 +260,12 @@ public sealed class PropRockfall : MonoBehaviour, IDungeonPropPart, IDungeonProp
         Cache();
         if (motor == null) motor = GetComponent<RaycastMotor2D>();
         live = true;
+        ResetToArmed();
+    }
+
+    // 풀 대여와 파괴 이벤트 구독은 그대로 두고 비밀방에서 저장 시점 이후의 낙석만 다시 매단다.
+    internal void ResetToArmed()
+    {
         halt.Reset();
         trapDamage.Cancel();
         EndShake();

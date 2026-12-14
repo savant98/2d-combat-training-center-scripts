@@ -28,7 +28,10 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
     private Vector2 listScroll, detailScroll;
     private DungeonRoomTemplateSO renameTarget;
     private string renameText = "";
+    [SerializeField] private string listTheme = "Combat";
+    private string[] themeNames;
     private List<Row> rows;
+    private readonly Dictionary<WaveDataSO, int> usageSources = new();
     private Dictionary<DungeonRoomTemplateSO, List<string>> usage;
     private string lastNotice;
     private double lastNoticeTime;
@@ -40,6 +43,8 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         public string Path, Theme;
         public int Errors = -1, Warnings = -1, Dirty = -1;
         public string Size = "";
+        public bool Visible, Selected;
+        public GUIContent Label;
     }
 
     [MenuItem("Tools/Training/던전 템플릿 편집기")]
@@ -58,7 +63,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
     public string TemplateRoot
     {
         get => templateRoot;
-        set { templateRoot = string.IsNullOrWhiteSpace(value) ? DungeonTemplateValidation.TemplatesRoot : value.Replace('\\', '/').TrimEnd('/'); rows = null; usage = null; Repaint(); }
+        set { templateRoot = string.IsNullOrWhiteSpace(value) ? DungeonTemplateValidation.TemplatesRoot : value.Replace('\\', '/').TrimEnd('/'); ResetList(); Repaint(); }
     }
     /// <summary>지형 잠금(기본 켬). 켜져 있으면 맵 층 지형을 칠하지 않는다.</summary>
     public bool TerrainLock { get => terrainLock; set { terrainLock = value; Repaint(); } }
@@ -66,7 +71,52 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
     private bool MapLayer => EditWaveIndex == 0;
     private string Theme => Template != null ? DungeonTemplateValidation.OptionsFor(Template).Theme : null;
 
-    private void OnFocus() { rows = null; usage = null; }
+    private void ResetList()
+    {
+        rows = null;
+        themeNames = null;
+        usage = null;
+        usageSources.Clear();
+    }
+
+    protected new void OnProjectChange()
+    {
+        base.OnProjectChange();
+        ResetList();
+        TemplateRevalidate();
+    }
+
+    private void OnFocus()
+    {
+        // 단순 포커스 복귀에서는 이미 읽은 목록과 검사 결과를 재사용한다.
+        if (usageSources.Any(p => p.Key == null || EditorUtility.GetDirtyCount(p.Key) != p.Value))
+            ResetList();
+    }
+
+    private void SetListTheme(string theme)
+    {
+        if (listTheme == theme) return;
+        listTheme = theme;
+        listScroll = Vector2.zero;
+        rows = null;
+        Repaint();
+    }
+
+    private string ThemeForPath(string path)
+    {
+        string prefix = templateRoot + "/";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal)) return "";
+        int slash = path.IndexOf('/', prefix.Length);
+        return slash < 0 ? "" : path.Substring(prefix.Length, slash - prefix.Length);
+    }
+
+    private string CreationFolder()
+    {
+        string path = Template != null ? AssetDatabase.GetAssetPath(Template) : "";
+        if (path.StartsWith(templateRoot + "/", StringComparison.Ordinal) && (listTheme == "" || ThemeForPath(path) == listTheme))
+            return path.Substring(0, path.LastIndexOf('/'));
+        return templateRoot + "/" + (listTheme == "" ? "Combat" : listTheme);
+    }
 
     // ───────────────────────────── 훅 ─────────────────────────────
     protected override bool ForceInitialTerrain => MapLayer;
@@ -115,7 +165,12 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
     protected override void OnDataSelected()
     {
         EditTime = 0f;
-        if (Template != null) TerrainSessionOn = false;
+        if (Template == null) return;
+        TerrainSessionOn = false;
+        // Inspector나 Wave 편집기에서 다른 던전의 원본을 직접 연 경우 해당 폴더를 따른다.
+        string path = AssetDatabase.GetAssetPath(Template);
+        if (listTheme != "" && path.StartsWith(templateRoot + "/", StringComparison.Ordinal))
+            SetListTheme(ThemeForPath(path));
     }
     // 모든 층의 시작 좌표를 맵 층과 같게 둔다(빌더 규약 — 실행은 맵 층 시작 좌표를 입장 기준점으로 쓴다).
     private void SyncStartToAllLayers()
@@ -216,7 +271,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         if (e.type == EventType.MouseDrag && GUIUtility.hotControl == id) { listHeight = Mathf.Clamp(listHeight + e.delta.y, 120f, position.height * .6f); e.Use(); Repaint(); }
         if (e.type == EventType.MouseUp && GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; e.Use(); }
     }
-    /// <summary>템플릿 목록(테마 폴더 → 이름순). 검사 결과 수는 화면을 그릴 때마다 한 개씩 채운다(처음 열 때 멈추지 않게).</summary>
+    /// <summary>템플릿 목록(테마 폴더 → 이름순). 화면에 보이는 행부터 한 번에 하나씩 검사한다.</summary>
     private void DrawTemplateList(float height)
     {
         EnsureRows();
@@ -225,18 +280,24 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         GUILayout.Label(new GUIContent($"템플릿 목록 · {rows.Count}종", $"{templateRoot}/<테마>/ 아래 DungeonRoomTemplateSO. 원본은 이 에셋입니다(사양 JSON은 보관본)."), EditorStyles.boldLabel);
         using (new EditorGUILayout.HorizontalScope())
         {
-            listSearch = EditorGUILayout.TextField(listSearch, EditorStyles.toolbarSearchField);
-            if (GUILayout.Button(new GUIContent("↻", "목록·검사 결과·사용처를 다시 읽습니다."), EditorStyles.miniButton, GUILayout.Width(22))) { rows = null; usage = null; TemplateRevalidate(); GUIUtility.ExitGUI(); }
+            int index = Array.IndexOf(themeNames, listTheme);
+            int next = EditorGUILayout.Popup(Mathf.Max(0, index), themeNames, GUILayout.Width(85));
+            if (next != Mathf.Max(0, index))
+            {
+                SetListTheme(next == 0 ? "" : themeNames[next]);
+                GUIUtility.ExitGUI();
+            }
+            string query = EditorGUILayout.TextField(listSearch, EditorStyles.toolbarSearchField);
+            if (listSearch != query) { listSearch = query; listScroll = Vector2.zero; }
+            if (GUILayout.Button(new GUIContent("↻", "목록·검사 결과·사용처를 다시 읽습니다."), EditorStyles.miniButton, GUILayout.Width(22))) { ResetList(); TemplateRevalidate(); GUIUtility.ExitGUI(); }
         }
         using (new EditorGUILayout.HorizontalScope())
         {
             if (GUILayout.Button(new GUIContent("새 템플릿", "지금 테마 폴더(없으면 Combat)에 결투장 기준 새 템플릿을 만듭니다."), EditorStyles.miniButton))
             {
                 ApplySerialized();
-                string folder = Template != null ? System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(Template))?.Replace('\\', '/') : null;
-                if (string.IsNullOrEmpty(folder) || !folder.StartsWith(templateRoot, StringComparison.Ordinal)) folder = templateRoot + "/Combat";
-                var created = DungeonTemplateAuthoring.CreateInFolder(folder);
-                rows = null; usage = null;
+                var created = DungeonTemplateAuthoring.CreateInFolder(CreationFolder());
+                ResetList();
                 if (created != null) Select(created);
                 GUIUtility.ExitGUI();
             }
@@ -247,7 +308,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
                     ApplySerialized();
                     AssetDatabase.SaveAssetIfDirty(Template);
                     var copy = DungeonTemplateAuthoring.Duplicate(Template);
-                    rows = null; usage = null;
+                    ResetList();
                     if (copy != null) Select(copy);
                     GUIUtility.ExitGUI();
                 }
@@ -267,7 +328,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
                         AssetDatabase.SaveAssetIfDirty(renameTarget);
                         string error = DungeonTemplateAuthoring.Rename(renameTarget, renameText);
                         if (error != null) Notify("이름을 바꾸지 못했습니다: " + error);
-                        renameTarget = null; rows = null; usage = null;
+                        renameTarget = null; ResetList();
                         GUIUtility.ExitGUI();
                     }
                     if (GUILayout.Button("취소", EditorStyles.miniButton)) renameTarget = null;
@@ -278,26 +339,42 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         foreach (var row in rows)
         {
             if (row.Template == null) continue;
-            if (!Matches(row)) continue;
+            if (!Matches(row)) { row.Visible = false; continue; }
             if (row.Theme != theme)
             {
                 theme = row.Theme;
                 GUILayout.Label(string.IsNullOrEmpty(theme) ? "(테마 폴더 없음)" : $"테마 · {theme}", EditorStyles.miniBoldLabel);
             }
             bool current = row.Template == Template;
-            string counts = row.Errors < 0 ? "검사 중…" : row.Errors > 0 ? $"<color=#ff6b5e>오류 {row.Errors}</color> · 경고 {row.Warnings}" : row.Warnings > 0 ? $"<color=#ffc15e>경고 {row.Warnings}</color>" : "<color=#7be38f>통과</color>";
-            int used = usage != null && usage.TryGetValue(row.Template, out var users) ? users.Count : 0;
-            string tooltip = $"{row.Path}\n{DungeonTemplateMeta.Summary(row.Template)}" + (string.IsNullOrWhiteSpace(row.Template.concept) ? "" : "\n컨셉: " + row.Template.concept.Trim())
-                + (used > 0 ? "\n사용처: " + string.Join(", ", usage[row.Template]) : "\n사용처 없음(던전 WaveData의 방 템플릿 후보에 없음)");
-            string text = $"{(current ? "▶ " : "")}{row.Template.name}\n{DungeonShapes.DisplayName(row.Template.shape)} · {row.Size} · {DungeonTemplateMeta.TagsName(row.Template.tags)} · {counts} · 사용 {used}";
-            if (GUILayout.Button(new GUIContent(text, tooltip), current ? rowSelectedStyle : rowStyle) && !current)
+            if (row.Label == null || row.Selected != current)
+            {
+                row.Selected = current;
+                row.Label = RowLabel(row, current);
+            }
+            if (GUILayout.Button(row.Label, current ? rowSelectedStyle : rowStyle) && !current)
             {
                 ApplySerialized();
                 Select(row.Template);
                 GUIUtility.ExitGUI();
             }
+            if (Event.current.type == EventType.Repaint)
+            {
+                var rect = GUILayoutUtility.GetLastRect();
+                bool visible = rect.yMax > listScroll.y && rect.yMin < listScroll.y + height;
+                if (visible && !row.Visible && row.Dirty != EditorUtility.GetDirtyCount(row.Template)) Repaint();
+                row.Visible = visible;
+            }
         }
         EditorGUILayout.EndScrollView();
+    }
+    private GUIContent RowLabel(Row row, bool current)
+    {
+        string counts = row.Errors < 0 ? "검사 대기" : row.Errors > 0 ? $"<color=#ff6b5e>오류 {row.Errors}</color> · 경고 {row.Warnings}" : row.Warnings > 0 ? $"<color=#ffc15e>경고 {row.Warnings}</color>" : "<color=#7be38f>통과</color>";
+        int used = usage != null && usage.TryGetValue(row.Template, out var users) ? users.Count : 0;
+        string tooltip = $"{row.Path}\n{DungeonTemplateMeta.Summary(row.Template)}" + (string.IsNullOrWhiteSpace(row.Template.concept) ? "" : "\n컨셉: " + row.Template.concept.Trim())
+            + (used > 0 ? "\n사용처: " + string.Join(", ", usage[row.Template]) : "\n사용처 없음(던전 WaveData의 방 템플릿 후보에 없음)");
+        string text = $"{(current ? "▶ " : "")}{row.Template.name}\n{DungeonShapes.DisplayName(row.Template.shape)} · {row.Size} · {DungeonTemplateMeta.TagsName(row.Template.tags)} · {counts} · 사용 {used}";
+        return new GUIContent(text, tooltip);
     }
     private bool Matches(Row row)
     {
@@ -326,16 +403,21 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
     {
         if (rows == null)
         {
+            if (themeNames == null)
+            {
+                var folders = AssetDatabase.IsValidFolder(templateRoot) ? AssetDatabase.GetSubFolders(templateRoot) : Array.Empty<string>();
+                themeNames = new[] { "전체" }.Concat(folders.Select(f => f.Substring(templateRoot.Length + 1)).OrderBy(f => f, StringComparer.Ordinal)).ToArray();
+                if (!themeNames.Contains(listTheme)) listTheme = "";
+            }
+            string folder = listTheme == "" ? templateRoot : templateRoot + "/" + listTheme;
             rows = new List<Row>();
-            if (AssetDatabase.IsValidFolder(templateRoot))
-                foreach (string guid in AssetDatabase.FindAssets("t:DungeonRoomTemplateSO", new[] { templateRoot }))
+            if (AssetDatabase.IsValidFolder(folder))
+                foreach (string guid in AssetDatabase.FindAssets("t:DungeonRoomTemplateSO", new[] { folder }))
                 {
                     string path = AssetDatabase.GUIDToAssetPath(guid);
                     var template = AssetDatabase.LoadAssetAtPath<DungeonRoomTemplateSO>(path);
                     if (template == null) continue;
-                    string rest = path.Length > templateRoot.Length + 1 ? path.Substring(templateRoot.Length + 1) : path;
-                    int slash = rest.IndexOf('/');
-                    rows.Add(new Row { Template = template, Path = path, Theme = slash > 0 ? rest.Substring(0, slash) : "" });
+                    rows.Add(new Row { Template = template, Path = path, Theme = ThemeForPath(path) });
                 }
             rows.Sort((a, b) => a.Theme != b.Theme ? string.CompareOrdinal(a.Theme, b.Theme) : string.CompareOrdinal(a.Template.name, b.Template.name));
             EnsureUsage();
@@ -343,7 +425,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         // 검사 수는 한 번에 하나씩 채운다(Layout 이벤트에서만 — 다시 그리기를 부른다).
         if (Event.current != null && Event.current.type == EventType.Layout)
         {
-            var pending = rows.FirstOrDefault(r => r.Template != null && r.Dirty != EditorUtility.GetDirtyCount(r.Template));
+            var pending = rows.FirstOrDefault(r => r.Visible && r.Template != null && Matches(r) && r.Dirty != EditorUtility.GetDirtyCount(r.Template));
             if (pending != null) { Measure(pending); Repaint(); }
         }
     }
@@ -353,6 +435,7 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         var issues = TemplateIssues(row.Template);
         row.Errors = issues.Count(i => i.Error);
         row.Warnings = issues.Count - row.Errors;
+        row.Label = null;
         row.Dirty = EditorUtility.GetDirtyCount(row.Template);
         row.Size = DungeonTemplateValidation.TryMeasure(row.Template, out _, out var interior) ? $"{interior.width}×{interior.height}" : "실내 ?";
     }
@@ -368,8 +451,13 @@ public sealed class DungeonTemplateEditorWindow : WaveEditorWindow
         usage = new Dictionary<DungeonRoomTemplateSO, List<string>>();
         foreach (string guid in AssetDatabase.FindAssets("t:WaveDataSO", new[] { "Assets/Data" }))
         {
-            var data = AssetDatabase.LoadAssetAtPath<WaveDataSO>(AssetDatabase.GUIDToAssetPath(guid));
-            if (data == null || data is DungeonRoomTemplateSO || data.waves == null) continue;
+            // 템플릿도 WaveDataSO이므로 원본을 불러오기 전에 제외한다.
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(DungeonRoomTemplateSO)) continue;
+            var data = AssetDatabase.LoadAssetAtPath<WaveDataSO>(path);
+            if (data == null || data is DungeonRoomTemplateSO) continue;
+            usageSources[data] = EditorUtility.GetDirtyCount(data);
+            if (data.waves == null) continue;
             for (int w = 0; w < data.waves.Length; w++)
             {
                 var settings = data.waves[w]?.dungeon;

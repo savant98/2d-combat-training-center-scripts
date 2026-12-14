@@ -70,7 +70,7 @@ public sealed class WaveRotatingSaw : WaveEnvironmentDevice, IDungeonRoomHazard
     private WaveDeviceParameter LengthParameter => new WaveDeviceParameter("length", "팔 길이",
         "가운데 축에서 톱날 중심까지의 칸 수입니다. 톱날 중심이 지나가는 빠르기는 길이와 관계없이 같습니다.", "칸", minArmLength, 6f, .5f, armLength, true);
     private WaveDeviceParameter SpinParameter => new WaveDeviceParameter("spin", "회전 속도",
-        "1이면 기본입니다. 2면 팔이 두 배 빠르게 돕니다. 길이와 관계없이 톱날 중심이 지나가는 빠르기에 곱합니다.", "배", .2f, 3f, .1f, rotationSpeed);
+        "1이면 기본입니다. 2면 팔이 두 배 빠르게 돕니다. 길이와 관계없이 톱날 중심이 지나가는 빠르기에 곱합니다.", "배", .2f, 3f, .05f, rotationSpeed);
     public const string StartAngleKey = "sawStartAngle";
     // 편집기 미리보기 그림은 바꾸지 않는다(ChangesShape = false). 차지하는 칸과 공격 범위(원)는 각도와 관계없다.
     private static WaveDeviceParameter StartAngleParameter => new WaveDeviceParameter(StartAngleKey, "시작 각도",
@@ -186,6 +186,17 @@ public sealed class WaveRotatingSaw : WaveEnvironmentDevice, IDungeonRoomHazard
         phaseIndices = indices.ToArray();
         phaseFactors = factors.ToArray();
         phaseRest = rests.ToArray();
+    }
+
+    // 톱날과 구동 기어를 같은 시각으로 되감아 복귀 직후에도 판정과 외형을 일치시킨다.
+    internal System.Action CaptureCoursePhase(bool initial)
+    {
+        float time = initial ? 0f : machine.MotionTime;
+        return () =>
+        {
+            machine.Seek(time);
+            PosePhase();
+        };
     }
 
     private void PosePhase()

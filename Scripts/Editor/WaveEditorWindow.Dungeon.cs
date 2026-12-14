@@ -64,7 +64,15 @@ public partial class WaveEditorWindow
         // 6차 T1(nav6): 잠긴 방 즉시 교전·재입장 순찰 무리 감지 공유.
         { "engageOnLock", "잠긴 방 즉시 교전" }, { "patrolShareDetection", "순찰 무리 감지 공유" },
     };
-    private static readonly string[] dungeonRoleLabels = { "일반 방", "보스 방" };
+    private static string DungeonRoleName(DungeonRoomRole role) => role switch
+    {
+        DungeonRoomRole.Normal => "일반 방",
+        DungeonRoomRole.Boss => "보스 방",
+        DungeonRoomRole.Secret => "비밀방",
+        _ => role.ToString(),
+    };
+    private static readonly GUIContent[] dungeonRoleLabels = Enum.GetValues(typeof(DungeonRoomRole))
+        .Cast<DungeonRoomRole>().Select(r => new GUIContent(DungeonRoleName(r))).ToArray();
 
     [SerializeField] private bool dungeonFoldout = true;
     [SerializeField] private int dungeonPreviewSeed = 1;
@@ -574,7 +582,7 @@ public partial class WaveEditorWindow
         if (!ok) return $"{template.name}: {error}";
         if (doors.Count == 0) { ok = false; return $"{template.name}: 출입구가 없습니다."; }
         int left = doors.Count(d => d.side == DungeonDoorSide.Left);
-        return $"{template.name} · {DungeonShapes.DisplayName(template.shape)} · {(template.role == DungeonRoomRole.Boss ? "보스" : "일반")}\n출입구 {doors.Count}개(왼쪽 {left} · 오른쪽 {doors.Count - left}) · 적 구성 {template.EncounterCount}개" + (template.allowAsStart ? " · 시작 방 가능" : "")
+        return $"{template.name} · {DungeonShapes.DisplayName(template.shape)} · {DungeonRoleName(template.role)}\n출입구 {doors.Count}개(왼쪽 {left} · 오른쪽 {doors.Count - left}) · 적 구성 {template.EncounterCount}개" + (template.allowAsStart ? " · 시작 방 가능" : "")
             + "\n" + DungeonTemplateMeta.Summary(template) + (string.IsNullOrWhiteSpace(template.concept) ? "" : "\n컨셉: " + template.concept.Trim());
     }
     private List<DungeonTemplateIssue> DungeonValidate(DungeonRoomTemplateSO template)
@@ -876,8 +884,10 @@ public partial class WaveEditorWindow
         int nextShape = EditorGUILayout.Popup(new GUIContent("모양", "미니맵·연결 그래프에서 쓰는 단위 칸 모양입니다. 실제 방 크기는 맵 층 지형의 외접 사각형을 단위 칸 수로 나눠 봅니다."), shapeIndex, shapes.Select(s => new GUIContent(DungeonShapes.DisplayName(s))).ToArray());
         if (nextShape != shapeIndex) shape.intValue = (int)shapes[nextShape];
         var role = serialized.FindProperty("role");
-        int roleIndex = EditorGUILayout.Popup(new GUIContent("역할", "보스 방은 던전 설정의 '보스 방 템플릿'으로만 씁니다."), Mathf.Clamp(role.enumValueIndex, 0, 1), dungeonRoleLabels.Select(l => new GUIContent(l)).ToArray());
-        if (roleIndex != role.enumValueIndex) role.enumValueIndex = roleIndex;
+        // 표시만 해도 비밀방이 보스 방으로 덮이지 않도록 사용자가 바꾼 경우에만 기록한다.
+        EditorGUI.BeginChangeCheck();
+        int roleIndex = EditorGUILayout.Popup(new GUIContent("역할", "비밀방은 비밀 통로에서만, 보스 방은 보스 방 템플릿으로만 씁니다."), role.enumValueIndex, dungeonRoleLabels);
+        if (EditorGUI.EndChangeCheck() && roleIndex >= 0) role.enumValueIndex = roleIndex;
         EditorGUILayout.PropertyField(serialized.FindProperty("allowAsStart"), new GUIContent("시작 방으로 쓸 수 있음", "던전의 시작 방(적 없음)으로 고를 수 있는지입니다. 시작 방은 관 통과 덮개 없이 바로 보이므로 배경이 시차(Parallax)인 방만 씁니다."));
         DungeonTemplateMetaGui(template);
         var note = serialized.FindProperty("designNote");

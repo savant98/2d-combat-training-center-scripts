@@ -276,6 +276,22 @@ public sealed class WavePistonTrap : WaveEnvironmentDevice, IDungeonRoomHazard
         haltSettled = true;
     }
 
+    // 단계를 다시 밟지 않고 저장한 위치로 복원한다. 타격 피드백과 쓸기 판정은 발생하지 않는다.
+    internal System.Action CaptureCoursePhase(bool initial)
+    {
+        var phase = initial ? Phase.Rest : CurrentPhase;
+        float time = initial ? 0f : phaseTime;
+        bool first = initial || firstRest;
+        return () =>
+        {
+            CurrentPhase = phase;
+            phaseTime = time;
+            firstRest = first;
+            Extension = Evaluate(phase, Progress());
+            ApplyExtension(Extension);
+        };
+    }
+
     private void Advance(float delta)
     {
         phaseTime += delta;

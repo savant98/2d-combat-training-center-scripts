@@ -22,6 +22,11 @@ public sealed class DungeonSecretRoom
     public Vector2 ChamberFace { get; private set; }
     public Vector2 ProjectionPosition { get; private set; }
     public Vector2 TerminalPosition { get; private set; }
+    // 비밀방의 전투 공간은 코스 길이와 관계없이 단말기 바닥을 기준으로 정한다.
+    public Rect Arena { get; private set; }
+    public Vector2 ArenaEntrance => Arena.min;
+    public Vector2 EntryPoint => Solved ? ArenaEntrance + new Vector2(2f, .755f) : ToChamber;
+    public bool RepairTaken { get; set; }
     public Vector2 GatePosition { get; private set; }
     public bool IsBossGateChamber { get; private set; }
     public Vector2 HostFace => new(Opening.wallFaceX, Opening.floorY);
@@ -155,6 +160,17 @@ public sealed class DungeonSecretRoom
         {
             node = new DungeonRoomNode { id = id, template = template, kind = DungeonRoomKind.Secret },
             cells = chamberCells,
+            // 관·단말기·중계 화면은 통로 연출에서 따로 관리한다. 원본 배치 좌표는 바꾸지 않는다.
+            props = objects.Where(item => item?.prefab != null && item != terminal && item != projection
+                    && !item.prefab.TryGetComponent<DungeonDoor>(out _))
+                .Select(item => new WaveSpawnInfo
+                {
+                    prefab = item.prefab,
+                    spawnPosition = item.spawnPosition + ChamberOffset,
+                    rotationSteps = item.rotationSteps,
+                    deviceSettings = item.deviceSettings,
+                    isRequiredToClear = false,
+                }).ToArray(),
             interior = new Rect(box.xMin + margin, box.yMin + margin + ChamberOffset.y,
                 box.width - margin * 2, box.height - margin * 2),
             backdrop = template.ResolvedBackdrop,
@@ -188,6 +204,7 @@ public sealed class DungeonSecretRoom
             ChamberFace = new Vector2(socket.wallFaceX, socket.floorY) + ChamberOffset,
             ProjectionPosition = projection.spawnPosition + ChamberOffset,
             TerminalPosition = terminalPos,
+            Arena = new Rect(terminalPos.x - 12f, terminalPos.y, 24f, 13f),
             OpenCells = candidate.room.cells.Where(c => !candidate.socket.carve.Contains(c.position)).Concat(chamberCells).ToArray(),
         };
         secret.MapDetail = new DungeonRoomDetail
