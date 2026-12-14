@@ -33,6 +33,8 @@ public class EnemyController : CharacterController2D
     };
     public EnemyHealth Health => enemyHealth;
     public AiBrain Brain => brain;
+    /// <summary>엘리트 속성(2026-12-14). 엘리트로 한 번이라도 등장한 개체에만 있다(일반 등장 때는 속성 None).</summary>
+    public EnemyEliteAffix Elite { get; internal set; }
     [SerializeField, Tooltip("TrainingDummy는 종류와 쉴드 상태에 관계없이 끕니다.")]
     private bool weaponKnockbackEnabled = true;
     public bool CanReceiveWeaponKnockback => weaponKnockbackEnabled && !(enemyHealth is TrainingDummyHealth);
@@ -75,9 +77,9 @@ public class EnemyController : CharacterController2D
     private float plungeDragMaxSpeed = 48f;
     private bool plungeDragTouchSuppressed;
     public bool IsPlungeDragged => plungeDragged;
-    /// <summary>쉴드가 없고 강제 이동이 허용된 생존 적만 공중 내려찍기 동반 하강 대상이 됩니다.</summary>
+    /// <summary>슈퍼아머(쉴드·엘리트)가 없고 강제 이동이 허용된 생존 적만 공중 내려찍기 동반 하강 대상이 됩니다.</summary>
     public bool CanBePlungeDragged => isActiveAndEnabled && CanReceiveWeaponKnockback && enemyHealth != null
-        && enemyHealth.currentHP > 0f && !enemyHealth.IsDamageBlocked && enemyHealth.enemyShieldSystem == null
+        && enemyHealth.currentHP > 0f && !enemyHealth.IsDamageBlocked && !enemyHealth.HasSuperArmor
         && (brain == null || !brain.isPaused);    private bool forwardPushed;
     private float forwardPushTargetX;
     private int forwardPushFacing = 1;
@@ -117,7 +119,7 @@ public class EnemyController : CharacterController2D
     {
         if (plungeDragged)
         {
-            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.enemyShieldSystem != null)
+            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.HasSuperArmor)
             {
                 EndPlungeDrag(false);
             }
@@ -135,7 +137,7 @@ public class EnemyController : CharacterController2D
         }
         if (forwardPushed)
         {
-            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.enemyShieldSystem != null)
+            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.HasSuperArmor)
             {
                 EndForwardPush();
             }
@@ -167,10 +169,20 @@ public class EnemyController : CharacterController2D
     public const float HitDuration = 0.32f;
     private static readonly int HitState = Animator.StringToHash("Base Layer.Hit");
     private static readonly int IdleState = Animator.StringToHash("Base Layer.Idle");
+    private static readonly int BreakState = Animator.StringToHash("Base Layer.Break");
+    // 엘리트 쉴드 속성 적의 브레이크 중 경직(2026-12-15). AI는 브레이크로 이미 멈춰 있어 경직 자세만 보이고, 끝나면 Break 자세로 돌아간다.
+    private float breakHitEndTime;
+    private Coroutine breakHitRoutine;
 
     internal void EnterHit()
     {
-        if (!isActiveAndEnabled || plungeDragged || forwardPushed || brain == null || brain.isPaused) return;
+        if (!isActiveAndEnabled || plungeDragged || forwardPushed || brain == null) return;
+        if (brain.isPaused)
+        {
+            // 등장 정지·기존 쉴드 적의 브레이크는 그대로 무시한다. 엘리트 쉴드 속성 적만 브레이크 중에도 경직 자세를 보인다.
+            if (enemyHealth != null && enemyHealth.IsBreakStaggerable) EnterBreakHit();
+            return;
+        }
         brain.EnterHit(HitDuration);
         // 행동 종료 후에도 남을 수 있는 순간이동 예약을 취소한다.
         if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
@@ -185,15 +197,43 @@ public class EnemyController : CharacterController2D
     {
         CanTouchDamageActive(true);
         // 다음 패턴이 Override를 다시 바인딩하기 전에 피격 자세를 풀어 둔다.
+        ReleaseAnimatorPose();
+    }
+
+    /// <summary>
+    /// 지금 자세를 Idle로 평가해 둔다(2026-12-15). 패턴 시작의 Override 다시 바인딩과 풀 재등장은 그 순간 자세를 Write Defaults 기본값으로 잡으므로,
+    /// 경직·브레이크처럼 Idle이 기록하지 않는 값을 바꾼 자세가 남은 채 바인딩되면 그 값을 기록하지 않는 이후 모든 상태에 남는다.
+    /// </summary>
+    internal void ReleaseAnimatorPose()
+    {
+        if (animator == null || !animator.isActiveAndEnabled) return;
         animator.Play(IdleState, 0, 0f);
         animator.Update(0f);
     }
 
+    private void EnterBreakHit()
+    {
+        // 브레이크 낙하와 브레이크 순간 넉백은 그대로 두고(Velocity 유지) 경직 자세만 보인다. 무기 넉백은 EnemyHealth가 이어서 준다.
+        if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
+        animator.Play(HitState, 0, 0f);
+        breakHitEndTime = Time.time + HitDuration;
+        breakHitRoutine ??= StartCoroutine(BreakHitRoutine());
+    }
+
+    private IEnumerator BreakHitRoutine()
+    {
+        while (Time.time < breakHitEndTime) yield return null;
+        breakHitRoutine = null;
+        // 브레이크가 끝났으면 HandleBreakEnd가 이미 Idle로 풀었다.
+        if (shieldSystem != null && shieldSystem.IsBreaking && animator.isActiveAndEnabled && animator.HasState(0, BreakState))
+            animator.Play(BreakState, 0, 0f);
+    }
+
     public void ApplyWeaponKnockback(WeaponBaseSO.DamageInfo info)
     {
-        // 쉴드 종류는 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다.
+        // 쉴드 종류와 엘리트(슈퍼아머)는 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다.
         // 쉴드 브레이크 순간의 기존 전용 외력은 HandleBreak에서 별도로 처리한다.
-        if (plungeDragged || forwardPushed || !CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.enemyShieldSystem != null ||
+        if (plungeDragged || forwardPushed || !CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.HasSuperArmor ||
             IgnoreExternalForces || !isActiveAndEnabled || info.knockbackFacing == 0 ||
             info.sourceWeapon == null)
             return;
@@ -231,6 +271,14 @@ public class EnemyController : CharacterController2D
     private void HandleBreakEnd()
     {
         // 브레이크 종료시 호출
+        // 브레이크 중 경직이 남아 있으면 끝낸다(2026-12-15).
+        if (breakHitRoutine != null)
+        {
+            StopCoroutine(breakHitRoutine);
+            breakHitRoutine = null;
+        }
+        // Break·경직 자세에서만 바뀐 값(공용 EnemyBreak의 몸 기울기 등)이 다음 패턴의 다시 바인딩 기본값으로 남지 않게 Idle을 먼저 평가한다(2026-12-15).
+        ReleaseAnimatorPose();
         // 떨어져 있던 비행 적은 그 자리에서 멈춘 채 다시 뜬다(이후 순찰이 원래 높이로 데려간다).
         if (breakFalling)
         {
@@ -289,7 +337,8 @@ public class EnemyController : CharacterController2D
     {
         if (!CanDealContactDamage || server == null || !float.IsFinite(dmg) || dmg <= 0f) return;
         damageInfo.damageType = DamageType.Normal;
-        damageInfo.damage = dmg;
+        // 엘리트 공격 배율(2026-12-14). 몸통·근접 접촉 피해는 모두 여기를 지난다.
+        damageInfo.damage = dmg * EnemyEliteAffix.DamageScaleOf(this);
         server.TakeContactDamage(this, damageInfo, transform.position);
     }
 
@@ -297,6 +346,8 @@ public class EnemyController : CharacterController2D
     {
         TargetOverride = null;
         ClearPlungeDragSilent();
+        // 비활성화로 멈춘 브레이크 중 경직 코루틴을 잊는다(2026-12-15).
+        breakHitRoutine = null;
     }
 
     public void RequestTouchDamage(PlayerHealth player, float dmg, bool isBodyContact = true)
@@ -313,7 +364,8 @@ public class EnemyController : CharacterController2D
     {
         if (!CanDealContactDamage || player == null || !float.IsFinite(dmg) || dmg <= 0f) return;
         damageInfo.damageType = DamageType.Normal;
-        damageInfo.damage = dmg;
+        // 엘리트 공격 배율(2026-12-14). 몸통·근접 접촉 피해는 모두 여기를 지난다.
+        damageInfo.damage = dmg * EnemyEliteAffix.DamageScaleOf(this);
         player.TakeDamage(damageInfo, transform.position);
     }
 

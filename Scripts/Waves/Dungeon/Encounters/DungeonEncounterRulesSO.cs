@@ -55,6 +55,11 @@ public class DungeonEncounterRulesSO : ScriptableObject
     [Header("Bulwark")]
     public DungeonBulwarkRule bulwark = new DungeonBulwarkRule();
 
+    [Header("엘리트(2026-12-15)")]
+    [Tooltip("난이도 단계별 엘리트 출현 비율·속성 가중치·속성 수·기본 쉴드 적 제외. 기본은 꺼짐(모든 단계 0%) — 전투 훈련 규칙만 켜져 있습니다. "
+        + "엘리트 수치(배율·속성 값)는 모든 적 공통이며 Tools/Enemy/엘리트 속성 설정에서 고칩니다.")]
+    public DungeonEliteRule elite = new DungeonEliteRule();
+
     [Header("재입장 순찰(R18)")]
     [Tooltip("순찰 구성의 적 수 배율(그 단계 수 × 값).")]
     [Range(0f, 1f)] public float patrolRatio = .5f;

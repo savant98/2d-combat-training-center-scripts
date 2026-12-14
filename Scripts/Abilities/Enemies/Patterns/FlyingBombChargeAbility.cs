@@ -159,6 +159,7 @@ public class FlyingBombChargeAbility : FlyingAbility
         Vector3 center=transform.position;damaged.Clear();
         controller.Motor.OverlapAttackCircle(center,ExplosionRadius,playerFilter,overlaps);
         var damage=new WeaponBaseSO.DamageInfo{damage=chargeData.explosionDamage,damageType=DamageType.Normal};
+        EnemyEliteAffix.ApplyDamageScale(controller,ref damage);
         foreach(var hit in overlaps)
         {
             var health=hit.GetComponentInParent<PlayerHealth>();

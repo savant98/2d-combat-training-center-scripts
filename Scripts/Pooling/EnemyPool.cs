@@ -13,6 +13,8 @@ public class EnemyPool : MonoBehaviour
 
     // 등장의 앞뒤 대기와 모델 공개가 끝났는지 UI가 읽기 전용으로 확인합니다.
     public bool IsSpawning(EnemyController enemy) => enemy != null && spawnRoutines.ContainsKey(enemy);
+    // 지금 나와 있는 적(읽기 전용). 엘리트 회복 장판이 범위 안의 적을 찾는다.
+    public IReadOnlyCollection<EnemyController> ActiveEnemies => activeEnemies;
 
     private void Awake()
     {
@@ -21,7 +23,10 @@ public class EnemyPool : MonoBehaviour
     public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss = false) => Spawn(prefab, pos, isBoss, false);
 
     // instant: 기본 등장 연출 없이 낸다(2026-12-01 연구소 서버 습격 - 해치 문 연출이 등장을 맡는다). 무적 해제는 한 프레임 뒤.
-    public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss, bool instant)
+    public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss, bool instant) => Spawn(prefab, pos, isBoss, instant, EliteAffixFlags.None);
+
+    // elite: 엘리트 속성(2026-12-14). 등장 초기화(OnSpawn의 체력·쉴드 재설정) 전에 정해 배율·쉴드가 처음부터 반영된다. None이면 지난 등장의 엘리트 상태를 지운다.
+    public EnemyController Spawn(EnemyController prefab, Vector3 pos, bool isBoss, bool instant, EliteAffixFlags elite)
     {
         // Enemy Spawn
         if (!pool.ContainsKey(prefab))
@@ -47,6 +52,7 @@ public class EnemyPool : MonoBehaviour
         enemy.Velocity = Vector2.zero;
         enemy.externalForce = Vector2.zero;
         enemy.transform.position = pos;
+        EnemyEliteAffix.Prepare(enemy, elite);
         spawnRoutines[enemy] = StartCoroutine(SpawnRoutine(enemy, instant)); // 커스텀 초기화 (HP 회복 등)
         return enemy;
     }
@@ -78,6 +84,8 @@ public class EnemyPool : MonoBehaviour
 
         // 생성 코루틴은 Pool 소유이므로 표적의 비활성화만으로 중단되지 않는다.
         CancelSpawn(enemy);
+        // 브레이크·경직 자세가 다음 등장의 Animator 기본값으로 남지 않게 끄기 전에 Idle로 풀어 둔다(2026-12-15).
+        enemy.ReleaseAnimatorPose();
         enemy.gameObject.SetActive(false);
         enemy.OnDespawn();
         pool[enemy.Poolkey].Enqueue(enemy);

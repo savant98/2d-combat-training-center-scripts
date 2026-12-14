@@ -38,6 +38,8 @@ public abstract class WorldEntityBase : MonoBehaviour
         this.owner = owner;
         this.ownerFaction = owner != null ? owner.Faction : Faction.Enemy;
         this.damageInfo = damageInfo;
+        // 엘리트 적이 낸 탄·판정은 공격 배율을 한 번만 곱한다(2026-12-14, 이미 곱한 피해를 하위 개체에 넘겨도 다시 곱하지 않는다).
+        EnemyEliteAffix.ApplyDamageScale(owner, ref this.damageInfo);
         if (owner != null && ownerFaction == Faction.Player)
         {
             this.damageInfo.knockbackOrigin = owner.transform.position;

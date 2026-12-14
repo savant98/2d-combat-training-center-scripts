@@ -11,6 +11,19 @@ public class EnemyShieldSystem : MonoBehaviour
     // 에셋에서는 설정을 그대로 읽고, 실행 중에는 한 번 등장한 동안 같은 정책을 유지한다.
     private bool? useShield;
     public bool UsesShield => useShield ?? (data != null && data.useShield);
+    // 엘리트 속성(2026-12-14): 쉴드 속성이면 꺼진 프리셋(체력 40%·재생 0)을 켜고, 엘리트는 용량에 체력 배율을 곱한다(다음 ResetShield부터).
+    private bool eliteShield;
+    private float eliteCapacityScale = 1f;
+    /// <summary>Prefab 데이터 기준 쉴드 사용 여부(엘리트 쉴드 속성은 빼고 본다).</summary>
+    public bool BaseUsesShield => data != null && data.useShield;
+    /// <summary>엘리트 쉴드 속성으로만 생긴 쉴드인지(Prefab 기본 쉴드 없음). 이 적은 브레이크 동안 일반 적처럼 경직·넉백을 받는다(2026-12-15).</summary>
+    public bool IsEliteGrantedShield => eliteShield && !BaseUsesShield && UsesShield;
+    public bool HasShieldData => data != null;
+    internal void SetElite(bool forceShield, float capacityScale)
+    {
+        eliteShield = forceShield;
+        eliteCapacityScale = Mathf.Max(.01f, capacityScale);
+    }
     public float CurrentShield { get; private set; }
     public bool IsSpawnLocked { get; set; }
 
@@ -94,9 +107,9 @@ public class EnemyShieldSystem : MonoBehaviour
 
     private void InitializeCapacity()
     {
-        useShield = data != null && data.useShield;
+        useShield = data != null && (data.useShield || eliteShield);
         enabled = UsesShield;
-        InitialMaximumShield = UsesShield ? Mathf.Max(1f, data.maxShield) : 0f;
+        InitialMaximumShield = UsesShield ? Mathf.Max(1f, data.maxShield * eliteCapacityScale) : 0f;
         SuccessfulBreakCount = 0;
         CurrentShield = MaximumShield;
         if (UsesShield && shieldMaterials == null && sprites != null)

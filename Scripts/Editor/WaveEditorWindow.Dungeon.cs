@@ -58,7 +58,7 @@ public partial class WaveEditorWindow
     {
         { "baseDensity", "기준 밀집도 D0 (빈 칸 100칸당)" }, { "multipliers", "단계 배율 (입문→특급)" }, { "minCounts", "단계 최소 수" }, { "maxCount", "방당 최대 수" }, { "areaExponent", "면적 지수 α (1 = 빈 칸 정비례)" }, { "referenceArea", "기준 면적 (빈 칸)" },
         { "thresholds", "단계 문턱 (첫 클리어 방 수)" }, { "threatMeasure", "난이도 측정 (방 클리어 · 운송 진행)" }, { "concurrentCaps", "동시 생존 상한" }, { "firstWaveRatio", "첫 파도 비율" }, { "waveInterval", "파도 간격 (초)" },
-        { "species", "적 종류" }, { "orientationBias", "방 방향 보정 배율" }, { "bulwark", "Bulwark 조건" },
+        { "species", "적 종류" }, { "orientationBias", "방 방향 보정 배율" }, { "bulwark", "Bulwark 조건" }, { "elite", "엘리트 출현 (단계별)" },
         { "patrolRatio", "재입장 순찰 배율" }, { "patrolMin", "순찰 최소 수" }, { "patrolDelay", "순찰 생성 지연 (초)" },
         { "playerClearance", "Player 거리 (칸)" }, { "firstWaveClearance", "첫 파도 Player 거리 (칸)" },
         // 6차 T1(nav6): 잠긴 방 즉시 교전·재입장 순찰 무리 감지 공유.

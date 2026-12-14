@@ -425,6 +425,7 @@ public partial class WaveEditorWindow : EditorWindow
                 WavePrefabVisuals.Draw(visual, spawn.prefab, true, spawn.rotationSteps, spawn.deviceSettings);
                 GUI.Label(new Rect(rect.x - 30, rect.yMax + 2, rect.width + 60, 18), spawn.prefab != null ? spawn.prefab.name : "참조 없음", markerStyle);
                 if (spawn.isBossEnemy) GUI.Label(new Rect(rect.xMax - 15, rect.y, 15, 18), "B", markerStyle);
+                if (spawn.eliteAffixes != EliteAffixFlags.None) DrawEliteMarker(rect, spawn.eliteAffixes);
             }
             GUI.color = previousColor;
         }
@@ -1402,6 +1403,7 @@ public partial class WaveEditorWindow : EditorWindow
             Property(spawn, "playerApproachDistance", "플레이어 접근 거리 (0 = 즉시)");
             Property(spawn, "waitForPreviousTargets", "이전 필수 적 처치 후 생성");
         }
+        if (info.prefab != null && info.prefab.TryGetComponent(out EnemyController eliteTarget)) EliteAffixFields(spawn, eliteTarget);
         if (device && WavePrefabVisuals.OccupiesCells(info.prefab))
         {
             int other = Conflict(Occupied(info), originalTime, info.lifetime, selected);
@@ -1734,6 +1736,50 @@ public partial class WaveEditorWindow : EditorWindow
             }
             selectedBatch = -1; selectedCell = null;
         });
+    }
+    // 엘리트 속성(2026-12-14): 적 배치마다 속성을 켠다. 기본 쉴드가 있거나 쉴드 시스템이 없는 적은 쉴드 속성을 고를 수 없다.
+    private static void EliteAffixFields(SerializedProperty spawn, EnemyController enemy)
+    {
+        var property = spawn.FindPropertyRelative("eliteAffixes");
+        if (property == null) return;
+        var flags = (EliteAffixFlags)property.intValue;
+        bool canShield = EnemyEliteAffix.CanTakeShieldAffix(enemy);
+        GUILayout.Label("엘리트 속성", EditorStyles.miniBoldLabel);
+        var next = flags;
+        EditorGUILayout.BeginHorizontal();
+        foreach (var affix in EliteAffixFlagsUtility.Ordered)
+        {
+            using (new EditorGUI.DisabledScope(affix == EliteAffixFlags.Shield && !canShield))
+            {
+                bool on = flags.Has(affix);
+                bool now = GUILayout.Toggle(on, EliteAffixFlagsUtility.Label(affix), EditorStyles.miniButton);
+                if (now != on) next = now ? next | affix : next & ~affix;
+            }
+        }
+        EditorGUILayout.EndHorizontal();
+        if (!canShield) next &= ~EliteAffixFlags.Shield;
+        if (next != flags) property.intValue = (int)next;
+        var settings = EliteAffixSettingsSO.Instance;
+        if (next != EliteAffixFlags.None && settings != null)
+        {
+            var scale = settings.TierAt(next.TopTier());
+            EditorGUILayout.HelpBox($"엘리트 티어 {next.TopTier()} ({next.Describe()}): 슈퍼아머, 체력 ×{scale.health:0.##}, 공격 ×{scale.damage:0.##}." + (canShield ? string.Empty : " 기본 쉴드가 있거나 쉴드 시스템이 없는 적이라 쉴드 속성은 붙지 않습니다."), MessageType.None);
+        }
+        else if (!canShield) EditorGUILayout.HelpBox("기본 쉴드가 있거나 쉴드 시스템이 없는 적이라 쉴드 속성은 고를 수 없습니다.", MessageType.None);
+    }
+
+    // 격자 표식: 왼쪽 위에 속성 색 점(티어 순서)과 E.
+    private void DrawEliteMarker(Rect rect, EliteAffixFlags flags)
+    {
+        var settings = EliteAffixSettingsSO.Instance;
+        float x = rect.x + 2f;
+        foreach (var affix in EliteAffixFlagsUtility.Ordered)
+        {
+            if (!flags.Has(affix)) continue;
+            EditorGUI.DrawRect(new Rect(x, rect.y + 2f, 6f, 6f), settings != null ? settings.ColorOf(affix) : Color.white);
+            x += 7f;
+        }
+        GUI.Label(new Rect(rect.x, rect.y + 6f, 15f, 18f), "E", markerStyle);
     }
     private static WaveSpawnInfo Clone(WaveSpawnInfo source)
     {

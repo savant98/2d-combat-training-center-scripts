@@ -9,9 +9,25 @@ public class EnemyHealth : HealthBase
     [SerializeField] private EnemyHealthDataSO healthData;
     public EnemyHealthDataSO HealthData => healthData;
 
+    // 엘리트 속성(2026-12-14): EnemyEliteAffix가 등장 초기화 전에 정한다. 체력 SO가 있는 적만 배율을 곱한다.
+    private float eliteHealthScale = 1f;
+    /// <summary>엘리트 적인지(속성이 하나 이상 붙음). 풀에서 다시 쓸 때 EnemyEliteAffix.Prepare가 지운다.</summary>
+    public bool IsElite { get; private set; }
+    /// <summary>경직·넉백·강제 이동을 받지 않는 상태(쉴드를 쓰는 적 또는 엘리트, 기존 쉴드 적과 같은 슈퍼아머).
+    /// 엘리트 쉴드 속성으로만 쉴드가 생긴 적은 브레이크 동안 슈퍼아머가 풀린다(2026-12-15, 기존 쉴드 적은 그대로).</summary>
+    public bool HasSuperArmor => (enemyShieldSystem != null || IsElite) && !IsBreakStaggerable;
+    /// <summary>엘리트 쉴드 속성으로 생긴 쉴드가 깨져 브레이크 중이라 일반 적처럼 경직·넉백을 받는 상태.</summary>
+    public bool IsBreakStaggerable => shieldComponent != null && shieldComponent.IsBreaking && shieldComponent.IsEliteGrantedShield;
+
+    internal void SetElite(bool elite, float healthScale)
+    {
+        IsElite = elite;
+        eliteHealthScale = elite ? Mathf.Max(.01f, healthScale) : 1f;
+    }
+
     private void ApplyHealthData()
     {
-        if (healthData != null) maxHP = Mathf.Max(1f, healthData.maxHP);
+        if (healthData != null) maxHP = Mathf.Max(1f, healthData.maxHP) * eliteHealthScale;
     }
 
     [Header("Ai Brain")]
@@ -99,6 +115,21 @@ public class EnemyHealth : HealthBase
         if (minimumHealth > 0f)
             currentHP = Mathf.Max(currentHP, minimumHealth);
     }
+    /// <summary>
+    /// 적 체력을 회복한다(엘리트 회복 장판). HealthBase.Heal은 Player HUD를 갱신하므로 적에게 쓰지 않는다.
+    /// 실제로 회복한 양을 돌려준다(죽었거나 가득 차면 0).
+    /// </summary>
+    public float RestoreHealth(float amount, bool showPopup)
+    {
+        if (currentHP <= 0f || !float.IsFinite(amount) || amount <= 0f || currentHP >= maxHP) return 0f;
+        float before = currentHP;
+        currentHP = Mathf.Min(maxHP, currentHP + amount);
+        float healed = currentHP - before;
+        if (enemyUI != null) enemyUI.ShowHP(currentHP / maxHP, IsBossEnemy);
+        if (showPopup && healed > 0f && FloatingTextManager.Instance != null)
+            FloatingTextManager.Instance.ShowDamage(new WeaponBaseSO.DamageInfo { damage = healed }, transform.position + Vector3.up * 0.5f, Color.lightGreen);
+        return healed;
+    }
     private void OnDisable()
     {
         LifeVersion++;
@@ -133,7 +164,7 @@ public class EnemyHealth : HealthBase
         if (applied > 0f)
         {
             // 무적·0 피해·사망 후 풀 반환에는 외력을 남기지 않는다.
-            if (controller != null && enemyShieldSystem == null &&
+            if (controller != null && !HasSuperArmor &&
                 (currentHP > damageInfo.damage || this is TrainingDummyHealth || this is PursuerHealth))
             {
                 // 중단하면서 패턴이 소유한 외력 무시를 먼저 해제한 뒤 무기 외력을 적용한다.

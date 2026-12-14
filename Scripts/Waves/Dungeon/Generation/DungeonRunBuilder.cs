@@ -537,6 +537,7 @@ public static class DungeonRunBuilder
         isRequiredToClear = info.isRequiredToClear,
         keepAfterWave = info.keepAfterWave,
         isBossEnemy = info.isBossEnemy,
+        eliteAffixes = info.eliteAffixes,
         spawnDelay = info.spawnDelay,
         spawnPosition = info.spawnPosition,
         rotationSteps = info.rotationSteps,

@@ -72,6 +72,15 @@ public class EnemyUI : MonoBehaviour
         breakNowGroup.alpha = 0;
         knockDownGroup.alpha = 0;
         if (!UsesShield) return;
+        SetupShieldTweens();
+    }
+
+    // 브레이크 표시의 맥동·흔들림(쉴드 적만). 엘리트 쉴드 속성처럼 등장 때 쉴드가 켜진 적은 Awake에서 만들 수 없어 ResetEnemyHUD에서 한 번 만든다.
+    private bool shieldTweensReady;
+    private void SetupShieldTweens()
+    {
+        if (shieldTweensReady || breakNowGroup == null || knockDownGroup == null) return;
+        shieldTweensReady = true;
 
         //Break시 효과
         // 무한 반복 트윈은 풀에서 비활성으로 대기하는 동안 멈추고 다시 켜지면 이어서 돈다(SetLink).
@@ -383,6 +392,7 @@ public class EnemyUI : MonoBehaviour
         if (shieldBar == null)
             return;
 
+        if (UsesShield) SetupShieldTweens();
         knockDownGroup.alpha = 0;
         breakNowGroup.alpha = 0;
         if (shieldCells == null)

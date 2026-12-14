@@ -139,6 +139,8 @@ public class WaveSpawnInfo
     public bool waitForPreviousTargets;
     public bool keepAfterWave = false;
     public bool isBossEnemy = false;
+    [Tooltip("엘리트 속성(2026-12-14). 하나라도 켜면 엘리트(슈퍼아머 + 가장 높은 티어의 체력·공격 배율)가 된다. 기본 쉴드가 있는 적의 쉴드 속성은 무시한다.")]
+    public EliteAffixFlags eliteAffixes;
     public float spawnDelay;
     public Vector2 spawnPosition;
     [Tooltip("셀 중심을 기준으로 반시계 방향 90도씩 회전합니다.")]

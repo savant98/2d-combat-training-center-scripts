@@ -204,7 +204,7 @@ namespace GameProject.AI.Abilities.Constructor
                 {
                     var health = overlapResults[i].GetComponentInParent<PlayerHealth>();
                     if (health == null) continue;
-                    health.TakeDamage(spinData.damageInfo, center);
+                    health.TakeDamage(EnemyEliteAffix.Scaled(controller, spinData.damageInfo), center);
                     nextDamageAt = Time.time + spinData.damageInterval;
                     return;
                 }

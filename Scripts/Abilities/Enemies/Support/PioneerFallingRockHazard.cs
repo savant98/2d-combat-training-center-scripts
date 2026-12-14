@@ -304,7 +304,7 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
             if (health != null && !health.IsDead)
             {
                 hitPlayer = true;
-                health.TakeDamage(settings.rockDamageInfo, center);
+                health.TakeDamage(EnemyEliteAffix.Scaled(owner, settings.rockDamageInfo), center);
                 break;
             }
         }

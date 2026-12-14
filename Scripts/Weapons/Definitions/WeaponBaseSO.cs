@@ -80,6 +80,8 @@ public abstract class WeaponBaseSO : ScriptableObject
         [NonSerialized] public int knockbackFacing;
         // 다단 타격 등 틱별 방어막·게이지 보상 배율(0 이하면 1.0).
         [NonSerialized] public float hitRewardScale;
+        // 엘리트 공격 배율을 이미 곱했는지(2026-12-14). 같은 피해를 하위 탄에 넘길 때 두 번 곱하지 않게 한다.
+        [NonSerialized] public bool eliteScaled;
     }
 
     private static int nextPopupGroup;

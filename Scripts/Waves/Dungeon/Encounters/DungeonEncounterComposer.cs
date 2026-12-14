@@ -79,6 +79,7 @@ public enum DungeonSpawnPlacement { Default, Spread, Focus }
 ///    Spread에 잔해 가중이 켜져 있으면 띠 상한 안에서 잔해 쪽 띠를 먼저 채운다(D80 — 고르기마다 놓을 수(묶음 수)를 함께 넘긴다).
 /// 결과 항목: prefab·spawnPosition(Prefab 원점 — 지상은 발 + spawnOffset, 공중은 몸 상자 가운데 + spawnOffset)·spawnDelay(그 항목 '뒤'의 대기 — DungeonEncounter 규칙)·
 /// isRequiredToClear true(순찰도 내부적으로 필수로 세고, 잠금·클리어 처리는 DungeonManager가 bypass로 건너뛴다)·isBossEnemy false.
+/// 7. 엘리트(2026-12-15): 규칙 SO의 elite가 켜져 있으면 끝에서 단계 비율만큼 엘리트 속성을 붙인다(DungeonEliteRule — 구성 시드에서 만든 별도 난수).
 /// 같은 요청·시드면 같은 결과다(System.Random, 정해진 순서). 맵의 Player 거리 설정은 끝나면 원래대로 돌려 둔다.
 /// </summary>
 public static class DungeonEncounterComposer
@@ -293,6 +294,8 @@ public static class DungeonEncounterComposer
                 + " · 파도 " + (waveText.Count > 0 ? string.Join(", ", waveText) : "없음") + $"(간격 {interval:0.#}초, 동시 생존 상한 {cap})");
             if (carry > 0) notes.Add($"자리가 모자라 {carry}단위를 놓지 못했습니다(몸 크기·제외 구역·Player 거리·간격).");
         }
+        // 엘리트(2026-12-15): 구성이 끝난 뒤 별도 난수로 일부를 엘리트로 바꾼다(종류·자리·파도는 그대로). 규칙이 꺼져 있으면 아무것도 바꾸지 않는다.
+        rules.elite?.Apply(result, level, patrol, request.seed, notes);
         return result;
     }
 

@@ -368,7 +368,7 @@ public class WaveManager : MonoBehaviour
                             yield return null;
                         }
                     }
-                    EnemyController enemyInstance = EnemyPool.Instance.Spawn(enemyPrefab, spawnPos, info.isBossEnemy);
+                    EnemyController enemyInstance = EnemyPool.Instance.Spawn(enemyPrefab, spawnPos, info.isBossEnemy, false, info.eliteAffixes);
                     if (!info.keepAfterWave) currentWaveEnemies.Add(enemyInstance);
                     else currentWaveEnemies.Remove(enemyInstance);
                     EnemySpawned?.Invoke(enemyInstance);
@@ -708,6 +708,8 @@ public class WaveManager : MonoBehaviour
         foreach (var item in looseObjects) if (item != null) Destroy(item);
         looseObjects.Clear();
         currentWaveEntities.Clear(); // 비워주기
+        // 엘리트 회복 장판도 Wave 물체처럼 Wave가 끝나거나 다시 시작할 때 걷는다(다음 Wave 적을 치유하지 않게).
+        EliteHealZone.ClearAll();
     }
 
     // 던전 방(DungeonEncounter)이 적 1체를 지금 Wave의 적으로 생성한다. Wave가 끝나면 다른 적과 함께 회수된다(keepAfterWave 제외).
@@ -720,7 +722,7 @@ public class WaveManager : MonoBehaviour
     {
         if (info == null || info.prefab == null || EnemyPool.Instance == null) return null;
         if (!info.prefab.TryGetComponent(out EnemyController enemyPrefab)) return null;
-        EnemyController enemyInstance = EnemyPool.Instance.Spawn(enemyPrefab, worldPosition, info.isBossEnemy, instant);
+        EnemyController enemyInstance = EnemyPool.Instance.Spawn(enemyPrefab, worldPosition, info.isBossEnemy, instant, info.eliteAffixes);
         if (enemyInstance == null) return null;
         if (!info.keepAfterWave) currentWaveEnemies.Add(enemyInstance);
         else currentWaveEnemies.Remove(enemyInstance);
