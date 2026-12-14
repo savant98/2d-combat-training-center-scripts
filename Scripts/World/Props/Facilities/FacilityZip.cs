@@ -663,7 +663,7 @@ public sealed class FacilityZip : MonoBehaviour
             var abilities = p.AbilityManager;
             if (abilities != null)
             {
-                if (abilities.AttackAbility != null && abilities.AttackAbility.IsActive) abilities.AttackAbility.CancelForInteract();
+                if (abilities.AttackAbility != null && (abilities.AttackAbility.IsActive || abilities.AttackAbility.IsGearCharging)) abilities.AttackAbility.CancelForInteract();
                 if (abilities.InteractAbility != null) { abilities.InteractAbility.ClearPendingInput(); abilities.InteractAbility.Interrupt(); }
                 if (abilities.DashAbility != null) { abilities.DashAbility.Interrupt(); abilities.DashAbility.ClearPendingInput(); }
                 if (abilities.JumpAbility != null) abilities.JumpAbility.ClearPendingInput();

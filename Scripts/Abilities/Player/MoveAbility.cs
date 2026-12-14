@@ -41,8 +41,12 @@ public class MoveAbility : PlayerAbility
     }
     internal void UpdateAnimation()
     {
+        // 해머 차징 자세가 표시되는 동안에는 본체 거치 자세(PlayerGearVisual)를 우선하고, 그 외 이동은 정상 재생한다.
+        bool hammerChargePose = manager.AttackAbility != null
+            && manager.AttackAbility.IsGearChargePresented
+            && manager.AttackAbility.IsHammerEquipped;
         // 공중·공격·대시가 아닌, 바닥을 실제로 달리는 상태에서만 이동 Animation을 재생한다(방 이동 연출이 걷는 모습을 요청한 동안은 예외 — 외형만).
-        bool moving = manager.StateMachine.CurrentState == PlayerState.Move || PassageRunPoseRequested;
+        bool moving = (!hammerChargePose && manager.StateMachine.CurrentState == PlayerState.Move) || PassageRunPoseRequested;
         controller.animator.SetFloat(MovementHash, moving ? 1f : 0f);
     }
     private void Move(float x)
@@ -63,6 +67,11 @@ public class MoveAbility : PlayerAbility
             return;
         }
 
-        controller.Velocity.x = x * moveSpeed;
+        // 기어 차징 중에는 좌·우 이동과 중력을 유지하며 단계별로 이동속도가 추가 감소해 4단계에서 0이 된다.
+        float gearSpeedMultiplier = manager.AttackAbility != null && manager.AttackAbility.IsGearCharging
+            ? manager.AttackAbility.GearChargeMoveSpeedMultiplier
+            : 1f;
+
+        controller.Velocity.x = x * moveSpeed * gearSpeedMultiplier;
     }
 }

@@ -6,6 +6,47 @@ using UnityEngine.UI;
 public class PlayerGearUI : MonoBehaviour
 {
     private static readonly int EmissionColorID = Shader.PropertyToID("_EmissionColor");
+    private static readonly int ColorAID = Shader.PropertyToID("_ColorA");
+    private static readonly int ColorBID = Shader.PropertyToID("_ColorB");
+    private static readonly int ColorCID = Shader.PropertyToID("_ColorC");
+    private static readonly int CoreColorID = Shader.PropertyToID("_CoreColor");
+    private static readonly int StageID = Shader.PropertyToID("_Stage");
+    private static readonly int FillID = Shader.PropertyToID("_Fill");
+    private static readonly int ScanTimeID = Shader.PropertyToID("_ScanTime");
+
+    // v5 P1 · 멀티톤 3단 그라데이션 레일 팔레트(시안×바이올렛×마젠타 스펙트럼 · 시안 1:1 일치)
+    private static readonly Color[] StageColorA =
+    {
+        new Color(0.05f, 0.05f, 0.05f, 1f),
+        new Color(0.071f, 0.471f, 0.784f, 1f), // 1단 #1278c8
+        new Color(0.149f, 0.776f, 1.000f, 1f), // 2단 #26c6ff
+        new Color(0.451f, 0.196f, 1.000f, 1f), // 3단 #7332ff
+        new Color(1.000f, 0.141f, 0.659f, 1f), // 4단 #ff24a8
+    };
+    private static readonly Color[] StageColorB =
+    {
+        new Color(0.05f, 0.05f, 0.05f, 1f),
+        new Color(0.235f, 0.886f, 1.000f, 1f), // 1단 #3ce2ff
+        new Color(0.608f, 0.302f, 1.000f, 1f), // 2단 #9b4dff
+        new Color(1.000f, 0.141f, 0.659f, 1f), // 3단 #ff24a8
+        new Color(1.000f, 0.941f, 0.988f, 1f), // 4단 #fff0fc
+    };
+    private static readonly Color[] StageColorC =
+    {
+        new Color(0.05f, 0.05f, 0.05f, 1f),
+        new Color(0.761f, 0.431f, 1.000f, 1f), // 1단 #c26eff
+        new Color(1.000f, 0.310f, 0.824f, 1f), // 2단 #ff4fd2
+        new Color(0.439f, 0.949f, 1.000f, 1f), // 3단 #70f2ff
+        new Color(0.369f, 0.949f, 1.000f, 1f), // 4단 #5ef2ff
+    };
+    private static readonly Color[] StageCoreColor =
+    {
+        new Color(0.75f, 0.75f, 0.75f, 1f),
+        new Color(0.902f, 0.976f, 1.000f, 1f), // 1단 #e6f9ff
+        new Color(0.957f, 0.902f, 1.000f, 1f), // 2단 #f4e6ff
+        new Color(1.000f, 0.941f, 0.984f, 1f), // 3단 #fff0fb
+        new Color(1.000f, 1.000f, 1.000f, 1f), // 4단 #ffffff
+    };
 
     [Header("Root")]
     [SerializeField] private GameObject root;
@@ -55,9 +96,10 @@ public class PlayerGearUI : MonoBehaviour
 
     [Header("Emission Colors")]
     [SerializeField] private Color inactiveEmission = new Color(0.05f, 0.05f, 0.05f, 1f);
-    [SerializeField] private Color stage1Emission = new Color(0.25f, 0.85f, 1f, 1f);
-    [SerializeField] private Color stage2Emission = new Color(1f, 0.8f, 0.2f, 1f);
-    [SerializeField] private Color stage3Emission = new Color(1f, 0.25f, 0.1f, 1f);
+    [SerializeField] private Color stage1Emission = new Color(0.235f, 0.886f, 1.000f, 1f);
+    [SerializeField] private Color stage2Emission = new Color(0.608f, 0.302f, 1.000f, 1f);
+    [SerializeField] private Color stage3Emission = new Color(1.000f, 0.141f, 0.659f, 1f);
+    [SerializeField] private Color stage4Emission = new Color(0.369f, 0.949f, 1.000f, 1f);
     [SerializeField] private Color flashEmission = Color.white;
 
     [Header("Emission Intensity")]
@@ -149,6 +191,12 @@ public class PlayerGearUI : MonoBehaviour
     private Vector2 smallGearEndPos;
 
     private float sparkTimer;
+    private float pinionSpinAngle;
+    private bool continuousChargeMode;
+    private int currentMaxChargeStage = 4;
+    private Vector2 rootBaseAnchoredPos;
+    private bool hasRootBaseAnchoredPos;
+    private Tween rejectShakeTween;
     private int waitTick;
     private float tickAngle;
     private float tickAngleTarget;
@@ -158,6 +206,10 @@ public class PlayerGearUI : MonoBehaviour
     private Material bigGearMaterial;
     private Material smallGearMaterial;
     private Material lineMaterial;
+
+    public RectTransform UiRootRect => RootTransform as RectTransform;
+    public Vector2 RootBaseAnchoredPosition => rootBaseAnchoredPos;
+    public Material LineMaterialInstance => lineMaterial;
 
     private Tween bigGearPunchTween;
     private Tween bigEmissionTween;
@@ -170,6 +222,11 @@ public class PlayerGearUI : MonoBehaviour
         CacheReferences();
         CachePositions();
         rootBaseScale = RootTransform.localScale;
+        if (RootTransform is RectTransform rootRect)
+        {
+            rootBaseAnchoredPos = rootRect.anchoredPosition;
+            hasRootBaseAnchoredPos = true;
+        }
         CreateMaterialInstances();
 
         SetVisible(false);
@@ -317,8 +374,87 @@ public class PlayerGearUI : MonoBehaviour
         stageWeaponCircle.transform.Rotate(
             new Vector3(0f, 0f, stageWeaponCircleRotateSpeed * Time.unscaledDeltaTime));
     }
+    /// <summary>신규 연속 홀드 차징용 동일 길이 랙&amp;피니언 기어 바 갱신(보유 게이지 칸 수 상한 도달 시 바 완료 고정).</summary>
+    public void SetGearCharge(bool active, int stage, float fill, bool stageJustReached, int maxChargeStage = 4)
+    {
+        fill = Mathf.Clamp01(fill);
+        if (!active)
+        {
+            continuousChargeMode = false;
+            currentMaxChargeStage = 4;
+            SetVisible(false);
+            hasStageWeaponReadyState = false;
+            stageWeaponReady = false;
+            SetStageWeaponCooldown(null, 0f, 0f, false);
+            return;
+        }
+
+        bool appearing = !isActive;
+        continuousChargeMode = true;
+        currentMaxChargeStage = Mathf.Clamp(maxChargeStage, 1, 4);
+        SetVisible(true);
+        if (appearing) PlayAppear();
+
+        int previousStage = currentStage;
+        bool stageChanged = stage != previousStage && stage > 0;
+        bool triggerStamp = (appearing || stageJustReached || stageChanged) && stage > 0;
+
+        isWaiting = false;
+        currentStage = stage;
+        if (stageWeaponGroup != null)
+            stageWeaponGroup.alpha = stage <= 3 ? 1f : 0f;
+
+        bool atCap = stage >= currentMaxChargeStage || stage >= 4;
+        targetFill = atCap ? 1f : fill;
+        if (triggerStamp)
+        {
+            // 새 단계로 올라온 순간 동일 길이 바를 0(4단은 1)에서 즉시 시작한다.
+            currentFill = targetFill;
+            ApplyLineFill(currentFill);
+            UpdateSmallGearPositionImmediate(currentFill);
+            ApplyBaseEmission();
+            PlayStageUpEffect();
+        }
+        else if (stage != previousStage)
+        {
+            ApplyBaseEmission();
+        }
+
+        UpdateTexts();
+        UpdateStagePips(targetFill);
+        lastStage = currentStage;
+    }
+
+    /// <summary>1단계 등 저장 불가 상태에서 저장 시도 시 짧은 가로 흔들림과 붉은 경고를 재생한다.</summary>
+    public void PlayStoreRejected()
+    {
+        if (!isActive) return;
+        if (RootTransform is RectTransform rootRect && hasRootBaseAnchoredPos)
+        {
+            rejectShakeTween?.Kill();
+            rootRect.anchoredPosition = rootBaseAnchoredPos;
+            rejectShakeTween = rootRect
+                .DOPunchAnchorPos(new Vector2(14f, 0f), 0.22f, 16, 0.9f)
+                .SetUpdate(true)
+                .OnComplete(() => rootRect.anchoredPosition = rootBaseAnchoredPos);
+        }
+        if (lineMaterial != null && lineMaterial.HasProperty(EmissionColorID))
+        {
+            lineEmissionTween?.Kill();
+            Color baseEmission = IsPlasmaRailMaterial(lineMaterial)
+                ? Color.white
+                : GetStageEmission(currentStage) * waitingEmissionIntensity;
+            Color warnEmission = new Color(1f, 0.18f, 0.14f, 1f) * 2.6f;
+            Sequence seq = DOTween.Sequence().SetUpdate(true);
+            seq.Append(lineMaterial.DOColor(warnEmission, EmissionColorID, 0.05f));
+            seq.Append(lineMaterial.DOColor(baseEmission, EmissionColorID, 0.17f));
+            lineEmissionTween = seq;
+        }
+    }
+
     public void SetGearUI(bool active, int stage, float fill, bool isWaiting)
     {
+        continuousChargeMode = false;
         fill = Mathf.Clamp01(fill);
 
         if (!active)
@@ -488,8 +624,11 @@ public class PlayerGearUI : MonoBehaviour
 
     private void ApplyLineFill(float fill)
     {
+        float clamped = Mathf.Clamp01(fill);
         if (lineFillImage != null)
-            lineFillImage.fillAmount = Mathf.Clamp01(fill);
+            lineFillImage.fillAmount = clamped;
+        if (IsPlasmaRailMaterial(lineMaterial))
+            lineMaterial.SetFloat(FillID, clamped);
     }
 
     private void UpdateSmallGearPosition()
@@ -509,7 +648,12 @@ public class PlayerGearUI : MonoBehaviour
 
         smallGear.anchoredPosition = position;
 
-        // 톱니 레일 아래를 미끄러지지 않고 구른다(오른쪽으로 갈수록 반시계 방향).
+        // 현재 게이지 최대 단계(상한) 도달 시 끝점에서 회전, 그 외에는 톱니 레일 아래를 미끄러지지 않고 구른다.
+        if (continuousChargeMode && (currentStage >= currentMaxChargeStage || currentStage >= 4))
+        {
+            smallGear.localRotation = Quaternion.Euler(0f, 0f, pinionSpinAngle);
+            return;
+        }
         float rolled = (position.x - smallGearStartPos.x) / Mathf.Max(1f, pinionRollRadius) * Mathf.Rad2Deg;
         smallGear.localRotation = Quaternion.Euler(0f, 0f, rolled);
     }
@@ -546,6 +690,23 @@ public class PlayerGearUI : MonoBehaviour
             if (stagePips[i] == null)
                 continue;
 
+            if (continuousChargeMode)
+            {
+                bool lit = i < currentStage;
+                bool chargingNext = i == currentStage && currentStage < currentMaxChargeStage && i < stagePips.Length;
+                Color pipColor = GetStageEmission(i + 1);
+                pipColor.a = 1f;
+                Color offCol = i >= currentMaxChargeStage
+                    ? new Color(stagePipOffColor.r * 0.65f, stagePipOffColor.g * 0.65f, stagePipOffColor.b * 0.65f, 0.55f)
+                    : stagePipOffColor;
+                stagePips[i].color = lit
+                    ? pipColor
+                    : chargingNext
+                        ? Color.Lerp(stagePipOffColor, pipColor, fill * 0.75f)
+                        : offCol;
+                continue;
+            }
+
             bool locked = i < (isWaiting ? currentStage : currentStage - 1);
             bool charging = !isWaiting && i == currentStage - 1;
 
@@ -559,6 +720,39 @@ public class PlayerGearUI : MonoBehaviour
 
     private void UpdateWarningBlink()
     {
+        if (continuousChargeMode && lineMaterial != null)
+        {
+            float tNow = Time.unscaledTime;
+            if (IsPlasmaRailMaterial(lineMaterial))
+            {
+                UpdatePlasmaRailShader(tNow);
+                if (currentStage >= 4 && bigGearMaterial != null && (bigEmissionTween == null || !bigEmissionTween.IsActive()))
+                {
+                    float dual = 0.5f + 0.5f * Mathf.Sin(tNow * 12f);
+                    Color gearCol = Color.Lerp(StageColorA[4], StageColorC[4], dual);
+                    SetEmission(bigGearMaterial, gearCol * (waitingEmissionIntensity * 1.08f));
+                }
+                return;
+            }
+
+            if (lineEmissionTween != null && lineEmissionTween.IsActive())
+                return;
+            if (currentStage >= 4)
+            {
+                float dual = 0.5f + 0.5f * Mathf.Sin(tNow * 14f);
+                Color hyperCol = Color.Lerp(stage3Emission, stage4Emission, dual);
+                SetEmission(lineMaterial, hyperCol * (waitingEmissionIntensity * 1.05f));
+                if (bigGearMaterial != null && (bigEmissionTween == null || !bigEmissionTween.IsActive()))
+                    SetEmission(bigGearMaterial, hyperCol * (baseEmissionIntensity * 1.15f));
+                return;
+            }
+            Color curCol = GetStageEmission(currentStage);
+            Color nextCol = GetStageEmission(Mathf.Min(4, currentStage + 1));
+            Color shifted = Color.Lerp(curCol, nextCol, currentFill * 0.45f);
+            SetEmission(lineMaterial, shifted * baseEmissionIntensity);
+            return;
+        }
+
         if (!isWaiting || lineMaterial == null)
             return;
 
@@ -598,11 +792,15 @@ public class PlayerGearUI : MonoBehaviour
             return;
         }
 
-        // 준비: 채울수록 모터가 올라가듯 빨라진다.
-        float spinUp = Mathf.Lerp(chargeSpinStart, chargeSpinEnd, currentFill);
+        // 준비: 해머 위상 단계와 채움에 따라 모터가 뚜렷하게 가속한다.
+        float stageBoost = continuousChargeMode ? 1f + Mathf.Max(0, currentStage - 1) * 0.58f : 1f;
+        float spinUp = Mathf.Lerp(chargeSpinStart, chargeSpinEnd, currentFill) * stageBoost;
 
         if (bigGear != null)
             bigGear.Rotate(0f, 0f, -bigGearRotationSpeed * spinUp * dt);
+
+        if (continuousChargeMode && (currentStage >= currentMaxChargeStage || currentStage >= 4))
+            pinionSpinAngle += (currentStage >= 4 ? 540f : 220f + currentStage * 60f) * dt;
     }
 
     private void UpdateSpark()
@@ -643,9 +841,9 @@ public class PlayerGearUI : MonoBehaviour
         {
             stageText.text = currentStage <= 0 ? "0" : $"{currentStage}";
 
-            // 아직 물리지 않은 단계(준비 중)는 흐리게, 준비 완료면 또렷하게 찍는다.
+            // 연속 차징에서는 현재 준비 완료된 단계 숫자를 항상 선명하게 표시한다.
             Color textColor = GetTextColor();
-            textColor.a = isWaiting ? 1f : chargingTextAlpha;
+            textColor.a = (continuousChargeMode || isWaiting) ? 1f : chargingTextAlpha;
             stageText.color = textColor;
         }
     }
@@ -655,7 +853,33 @@ public class PlayerGearUI : MonoBehaviour
     }
     private Color GetTextColor()
     {
+        if (continuousChargeMode && currentStage >= 1 && currentStage <= 4)
+            return StageCoreColor[currentStage];
         return GetStageEmission(currentStage);
+    }
+    private bool IsPlasmaRailMaterial(Material mat) => mat != null && mat.HasProperty(ColorAID);
+    private void UpdatePlasmaRailShader(float scanTime)
+    {
+        if (!IsPlasmaRailMaterial(lineMaterial))
+            return;
+        int s = Mathf.Clamp(currentStage, 1, 4);
+        Color colA = StageColorA[s];
+        Color colB = StageColorB[s];
+        Color colC = StageColorC[s];
+        Color colCore = StageCoreColor[s];
+        if (s >= 4)
+        {
+            float dual = 0.5f + 0.5f * Mathf.Sin(scanTime * 11f);
+            colA = Color.Lerp(StageColorA[4], StageColorC[4], dual * 0.35f);
+            colC = Color.Lerp(StageColorC[4], StageColorA[4], dual * 0.35f);
+        }
+        lineMaterial.SetColor(ColorAID, colA);
+        lineMaterial.SetColor(ColorBID, colB);
+        lineMaterial.SetColor(ColorCID, colC);
+        lineMaterial.SetColor(CoreColorID, colCore);
+        lineMaterial.SetFloat(StageID, s);
+        lineMaterial.SetFloat(FillID, Mathf.Clamp01(currentFill));
+        lineMaterial.SetFloat(ScanTimeID, scanTime);
     }
     private void ApplyInactiveEmission()
     {
@@ -663,20 +887,37 @@ public class PlayerGearUI : MonoBehaviour
 
         SetEmission(bigGearMaterial, emission);
         SetEmission(smallGearMaterial, emission);
-        SetEmission(lineMaterial, emission);
+        if (IsPlasmaRailMaterial(lineMaterial))
+        {
+            SetEmission(lineMaterial, Color.white);
+            lineMaterial.SetFloat(FillID, 0f);
+        }
+        else
+        {
+            SetEmission(lineMaterial, emission);
+        }
     }
     private void ApplyBaseEmission()
     {
-        Color baseColor = GetStageEmission(currentStage);
-        float intensity = isWaiting
+        int s = Mathf.Clamp(currentStage, 0, 4);
+        float intensity = (continuousChargeMode || isWaiting)
             ? waitingEmissionIntensity
             : baseEmissionIntensity;
 
-        Color emission = baseColor * intensity;
+        Color bigColor = (continuousChargeMode && s >= 1) ? StageColorB[s] : GetStageEmission(currentStage);
+        Color smallColor = (continuousChargeMode && s >= 1) ? StageCoreColor[s] : bigColor;
 
-        SetEmission(bigGearMaterial, emission);
-        SetEmission(smallGearMaterial, emission);
-        SetEmission(lineMaterial, emission);
+        SetEmission(bigGearMaterial, bigColor * intensity);
+        SetEmission(smallGearMaterial, smallColor * (intensity * (continuousChargeMode ? 1.08f : 1f)));
+        if (IsPlasmaRailMaterial(lineMaterial))
+        {
+            UpdatePlasmaRailShader(Time.unscaledTime);
+            SetEmission(lineMaterial, Color.white);
+        }
+        else
+        {
+            SetEmission(lineMaterial, bigColor * intensity);
+        }
     }
 
     private Color GetStageEmission(int stage)
@@ -686,6 +927,7 @@ public class PlayerGearUI : MonoBehaviour
             1 => stage1Emission,
             2 => stage2Emission,
             3 => stage3Emission,
+            4 => stage4Emission,
             _ => inactiveEmission
         };
     }
@@ -776,12 +1018,24 @@ public class PlayerGearUI : MonoBehaviour
 
         tween?.Kill();
 
-        Color baseColor = GetStageEmission(currentStage);
-        float baseIntensity = isWaiting
+        int s = Mathf.Clamp(currentStage, 0, 4);
+        float baseIntensity = (continuousChargeMode || isWaiting)
             ? waitingEmissionIntensity
             : baseEmissionIntensity;
-
-        Color baseEmission = baseColor * baseIntensity;
+        Color baseEmission;
+        if (IsPlasmaRailMaterial(mat))
+        {
+            baseEmission = Color.white;
+        }
+        else if (mat == smallGearMaterial && continuousChargeMode && s >= 1)
+        {
+            baseEmission = StageCoreColor[s] * (baseIntensity * 1.08f);
+        }
+        else
+        {
+            Color baseColor = (continuousChargeMode && s >= 1) ? StageColorB[s] : GetStageEmission(currentStage);
+            baseEmission = baseColor * baseIntensity;
+        }
         Color flashEmissionColor = flashEmission * flashEmissionIntensity;
 
         Sequence seq = DOTween.Sequence().SetUpdate(true);
@@ -815,6 +1069,10 @@ public class PlayerGearUI : MonoBehaviour
     }
     private void KillTweens()
     {
+        rejectShakeTween?.Kill();
+        rejectShakeTween = null;
+        if (hasRootBaseAnchoredPos && RootTransform is RectTransform rootRect)
+            rootRect.anchoredPosition = rootBaseAnchoredPos;
         bigGearPunchTween?.Kill();
         bigEmissionTween?.Kill();
         smallEmissionTween?.Kill();

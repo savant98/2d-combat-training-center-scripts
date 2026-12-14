@@ -52,10 +52,49 @@ public class PlayerWeaponDataSO : PlayerAbilityDataSO
     public PlayerWeaponSwapVisual weaponSwapVisual;
 
     [Header("Gear")]
-    [Tooltip("각 Gear 단계에 도달하기까지 필요한 충전 시간")]
+    [Tooltip("각 Gear 단계(1~4)에 도달하기까지 필요한 차징 시간(0→1 즉시 0초, 1→2 0.5초, 2→3 1초, 3→4 1초)")]
+    public float[] gearStageChargeDurations = { 0f, 0.5f, 1.0f, 1.0f };
+
+    [Tooltip("기어 키를 순간적으로 눌렀다 떼어 1스킬(반격 등)을 발동할 때 차징 연출·효과음을 지연하는 탭 유예 시간(초)")]
+    [Min(0f)] public float gearTapGraceTime = 0.09f;
+
+    [Tooltip("기어 차징 단계별(1~4) 좌·우 이동 속도 배율(단계마다 추가 감소, 4단계는 0으로 정지)")]
+    public float[] gearStageMoveSpeedMultipliers = { 0.75f, 0.50f, 0.25f, 0f };
+
+    public float GetGearChargeMoveSpeedMultiplier(int stage)
+    {
+        if (stage <= 0) return 1f;
+        int idx = stage - 1;
+        if (gearStageMoveSpeedMultipliers != null && idx >= 0 && idx < gearStageMoveSpeedMultipliers.Length)
+            return Mathf.Clamp01(gearStageMoveSpeedMultipliers[idx]);
+        return stage switch
+        {
+            1 => 0.75f,
+            2 => 0.50f,
+            3 => 0.25f,
+            _ => 0f
+        };
+    }
+
+    public float GetGearChargeDuration(int targetStage)
+    {
+        int idx = targetStage - 1;
+        if (gearStageChargeDurations != null && idx >= 0 && idx < gearStageChargeDurations.Length)
+            return Mathf.Max(0f, gearStageChargeDurations[idx]);
+        return targetStage switch
+        {
+            1 => 0f,
+            2 => 0.5f,
+            3 => 1.0f,
+            4 => 1.0f,
+            _ => 1.0f
+        };
+    }
+
+    [Tooltip("구버전 호환용 필드(신규 차징은 gearStageChargeDurations 사용)")]
     [Min(0f)] public float gearStageChargeTime = 0.35f;
 
-    [Tooltip("각 Gear 단계에 도달한 뒤, 다음 입력을 기다리는 시간")]
+    [Tooltip("구버전 호환용 필드(빠른차지 및 대기 시간 제거)")]
     [Min(0f)] public float gearWaitTime = 0.4f;
 
     [Header("입력 안내")]
@@ -66,17 +105,23 @@ public class PlayerWeaponDataSO : PlayerAbilityDataSO
     [Tooltip("Gear 준비·대기 동안 Player 아래에 표시되는 체결 고리와 소리")]
     public PlayerGearVisual gearVisual;
 
-    [Tooltip("1~3단계의 준비음과 준비 완료 Feedback")]
-    public GearStagePresentation[] gearStagePresentations = new GearStagePresentation[3];
+    [Tooltip("1~4단계의 차징 Loop음과 단계 도달 체결 Feedback")]
+    public GearStagePresentation[] gearStagePresentations = new GearStagePresentation[4];
 
-    [Tooltip("준비 완료 뒤 대기하는 동안 나는 Loop")]
+    [Tooltip("구버전 호환용 대기 Loop")]
     public SoundOptions gearHoldSound;
 
-    [Tooltip("대기 시간이 한 칸 줄 때마다 나는 틱")]
+    [Tooltip("구버전 호환용 틱 소리")]
     public SoundOptions gearTickSound;
 
-    [Tooltip("손을 떼거나 대기 시간이 끝나 풀릴 때의 소리")]
+    [Tooltip("점프·대쉬·상호작용 캔슬 또는 발동 불가 해제 시 소리")]
     public SoundOptions gearDisengageSound;
+
+    [Tooltip("모든 기어 스킬 발동 시 공통 노란 기어 오오라 점화 소리")]
+    public SoundOptions gearAuraSound;
+
+    [Tooltip("모든 기어 스킬 발동 시 공통 노란 기어 오오라 점화 버스트 Feedback")]
+    public FeedbackDataSO gearAuraIgniteFeedback;
 }
 [Serializable]
 public class GearStagePresentation

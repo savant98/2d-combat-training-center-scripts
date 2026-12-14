@@ -2,7 +2,7 @@ using TMPro;
 using UnityEngine;
 
 // 무기 로직의 읽기 전용 목록과 이벤트를 구독하는 기술 기억 표시.
-// 저장 중 큰 아이콘·수렴 입자 → 완성된 아이콘이 3칸 중 마지막 슬롯으로 들어간다.
+// 저장 중 큰 아이콘·수렴 입자 → 완성된 아이콘이 2칸 중 마지막 슬롯으로 들어간다.
 [DefaultExecutionOrder(115)]
 public sealed class PlayerSkillMemoryVisual : MonoBehaviour
 {
@@ -14,7 +14,6 @@ public sealed class PlayerSkillMemoryVisual : MonoBehaviour
     [SerializeField] private ParticleSystem motes;
     [SerializeField] private SpriteRenderer fabricationFrame, fabricationLink;
     [SerializeField] private ParticleSystem weldSparks;
-    private PlayerSkillBatteryVisual battery;
     private CharacterController2D owner;
     private PlayerWeaponAbility ability;
     private PlayerWeaponDataSO data;
@@ -23,20 +22,29 @@ public sealed class PlayerSkillMemoryVisual : MonoBehaviour
     private StoredGearSkill pending;
     private bool storing, finishing, cancelled;
     private float age;
+    private float backSide = -1f;
     private Vector3 finishStart;
     private int destination;
     private float sparkBudget;
     private readonly System.Random visualRandom = new System.Random();
-    private const float PreviewSize = 2.7f, SlotSize = .8f, PreviewHeight = 2.22f;
+    private const float PreviewSize = 2.7f, SlotSize = .72f, PreviewHeight = 2.22f, SideSwitchTime = 0.14f;
+    // Player 뒤쪽(등 뒤 수직 2칸)에 배치해 앞쪽 시야를 가리지 않는다.
+    // 슬롯 외곽 링 지름 1.08칸(프레임 0.98칸) 기준 중심 간격 1.24칸(0.88 ↔ -0.36)을 확보해 슬롯끼리 겹치지 않으며 바닥 위로 여유를 둔다.
+    private static readonly float[] SlotBackX = { 1.66f, 1.66f };
+    private static readonly float[] SlotBackY = { 0.88f, -0.36f };
     public int VisibleSlotCount { get; private set; }
+    public int SlotCapacity => slots != null ? slots.Length : 0;
     public bool IsShowingPreview => spotlight != null && spotlight.gameObject.activeSelf;
     public bool IsStoreSoundPlaying => storeSound != null && storeSound.IsValid;
+    public float Side => backSide;
+    public Vector3 GetSlotLocalPosition(int index) =>
+        slots != null && (uint)index < (uint)slots.Length && slots[index] != null ? slots[index].localPosition : Vector3.zero;
 
     public void Initialize(PlayerWeaponAbility source, PlayerWeaponDataSO settings)
     {
         ability = source; data = settings; block = new MaterialPropertyBlock();
         owner = source.GetComponent<CharacterController2D>();
-        battery = source.GetComponentInChildren<PlayerSkillBatteryVisual>(true);
+        backSide = DesiredBackSide();
         ability.StoredSkillsChanged += RefreshSlots;
         ability.SkillStorageStarted += BeginStore;
         ability.SkillStorageFinished += FinishStore;
@@ -44,6 +52,8 @@ public sealed class PlayerSkillMemoryVisual : MonoBehaviour
         if (fabricationLink != null) fabricationLink.enabled = false;
         RefreshSlots();
     }
+
+    private float DesiredBackSide() => owner != null && owner.Facing < 0 ? 1f : -1f;
     private void BeginStore(StoredGearSkill skill)
     {
         StopSound(); pending = skill; storing = true; finishing = cancelled = false; age = 0f;
@@ -66,7 +76,7 @@ public sealed class PlayerSkillMemoryVisual : MonoBehaviour
     {
         StopSound(); storing = false; finishing = true; cancelled = !complete; age = 0f;
         finishStart = spotlight.localPosition;
-        destination = Mathf.Max(0, ability.StoredSkills.Count - 1);
+        destination = Mathf.Clamp(ability.StoredSkills.Count - 1, 0, Mathf.Max(0, slots.Length - 1));
         if (motes != null) motes.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         if (weldSparks != null) weldSparks.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         if (complete && SoundManager.Instance != null) SoundManager.Instance.PlaySound(data.swapFeedback != null ? data.swapFeedback.sound : data.skillStoreCompleteSound, transform.position);
@@ -74,11 +84,11 @@ public sealed class PlayerSkillMemoryVisual : MonoBehaviour
     private void RefreshSlots()
     {
         if (ability == null) return;
-        VisibleSlotCount = ability.StoredSkills.Count;
+        VisibleSlotCount = Mathf.Min(ability.StoredSkills.Count, slots.Length);
         if (finishing && !cancelled)
         {
             if (VisibleSlotCount == 0) { finishing = false; spotlight.gameObject.SetActive(false); if (fabricationLink != null) fabricationLink.enabled = false; }
-            else destination = VisibleSlotCount - 1;
+            else destination = Mathf.Clamp(VisibleSlotCount - 1, 0, Mathf.Max(0, slots.Length - 1));
         }
         bool show = VisibleSlotCount > 0 || storing || finishing;
         for (int i = 0; i < slots.Length; i++)
@@ -114,10 +124,16 @@ public sealed class PlayerSkillMemoryVisual : MonoBehaviour
     private void LateUpdate()
     {
         if (ability == null) return;
-        age += Time.deltaTime;
-        // 배터리가 좌우로 옮겨가는 동안에도 두 표시의 방향이 정확히 반대가 되게 한다.
-        float side = battery != null ? -battery.Side : owner.Facing;
-        for (int i = 0; i < slots.Length; i++) slots[i].localPosition = new Vector3(side * 1.5f, 1f - i * .95f, 0);
+        float dt = Time.deltaTime;
+        age += dt;
+        // Player 뒤쪽(바라보는 반대편)에 부드럽게 따라붙어 전방 시야를 가리지 않는다.
+        backSide = Mathf.MoveTowards(backSide, DesiredBackSide(), dt * 2f / SideSwitchTime);
+        for (int i = 0; i < slots.Length; i++)
+        {
+            float bx = i < SlotBackX.Length ? SlotBackX[i] : 1.66f;
+            float by = i < SlotBackY.Length ? SlotBackY[i] : 0.88f - i * 1.24f;
+            slots[i].localPosition = new Vector3(backSide * bx, by, 0f);
+        }
         if (storing)
         {
             float p = ability.SkillStorageProgress;

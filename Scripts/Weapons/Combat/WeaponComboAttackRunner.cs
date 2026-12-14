@@ -175,6 +175,12 @@ public sealed class WeaponComboAttackRunner : IWeaponAttackRunner
         }
     }
 
+    public void ClearQueuedCombo()
+    {
+        comboQueued = false;
+        comboQueuedByHold = false;
+    }
+
     public void OnLanded()
     {
         if (!isActive) return;

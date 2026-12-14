@@ -41,6 +41,9 @@ public class InteractAbility : PlayerAbility
             return true;
 
         var attack = manager.AttackAbility;
+        if (attack != null && attack.IsGearCharging)
+            return true;
+
         return manager.StateMachine.CurrentState == PlayerState.Attack
             && controller.IsGrounded
             && attack != null
@@ -103,7 +106,7 @@ public class InteractAbility : PlayerAbility
             return;
 
         var activeAttack = manager.AttackAbility;
-        if (activeAttack != null && activeAttack.IsActive)
+        if (activeAttack != null && (activeAttack.IsActive || activeAttack.IsGearCharging))
             activeAttack.CancelForInteract();
 
         EnterInteract();

@@ -8,6 +8,8 @@ public class JumpAbility : PlayerAbility
     private int maxJumpCount = 2;
     private float lowGravity = -15f;
     private float highGravity = -55f;
+    private float minDoubleJumpHeight = PlayerJumpDataSO.DefaultMinDoubleJumpHeight;
+    public float MinDoubleJumpHeight => minDoubleJumpHeight;
     public float MaxJumpHeight => jumpForce * jumpForce / (2f * UnityEngine.Mathf.Max(0.01f, -lowGravity));
 
     // Feedbacks
@@ -34,6 +36,7 @@ public class JumpAbility : PlayerAbility
         maxJumpCount = jumpData.maxJumpCount;
         lowGravity = jumpData.lowGravity;
         highGravity = jumpData.highGravity;
+        minDoubleJumpHeight = jumpData.minDoubleJumpHeight;
         startJumpFeedback = jumpData.startJumpFeedback;
         extraJumpFeedback = jumpData.extraJumpFeedback;
 
@@ -48,6 +51,7 @@ public class JumpAbility : PlayerAbility
     // 기관총 연사는 끊지 않고 쏘면서 뛴다. 그 밖의 공격은 대시가 끊을 수 있는 때와 같은 범위(회수 단계·기술 저장 중)에서만 그 공격을 끊고 뛴다.
     // 그 전에 누른 점프는 입력 버퍼(Player_Jump_Data.inputBufferTime) 동안 남아 있다가 회수가 시작되면 나간다(대시와 같은 방식).
     protected override bool CanDo() => base.CanDo()
+        || (manager.AttackAbility != null && manager.AttackAbility.IsGearCharging)
         || (manager.StateMachine.CurrentState == PlayerState.Attack && manager.AttackAbility != null
             && (manager.AttackAbility.IsMachineGunAttacking || manager.AttackAbility.CanJumpCancel));
 
@@ -60,17 +64,29 @@ public class JumpAbility : PlayerAbility
         wasHit = hit;
         if (!CanDo())
             return;
+
         if (currentJumpCount <= 0)
+            return;
+
+        if (!jumpBuffer.IsValid)
+            return;
+
+        // 공중 추가 점프(더블 점프): 바닥과의 거리가 최소 발동 높이 미만이면 공중 점프를 소비하지 않고
+        // 선입력 버퍼를 유지해 착지 직후 지상 1단 점프가 즉시 나가게 한다(Silksong 스타일).
+        if (!controller.IsGrounded && !MeetsDoubleJumpHeight())
             return;
 
         if (!jumpBuffer.ConsumeIfValid())
             return;
 
-        // 회수 단계·기술 저장 중인 공격은 대시처럼 끊고 뛴다(기관총 연사는 CanJumpCancel이 아니어서 그대로 이어진다).
-        // 공격 정리(Interrupt)가 중력·속도를 되돌리므로 아래에서 세로 속도를 주기 전에 끊는다.
+        // 기어 차징 중 점프는 차징을 끊지 않고 그대로 점프한다.
         var attack = manager.AttackAbility;
         if (attack != null && attack.CanJumpCancel)
+        {
+            // 회수 단계·기술 저장 중인 공격은 대시처럼 끊고 뛴다(기관총 연사와 기어 차징은 끊지 않는다).
+            // 공격 정리(Interrupt)가 중력·속도를 되돌리므로 아래에서 세로 속도를 주기 전에 끊는다.
             attack.CancelForJump();
+        }
 
         if (controller.IsGrounded && InputManager.Instance != null && InputManager.Instance.Move.y < -.5f
             && controller.Motor.TryDropThroughOneWay())
@@ -123,6 +139,13 @@ public class JumpAbility : PlayerAbility
             feedbackPlayer.Play(extraJumpFeedback, transform);
             controller.animator.SetTrigger("DoubleJump");
         }
+    }
+    private bool MeetsDoubleJumpHeight()
+    {
+        if (minDoubleJumpHeight <= 0f || controller.Motor == null)
+            return true;
+        float clearance = controller.Motor.GetGroundClearance(minDoubleJumpHeight + 0.05f);
+        return clearance >= minDoubleJumpHeight;
     }
     private void StopLongJump()
     {

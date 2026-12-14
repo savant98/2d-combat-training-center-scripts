@@ -1,81 +1,199 @@
+using Unity.Cinemachine;
 using UnityEngine;
 
-// Gear 1~3단계의 준비·준비 완료·해제를 몸 둘레 효과와 소리로 보여 준다(2026-11-09, 사용자 요청 "Gear의 준비·준비 완료를 어울리는 소리와 이펙트로 전면 변경").
-// 판정과 시간은 지금까지처럼 PlayerWeaponAbility가 정하고 이 개체는 표시만 한다. 머리 위 GearUI(PlayerGearUI)와 같은 값·같은 칸 수로 함께 움직인다.
-// DashVisual처럼 PlayerWeaponAbility가 실행 중에 Player 아래에 만들므로 Player.prefab은 건드리지 않는다.
-// - 준비(SetCharging): 톱니 고리(Player/GearShiftRing)가 조여 들며 빨라지고, 진행 호가 차오르며, 이번 단계의 클램프가 바깥에서 미끄러져 들어온다. 빛 알갱이가 몸으로 모인다.
-//   소리는 취소되는 즉시 멈춰야 하므로 피드백 대신 SoundManager의 Loop로 재생한다.
-// - 준비 완료(SetWaiting 첫 프레임): 단계별 lockFeedback(체결 폭발·소리·흔들림)을 재생하고, 고리가 흰빛으로 번쩍인다.
-// - 대기(SetWaiting): 호가 남은 시간만큼 줄어들고 톱니 고리가 시계처럼 한 칸씩 끊어 돈다. 칸마다 틱 소리와 불꽃이 나고, 남은 시간이 적으면 깜빡인다.
-//   고리는 항상 그 단계의 색을 유지한다. 무기를 쓸 수 있는지는 머리 위 GearUI와 HUD 슬롯이 보여 준다(2026-11-10 "반복하면 색이 유지되지 않는다" 수정).
-// - 끝(End): 무기를 쏘면 몸으로 빨려 들어가고, 손을 떼거나 시간이 다 되면 벌어지며 깜빡여 꺼지고 해제음이 난다. 맞거나 다른 행동으로 끊기면 조용히 사라진다.
-// 시간은 Time.deltaTime이라 히트스톱 때 함께 멈춘다. Player 이동과 Animator 뒤에 값을 맞추도록 실행 순서를 늦춘다.
-[DefaultExecutionOrder(110)]
+// 기어 스킬 개편(v5 P1 · 스펙트럼 플라즈마 4톤 복합 색 + 화살표 없는 유체 동심원 수렴 파동 + 실제 Cinemachine 카메라 진동 + 본체 Scale/Tilt 애니메이션).
+// - 스킬 발동 시 공통 노란 기어 오오라는 사용자 지시에 따라 완전 제거(호환 메서드만 무동작 유지).
+// - 차징(SetChargeState):
+//   1) 해머 헤드 중심 화살표 없는 비대칭 원형 수렴 파동(1→2→3→4) + 유체 흡입 리본 + 다색 음파 진동 괄호 + 4점 십자 섬광.
+//   2) 기본공격 콤보(Player_HammerCombo_Windup)와 같은 본체 언어로 FacingModel/Model 위치·기울기 + Circle Scale 스쿼시/스트레치 + 톱니 회전 연동.
+//   3) 2~4단 해머 3D 와이어프레임 다색 진동 잔상(1~3겹) + 지상 압축 기류 & 부유 파편.
+//   4) UI 흔들림 대신 FeedbackPlayer.BeginHeldShake/EndHeldShake로 단계별 실제 카메라 지속 진동과 체결 킥을 재생한다.
+//   5) 대기 HammerModel은 Renderer.enabled로만 숨기고 본체 Transform은 종료 시 즉시 원복해 Animator Rebind 오염을 원천 방지한다.
+[DefaultExecutionOrder(115)]
 public sealed class PlayerGearVisual : MonoBehaviour
 {
     public enum EndReason
     {
-        Silent,         // 맞음·잡힘·대시·무기 변경처럼 다른 일이 끊었을 때
-        Disengaged,     // 손을 떼거나 대기 시간이 끝나 풀렸을 때
-        Fired,          // 단계 무기를 쏘았을 때
+        Silent,         // 피격·잡힘·무기 변경·입력 차단·순간 탭 발동
+        Disengaged,     // 점프·대쉬·상호작용 캔슬·발동 거부
+        Fired,          // 기어 스킬 발동 또는 저장 시작
     }
 
     private enum Phase { Inactive, Charging, Waiting, Ending }
 
-    private const int ClampCount = 3;
+    private const int ClampCount = 4;
+    private const float QuadSize = 6.2f;
+    private const float OrbHalfSize = 4.6f;
 
-    private static readonly int StageColorId = Shader.PropertyToID("_StageColor");
-    private static readonly int PaleColorId = Shader.PropertyToID("_PaleColor");
+    // 셰이더 속성 ID
+    private static readonly int OuterColorId = Shader.PropertyToID("_OuterColor");
+    private static readonly int MidColorId = Shader.PropertyToID("_MidColor");
+    private static readonly int InnerColorId = Shader.PropertyToID("_InnerColor");
+    private static readonly int CoreColorId = Shader.PropertyToID("_CoreColor");
+    private static readonly int DarkColorId = Shader.PropertyToID("_DarkColor");
     private static readonly int ProgressId = Shader.PropertyToID("_Progress");
     private static readonly int AlphaId = Shader.PropertyToID("_Alpha");
     private static readonly int FlashId = Shader.PropertyToID("_Flash");
-    private static readonly int SpinId = Shader.PropertyToID("_Spin");
-    private static readonly int OpenId = Shader.PropertyToID("_Open");
     private static readonly int StageId = Shader.PropertyToID("_Stage");
-    private static readonly int SlideId = Shader.PropertyToID("_Slide");
-    private static readonly int LitId = Shader.PropertyToID("_Lit");
-    private static readonly int RadiusId = Shader.PropertyToID("_Radius");
+    private static readonly int OrbRadiusId = Shader.PropertyToID("_OrbRadius");
+    private static readonly int ClockId = Shader.PropertyToID("_Clock");
+    private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+    private static readonly int BodyId = Shader.PropertyToID("_Body");
+    private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
 
-    [Header("Parts")]
+    // v5 P1 · 스펙트럼 플라즈마 4톤 복합 색 (모든 단계가 Outer → Mid → Inner → Core 4색으로 입체 전이)
+    private static readonly Color[] P1Outer =
+    {
+        new Color(0.078f, 0.533f, 0.859f, 1f),
+        new Color(0.078f, 0.533f, 0.859f, 1f), // 1단 #1488db 코발트
+        new Color(0.149f, 0.776f, 1.000f, 1f), // 2단 #26c6ff 일렉트릭 시안
+        new Color(0.490f, 0.204f, 1.000f, 1f), // 3단 #7d34ff 사이버 바이올렛
+        new Color(0.776f, 0.094f, 0.596f, 1f), // 4단 #c61898 딥 마젠타
+    };
+    private static readonly Color[] P1Mid =
+    {
+        new Color(0.337f, 0.910f, 1.000f, 1f),
+        new Color(0.337f, 0.910f, 1.000f, 1f), // 1단 #56e8ff 아이스 시안
+        new Color(0.612f, 0.302f, 1.000f, 1f), // 2단 #9c4dff 로열 바이올렛
+        new Color(1.000f, 0.141f, 0.659f, 1f), // 3단 #ff24a8 해머 고유 핫 마젠타
+        new Color(1.000f, 0.235f, 0.784f, 1f), // 4단 #ff3cc8 네온 마젠타
+    };
+    private static readonly Color[] P1Inner =
+    {
+        new Color(0.769f, 0.420f, 1.000f, 1f),
+        new Color(0.769f, 0.420f, 1.000f, 1f), // 1단 #c46bff 라벤더
+        new Color(1.000f, 0.310f, 0.824f, 1f), // 2단 #ff4fd2 네온 오키드
+        new Color(1.000f, 0.545f, 0.902f, 1f), // 3단 #ff8be6 로즈 핑크
+        new Color(0.369f, 0.949f, 1.000f, 1f), // 4단 #5ef2ff 하이퍼 시안
+    };
+    private static readonly Color[] P1Core =
+    {
+        new Color(0.902f, 0.976f, 1.000f, 1f),
+        new Color(0.902f, 0.976f, 1.000f, 1f), // 1단 #e6f9ff
+        new Color(0.957f, 0.902f, 1.000f, 1f), // 2단 #f4e6ff
+        new Color(1.000f, 0.941f, 0.984f, 1f), // 3단 #fff0fb
+        new Color(1.000f, 1.000f, 1.000f, 1f), // 4단 #ffffff
+    };
+    private static readonly Color[] P1Dark =
+    {
+        new Color(0.039f, 0.063f, 0.133f, 1f),
+        new Color(0.039f, 0.063f, 0.133f, 1f), // 1단 #0a1022
+        new Color(0.071f, 0.039f, 0.149f, 1f), // 2단 #120a26
+        new Color(0.118f, 0.031f, 0.118f, 1f), // 3단 #1e081e
+        new Color(0.110f, 0.024f, 0.133f, 1f), // 4단 #1c0622
+    };
+    // 3D 해머(WeaponMeshGlow) 위상별 발광색
+    private static readonly Color[] P1HammerEmission =
+    {
+        new Color(3.56f, 0.42f, 2.30f, 1f),
+        new Color(0.85f, 2.55f, 3.25f, 1f), // 1단 시안×라벤더 기동
+        new Color(2.35f, 0.95f, 3.55f, 1f), // 2단 시안×바이올렛 동기화
+        new Color(3.65f, 0.45f, 2.45f, 1f), // 3단 바이올렛×핫 마젠타 각성
+        new Color(3.90f, 1.35f, 3.55f, 1f), // 4단 마젠타×시안 백열 오버드라이브
+    };
+    // 2~4단 와이어프레임 잔상 교차 다색 발광(홀수/짝수 잔상 색 분리)
+    private static readonly Color[] P1GhostA =
+    {
+        new Color(0.55f, 2.15f, 3.05f, 1f),
+        new Color(0.55f, 2.15f, 3.05f, 1f),
+        new Color(0.50f, 2.45f, 3.35f, 1f), // 2단 시안
+        new Color(2.05f, 0.70f, 3.45f, 1f), // 3단 바이올렛
+        new Color(3.45f, 0.55f, 2.55f, 1f), // 4단 마젠타
+    };
+    private static readonly Color[] P1GhostB =
+    {
+        new Color(2.25f, 1.15f, 3.20f, 1f),
+        new Color(2.25f, 1.15f, 3.20f, 1f),
+        new Color(3.25f, 0.85f, 2.75f, 1f), // 2단 네온 오키드
+        new Color(3.55f, 0.45f, 2.25f, 1f), // 3단 핫 마젠타
+        new Color(0.85f, 3.15f, 3.65f, 1f), // 4단 하이퍼 시안
+    };
+    // 실제 Cinemachine 카메라 지속 진동 강도(v5 '기본' 프리셋: 1~4단 점진 증폭)
+    private static readonly float[] CameraRumbleByStage = { 0f, 0.035f, 0.08f, 0.14f, 0.22f };
+
+    // 단계별 본체 + 해머 연동 애니메이션 사양(Player_HammerCombo_Windup의 Circle 1.50 기준 계승)
+    private const float HammerIdleAngle = 201.44f;
+    private const float HammerIdleScale = 1.30f;
+    private static readonly float[] BodyOffsetX = { 0f, -0.10f, -0.19f, -0.27f, -0.33f };
+    private static readonly float[] BodyOffsetY = { 0f, 0.02f, -0.06f, -0.11f, -0.14f };
+    private static readonly float[] BodyTiltDeg = { 0f, 7f, 13f, 19f, 24f };
+    private static readonly float[] CircleScaleX = { 1.50f, 1.44f, 1.60f, 1.68f, 1.74f };
+    private static readonly float[] CircleScaleY = { 1.50f, 1.56f, 1.38f, 1.30f, 1.25f };
+    private static readonly float[] CircleSpinSpeed = { 0f, 45f, 105f, 195f, 310f };
+
+    private static readonly float[] HammerStageAngles = { 201.44f, 144f, 136f, 128f, 122f };
+    private static readonly float[] HammerStageScales = { 1.30f, 1.48f, 1.64f, 1.80f, 1.94f };
+    private static readonly float[] HammerVibAmps = { 0f, 0.018f, 0.038f, 0.062f, 0.086f };
+    private static readonly float[] BodyVibAmps = { 0f, 0.008f, 0.020f, 0.036f, 0.052f };
+    private static readonly float[] HammerVibFreqs = { 0f, 44f, 58f, 74f, 90f };
+    private static readonly float[] HammerMoteRadii = { 1.0f, 1.35f, 2.25f, 3.20f, 3.95f };
+    private static readonly float[] HammerMoteRates = { 0f, 26f, 44f, 68f, 92f };
+    private static readonly float[] AirflowRates = { 0f, 0f, 22f, 38f, 56f };
+    private static readonly float[] DebrisRates = { 0f, 0f, 0f, 12f, 22f };
+
+    [Header("Body Gear Ring")]
     [SerializeField] private SpriteRenderer ring;
     [SerializeField] private ParticleSystem motes;
     [SerializeField] private ParticleSystem tickSparks;
 
+    [Header("Ground Compression VFX (Stage 2~4)")]
+    [SerializeField] private ParticleSystem groundAirflow;
+    [SerializeField] private ParticleSystem groundDebris;
+
+    [Header("Hammer Charge Stance & Concentric Waves (H1)")]
+    [SerializeField] private GameObject hammerChargeRoot;
+    [SerializeField] private Transform hammerPivot;
+    [SerializeField] private MeshRenderer hammerMeshRenderer;
+    [SerializeField] private SpriteRenderer hammerOrb;
+    [SerializeField] private ParticleSystem hammerConvergeMotes;
+    [SerializeField] private Transform[] hammerGhostPivots;
+    [SerializeField] private MeshRenderer[] hammerGhostRenderers;
+
     [Header("Timing")]
-    [SerializeField, Min(0.01f)] private float appearTime = 0.05f;          // 고리가 나타나는 시간
-    [SerializeField, Min(0.01f)] private float lockFlashTime = 0.2f;        // 체결 순간의 흰빛이 사라지는 시간
-    [SerializeField, Min(0.01f)] private float firedTime = 0.12f;           // 무기를 쏠 때 빨려 들어가는 시간
-    [SerializeField, Min(0.01f)] private float disengagedTime = 0.18f;      // 풀릴 때 벌어지며 꺼지는 시간
-    [SerializeField, Min(0.01f)] private float silentTime = 0.08f;          // 다른 일로 끊겼을 때 사라지는 시간
+    [SerializeField, Min(0.01f)] private float appearTime = 0.05f;
+    [SerializeField, Min(0.01f)] private float lockFlashTime = 0.26f;
+    [SerializeField, Min(0.01f)] private float recoilTime = 0.19f;
+    [SerializeField, Min(0.01f)] private float firedTime = 0.12f;
+    [SerializeField, Min(0.01f)] private float disengagedTime = 0.18f;
+    [SerializeField, Min(0.01f)] private float silentTime = 0.08f;
 
     [Header("Look")]
-    [SerializeField, Range(0f, 1f)] private float paleWhite = 0.55f;        // 호·클램프의 밝은 쪽 색(단계 색에 흰색을 섞는 비율. 낮을수록 단계 색이 선명하다)
-    [SerializeField] private float chargeOpenStart = 1.55f;                 // 준비 시작 때 고리 크기 배율
-    [SerializeField] private float lockOpenKick = 0.14f;                    // 체결 순간 벌어지는 크기
-    [SerializeField] private float chargeSpinStart = 2f, chargeSpinEnd = 11f;   // 준비 중 톱니 회전(라디안/초)
-    [SerializeField] private float waitTickSharpness = 50f;                 // 한 칸 움직일 때의 빠르기
-    [SerializeField, Range(0f, 1f)] private float warningRemaining = 0.3f;  // 이 비율보다 남은 시간이 적으면 깜빡인다
-    [SerializeField] private float warningBlinkInterval = 0.1f;
+    [SerializeField] private float lockOpenKick = 0.14f;
+    [SerializeField] private float chargeSpinStart = 2.6f, chargeSpinEnd = 13.5f;
 
     [Header("Particles")]
-    [SerializeField] private float[] moteRatesByStage = { 45f, 65f, 90f };
-    [SerializeField, Min(1)] private int waitTickCount = 8;                 // 대기 시간을 나누는 칸 수
-    [SerializeField, Min(0)] private int sparksPerTick = 2;
-    [SerializeField, Min(0f)] private float tickSparkSpeedMin = 2.5f, tickSparkSpeedMax = 5.5f;
+    [SerializeField] private float[] moteRatesByStage = { 30f, 48f, 68f, 88f };
 
     private PlayerWeaponDataSO data;
     private PlayerGearUI gearUI;
     private FeedbackPlayer feedbackPlayer;
+    private PlayerController owner;
+    private PlayerWeaponAbility weaponAbility;
     private MaterialPropertyBlock block;
     private SoundHandle chargeLoop, holdLoop;
+    private CinemachineImpulseManager.ImpulseEvent activeHeldShake;
+
+    // Player 본체 & 대기 해머 캐시
+    private SpriteRenderer[] idleHammerRenderers;
+    private bool idleHammerHidden;
+    private Transform reparentedHammerRoot;
+    private Transform modelTransform;
+    private Transform circleTransform;
+    private Vector3 circleBaseScale = new Vector3(1.5f, 1.5f, 1f);
+    private bool bodyPoseApplied;
 
     private Phase phase = Phase.Inactive;
     private EndReason endReason;
     private int stage, lastTick;
-    private float phaseAge, progress, flash, spin, spinTarget;
-    private float alpha, open = 1f, slide, lit;
-    private float ringRadius = 1.34f;
-    private Color stageColor = Color.white;
+    private bool atChargeCap;
+    private float phaseAge, progress, flash, recoil;
+    private Color stageColor = Color.cyan;
+
+    // 본체 + 해머 연동 애니메이션 보간 상태
+    private float hammerBlend;
+    private float curBodyX, curBodyY, curBodyTilt, curCircleSx = 1.5f, curCircleSy = 1.5f, bodyGearSpin;
+    private float currentHammerAngle = HammerIdleAngle;
+    private float currentHammerScale = HammerIdleScale;
 
     public bool IsShowing => phase != Phase.Inactive;
     public bool IsCharging => phase == Phase.Charging;
@@ -85,45 +203,110 @@ public sealed class PlayerGearVisual : MonoBehaviour
     public int LastTick => lastTick;
     public bool IsChargeSoundPlaying => chargeLoop != null && chargeLoop.IsValid;
     public bool IsHoldSoundPlaying => holdLoop != null && holdLoop.IsValid;
+    /// <summary>공통 노란 기어 오오라는 사용자 지시로 제거되어 항상 false.</summary>
+    public bool IsAuraVisible => false;
+    /// <summary>플레이어 주위 원형 톱니 링은 사용자 지시로 제거되어 항상 false.</summary>
+    public bool IsBodyGearRingVisible => ring != null && ring.enabled && ring.gameObject.activeInHierarchy;
+    public bool IsHammerStanceVisible => hammerChargeRoot != null && hammerChargeRoot.activeInHierarchy;
+    public bool IsBodyPoseActive => bodyPoseApplied;
+    public Vector3 AppliedCircleScale => circleTransform != null ? circleTransform.localScale : circleBaseScale;
+    public int ActiveGhostCount { get; private set; }
+    public bool IsGroundAirflowPlaying => groundAirflow != null && groundAirflow.isEmitting;
+    public bool IsHeldCameraShakeActive => activeHeldShake != null;
 
-    public void Initialize(PlayerWeaponDataSO weaponData, PlayerGearUI ui, FeedbackPlayer feedback)
+    public void Initialize(PlayerWeaponDataSO weaponData, PlayerGearUI ui, FeedbackPlayer feedback,
+        PlayerController controller = null, PlayerWeaponAbility ability = null)
     {
         data = weaponData;
         gearUI = ui;
         feedbackPlayer = feedback;
-        block = new MaterialPropertyBlock();   // MonoBehaviour 필드 초기화 중에는 만들 수 없다
-        if (ring != null && ring.sharedMaterial != null)
-            ringRadius = ring.sharedMaterial.GetFloat(RadiusId);
+        owner = controller;
+        weaponAbility = ability;
+        block = new MaterialPropertyBlock();
+        // 플레이어 주위 원형 톱니 링은 사용자 지시로 사용하지 않는다.
+        if (ring != null) ring.enabled = false;
         transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+        BindHammerAndBody();
         Hide();
     }
 
-    public void SetCharging(int targetStage, float fill)
+    private void BindHammerAndBody()
     {
-        if (phase != Phase.Charging || stage != targetStage)
-            BeginCharge(targetStage);
+        if (owner == null || owner.model == null) return;
 
-        progress = Mathf.Clamp01(fill);
-    }
+        modelTransform = owner.model.transform;
+        circleTransform = modelTransform.Find("Circle");
+        if (circleTransform != null)
+            circleBaseScale = circleTransform.localScale;
 
-    public void SetWaiting(int lockedStage, float remaining)
-    {
-        if (phase != Phase.Waiting || stage != lockedStage)
-            Lock(lockedStage);
+        Transform idleModel = modelTransform.Find("WeaponModel/HammerModel");
+        if (idleModel != null)
+            idleHammerRenderers = idleModel.GetComponentsInChildren<SpriteRenderer>(true);
 
-        progress = Mathf.Clamp01(remaining);
-
-        int tick = Mathf.FloorToInt((1f - progress) * waitTickCount);
-        if (tick > lastTick)
+        if (hammerChargeRoot != null)
         {
-            lastTick = tick;
-            if (tick < waitTickCount)
-                Tick();
+            // FacingModel/Model 아래에 두어 좌우 반전과 본체 기울기·웅크림을 자동으로 따른다.
+            reparentedHammerRoot = hammerChargeRoot.transform;
+            reparentedHammerRoot.SetParent(modelTransform, false);
+            reparentedHammerRoot.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            reparentedHammerRoot.localScale = Vector3.one;
+            hammerChargeRoot.SetActive(false);
+
+            var fixedBody = owner.GetComponent<FixedMotionBody>();
+            if (fixedBody != null) fixedBody.RefreshGraphics();
         }
     }
 
+    /// <summary>연속 홀드 차징 상태 갱신(0.09s 탭 유예 후 개시 · 보유 게이지 상한 도달 시 유지 루프 전환).</summary>
+    public void SetChargeState(int preparedStage, float nextFill, bool stageJustReached, bool isAtCap = false)
+    {
+        int clampedStage = Mathf.Clamp(preparedStage, 1, ClampCount);
+        bool freshStart = phase != Phase.Charging;
+        if (freshStart)
+        {
+            phase = Phase.Charging;
+            phaseAge = 0f;
+            hammerBlend = 0f;
+            curBodyX = 0f;
+            curBodyY = 0f;
+            curBodyTilt = 0f;
+            curCircleSx = circleBaseScale.x;
+            curCircleSy = circleBaseScale.y;
+            bodyGearSpin = 0f;
+            currentHammerAngle = HammerIdleAngle;
+            currentHammerScale = HammerIdleScale;
+            atChargeCap = isAtCap;
+        }
+
+        if (freshStart || stageJustReached || stage != clampedStage)
+        {
+            EnterStagePresentation(clampedStage, isAtCap);
+        }
+        else if (atChargeCap != isAtCap)
+        {
+            atChargeCap = isAtCap;
+            StartStageLoopSound(clampedStage, isAtCap);
+        }
+
+        progress = Mathf.Clamp01(nextFill);
+    }
+
+    public void SetCharging(int targetStage, float fill) => SetChargeState(targetStage, fill, false);
+    public void SetWaiting(int lockedStage, float remaining) => SetChargeState(lockedStage, 1f, false);
+
+    // 공통 노란 기어 오오라는 제거됨(외부 호출 호환용 무동작 유지)
+    public void SetGearSkillAura(bool active) { }
+    public void TriggerGearAuraPulse(float duration = 0.55f) { }
+
     public void End(EndReason reason)
     {
+        StopCameraShake();
+        RestoreIdleHammer();
+        RestoreBodyPose();
+        HideHammerChargeObjects();
+        StopGroundEffects(true);
+
         if (phase == Phase.Inactive || phase == Phase.Ending)
             return;
 
@@ -141,83 +324,85 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void OnDisable()
     {
-        StopLoops();   // Player가 꺼지거나 방을 옮겨도 소리가 남지 않게 한다
+        StopCameraShake();
+        StopLoops();
+        RestoreIdleHammer();
+        RestoreBodyPose();
+        HideHammerChargeObjects();
+        StopGroundEffects(true);
     }
 
-    private void BeginCharge(int targetStage)
+    private void OnDestroy()
+    {
+        StopCameraShake();
+        StopLoops();
+        RestoreIdleHammer();
+        RestoreBodyPose();
+        if (reparentedHammerRoot != null)
+            Destroy(reparentedHammerRoot.gameObject);
+    }
+
+    private void EnterStagePresentation(int reachedStage, bool isAtCap)
     {
         StopLoops();
-        stage = targetStage;
-        phase = Phase.Charging;
-        phaseAge = 0f;
-        flash = 0f;
-        spinTarget = spin;
+        StopCameraShake();
+        stage = reachedStage;
+        atChargeCap = isAtCap;
+        int s = Mathf.Clamp(stage, 1, ClampCount);
+        flash = 1f;
+        recoil = 1f;
         ApplyStageColor();
 
         GearStagePresentation presentation = GetPresentation(stage);
-        if (presentation != null && SoundManager.Instance != null)
-            chargeLoop = SoundManager.Instance.PlayLoop(presentation.chargeSound, transform.position);
+        if (presentation != null && feedbackPlayer != null && presentation.lockFeedback != null)
+        {
+            // 해머 차징 중에는 동심원 파동이 모이는 해머 헤드 위치에서 체결 버스트와 카메라 킥을 재생한다.
+            Transform burstAnchor = (IsHammerActive && hammerOrb != null) ? hammerOrb.transform : transform;
+            feedbackPlayer.Play(presentation.lockFeedback, burstAnchor);
+        }
+
+        StartStageLoopSound(stage, isAtCap);
+
+        // 단계별 실제 Cinemachine 카메라 지속 진동 시작(종료·캔슬·비활성화 시 반드시 해제)
+        FeedbackPlayer fp = feedbackPlayer != null ? feedbackPlayer : FeedbackPlayer.Instance;
+        if (fp != null && CameraRumbleByStage[s] > 0f)
+            activeHeldShake = fp.BeginHeldShake(CameraRumbleByStage[s], transform.position);
 
         if (motes != null)
         {
             var main = motes.main;
-            main.startColor = Color.Lerp(stageColor, Color.white, 0.25f);
+            main.startColor = new ParticleSystem.MinMaxGradient(P1Outer[s], P1Inner[s]);
             var emission = motes.emission;
-            emission.rateOverTime = moteRatesByStage[Mathf.Clamp(stage - 1, 0, moteRatesByStage.Length - 1)];
-            motes.Play(true);
+            int idx = Mathf.Clamp(stage - 1, 0, moteRatesByStage.Length - 1);
+            emission.rateOverTime = moteRatesByStage[idx];
+            if (!motes.isPlaying) motes.Play(true);
         }
-
-        ring.enabled = true;
     }
 
-    private void Lock(int lockedStage)
+    private void StartStageLoopSound(int forStage, bool isAtCap)
     {
         StopLoops();
-        stage = lockedStage;
-        phase = Phase.Waiting;
-        phaseAge = 0f;
-        lastTick = 0;
-        flash = 1f;
-        spinTarget = spin;
-        ApplyStageColor();
+        if (SoundManager.Instance == null) return;
 
-        if (motes != null)
-            motes.Stop(true, ParticleSystemStopBehavior.StopEmitting);
-
-        if (SoundManager.Instance != null && data != null)
-            holdLoop = SoundManager.Instance.PlayLoop(data.gearHoldSound, transform.position);
-
-        GearStagePresentation presentation = GetPresentation(stage);
-        if (presentation != null && feedbackPlayer != null)
-            feedbackPlayer.Play(presentation.lockFeedback, transform);
-
-        ring.enabled = true;
-    }
-
-    private void Tick()
-    {
-        spinTarget += Mathf.PI / 6f;   // 톱니 한 칸(12개)
-
-        if (SoundManager.Instance != null && data != null)
-            SoundManager.Instance.PlaySound(data.gearTickSound, transform.position);
-
-        if (tickSparks == null)
-            return;
-
-        for (int i = 0; i < sparksPerTick; i++)
+        // 보유 게이지 상한 도달 시 상승 차징음 대신 안정된 유지 루프(Hold)를 재생한다.
+        if (isAtCap || forStage >= ClampCount)
         {
-            float angle = Random.Range(0f, Mathf.PI * 2f);
-            Vector2 outward = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            Vector2 tangent = new Vector2(-outward.y, outward.x);
-            tickSparks.Emit(new ParticleSystem.EmitParams
-            {
-                position = transform.position + (Vector3)(outward * ringRadius),
-                velocity = (tangent + outward * 0.4f) * Random.Range(tickSparkSpeedMin, tickSparkSpeedMax),
-                startColor = Color.Lerp(stageColor, Color.white, 0.4f),
-                applyShapeToPosition = false,
-            }, 1);
+            GearStagePresentation holdPres = GetPresentation(ClampCount);
+            if (holdPres != null && holdPres.chargeSound != null && holdPres.chargeSound.clip != null)
+                holdLoop = SoundManager.Instance.PlayLoop(holdPres.chargeSound, transform.position);
+            return;
         }
+
+        GearStagePresentation pres = GetPresentation(forStage);
+        if (pres != null && pres.chargeSound != null && pres.chargeSound.clip != null)
+            chargeLoop = SoundManager.Instance.PlayLoop(pres.chargeSound, transform.position);
     }
+
+    private bool IsHammerActive =>
+        hammerChargeRoot != null
+        && weaponAbility != null
+        && weaponAbility.IsHammerEquipped
+        && (owner == null || owner.Health == null || !owner.Health.IsDead);
 
     private void LateUpdate()
     {
@@ -227,25 +412,13 @@ public sealed class PlayerGearVisual : MonoBehaviour
         float dt = Time.deltaTime;
         phaseAge += dt;
         flash = Mathf.MoveTowards(flash, 0f, dt / lockFlashTime);
+        recoil = Mathf.MoveTowards(recoil, 0f, dt / recoilTime);
 
         switch (phase)
         {
             case Phase.Charging:
-                spin += Mathf.Lerp(chargeSpinStart, chargeSpinEnd, progress) * dt;
-                spinTarget = spin;
-                alpha = Mathf.Clamp01(phaseAge / appearTime);
-                open = Mathf.Lerp(chargeOpenStart, 1f, 1f - Mathf.Pow(1f - progress, 3f));
-                slide = 1f - progress;
-                lit = progress;
-                break;
-
-            case Phase.Waiting:
-                spin = Mathf.Lerp(spin, spinTarget, 1f - Mathf.Exp(-waitTickSharpness * dt));
-                bool blink = progress < warningRemaining && Mathf.Repeat(phaseAge, warningBlinkInterval * 2f) >= warningBlinkInterval;
-                alpha = blink ? 0.55f : 1f;
-                open = 1f + lockOpenKick * flash;
-                slide = 0f;
-                lit = 1f;
+                UpdateHammerAndBodyAnimation(dt);
+                UpdateGroundEffects();
                 break;
 
             case Phase.Ending:
@@ -254,11 +427,272 @@ public sealed class PlayerGearVisual : MonoBehaviour
                     Hide();
                     return;
                 }
-                EvaluateEnding();
                 break;
         }
+    }
 
-        Apply();
+    private void UpdateHammerAndBodyAnimation(float dt)
+    {
+        if (!IsHammerActive)
+        {
+            RestoreIdleHammer();
+            RestoreBodyPose();
+            HideHammerChargeObjects();
+            return;
+        }
+
+        HideIdleHammer();
+        if (!hammerChargeRoot.activeSelf)
+        {
+            hammerChargeRoot.SetActive(true);
+            if (hammerConvergeMotes != null)
+            {
+                hammerConvergeMotes.Clear(true);
+                hammerConvergeMotes.Play(true);
+            }
+        }
+
+        hammerBlend = Mathf.MoveTowards(hammerBlend, 1f, dt / 0.075f);
+        int s = Mathf.Clamp(stage, 1, ClampCount);
+        float ease = 1f - Mathf.Exp(-16f * dt);
+        float now = Time.time;
+
+        // 1) 본체 + 해머 단계별 목표 보간 (기본공격 콤보의 Scale/Tilt/Position 언어 적용)
+        float tgtBx = BodyOffsetX[s];
+        float tgtBy = BodyOffsetY[s];
+        float tgtTilt = BodyTiltDeg[s];
+        float tgtSx = CircleScaleX[s];
+        float tgtSy = CircleScaleY[s];
+        float tgtAngle = s < ClampCount ? Mathf.Lerp(HammerStageAngles[s], HammerStageAngles[s + 1], progress * 0.35f) : HammerStageAngles[ClampCount];
+        float tgtScale = s < ClampCount ? Mathf.Lerp(HammerStageScales[s], HammerStageScales[s + 1], progress * 0.35f) : HammerStageScales[ClampCount];
+
+        curBodyX = Mathf.Lerp(curBodyX, tgtBx, ease);
+        curBodyY = Mathf.Lerp(curBodyY, tgtBy, ease);
+        curBodyTilt = Mathf.Lerp(curBodyTilt, tgtTilt, ease);
+        curCircleSx = Mathf.Lerp(curCircleSx, tgtSx, ease);
+        curCircleSy = Mathf.Lerp(curCircleSy, tgtSy, ease);
+        currentHammerAngle = Mathf.Lerp(currentHammerAngle, tgtAngle, hammerBlend < 0.99f ? hammerBlend : ease);
+        currentHammerScale = Mathf.Lerp(currentHammerScale, tgtScale, hammerBlend < 0.99f ? hammerBlend : ease);
+        bodyGearSpin += CircleSpinSpeed[s] * dt;
+
+        // 2) 본체 + 해머 연동 진동 & 체결 리코일 스쿼시 & 단계별 호흡 맥동
+        float freq = HammerVibFreqs[s];
+        float waveX = Mathf.Sin(now * freq) + Mathf.Cos(now * freq * 1.67f) * 0.45f;
+        float waveY = Mathf.Cos(now * freq * 1.29f) + Mathf.Sin(now * freq * 2.09f) * 0.35f;
+        float hVx = waveX * HammerVibAmps[s];
+        float hVy = waveY * HammerVibAmps[s];
+        float bVx = waveX * BodyVibAmps[s];
+        float bVy = waveY * BodyVibAmps[s];
+
+        float breath = s >= 2 ? Mathf.Sin(now * (5.5f + s * 2.5f)) * (0.03f + (s - 2) * 0.03f) : 0f;
+        float recoilSq = recoil * 0.18f;
+
+        if (modelTransform != null)
+        {
+            modelTransform.localPosition = new Vector3(curBodyX + bVx, curBodyY - recoilSq * 0.40f + bVy, 0f);
+            modelTransform.localRotation = Quaternion.Euler(0f, 0f, curBodyTilt);
+            bodyPoseApplied = true;
+        }
+        if (circleTransform != null)
+        {
+            float sx = curCircleSx + recoilSq + breath;
+            float sy = curCircleSy - recoilSq - breath;
+            circleTransform.localScale = new Vector3(sx, sy, circleBaseScale.z);
+            circleTransform.localRotation = Quaternion.Euler(0f, 0f, bodyGearSpin);
+            bodyPoseApplied = true;
+        }
+
+        // 3) 메인 해머 거치 자세 & 위상별 발광색
+        float rad = currentHammerAngle * Mathf.Deg2Rad;
+        float grip = (0.06f + s * 0.025f) * hammerBlend;
+        Vector3 mainPos = new Vector3(Mathf.Cos(rad) * grip + hVx, Mathf.Sin(rad) * grip + hVy, 0f);
+        Quaternion mainRot = Quaternion.Euler(0f, 0f, currentHammerAngle - 90f);
+        Vector3 mainScale = Vector3.one * currentHammerScale;
+
+        if (hammerPivot != null)
+        {
+            hammerPivot.localPosition = mainPos;
+            hammerPivot.localRotation = mainRot;
+            hammerPivot.localScale = mainScale;
+        }
+        if (hammerMeshRenderer != null)
+        {
+            hammerMeshRenderer.GetPropertyBlock(block);
+            block.SetColor(EmissionColorId, P1HammerEmission[s]);
+            block.SetFloat(IntensityId, 1.55f + s * 0.20f + flash * 0.65f);
+            hammerMeshRenderer.SetPropertyBlock(block);
+        }
+
+        // 4) 2~4단 3D 해머 다색 진동 잔상(Ghost Afterimages: 0 / 1 / 2 / 3겹)
+        int desiredGhosts = s >= 4 ? 3 : (s == 3 ? 2 : (s == 2 ? 1 : 0));
+        ActiveGhostCount = 0;
+        if (hammerGhostPivots != null && hammerGhostRenderers != null)
+        {
+            int count = Mathf.Min(hammerGhostPivots.Length, hammerGhostRenderers.Length);
+            for (int g = 0; g < count; g++)
+            {
+                bool show = g < desiredGhosts;
+                if (hammerGhostPivots[g] == null || hammerGhostRenderers[g] == null) continue;
+                hammerGhostPivots[g].gameObject.SetActive(show);
+                if (!show) continue;
+
+                ActiveGhostCount++;
+                float mult = 1.4f + (g + 1) * 1.1f;
+                float gx = hVx * mult + Mathf.Sin(now * 72f + (g + 1) * 2.1f) * (0.018f * s);
+                float gy = hVy * mult + Mathf.Cos(now * 65f + (g + 1) * 2.7f) * (0.018f * s);
+                hammerGhostPivots[g].localPosition = new Vector3(Mathf.Cos(rad) * grip + gx, Mathf.Sin(rad) * grip + gy, 0f);
+                hammerGhostPivots[g].localRotation = mainRot;
+                hammerGhostPivots[g].localScale = mainScale;
+
+                hammerGhostRenderers[g].GetPropertyBlock(block);
+                block.SetColor(EmissionColorId, (g & 1) == 0 ? P1GhostA[s] : P1GhostB[s]);
+                block.SetFloat(BodyId, 0f);
+                block.SetFloat(AlphaId, 0.38f / (g + 1));
+                block.SetFloat(IntensityId, 1.85f);
+                hammerGhostRenderers[g].SetPropertyBlock(block);
+            }
+        }
+
+        // 5) 해머 헤드 중심 v5 P1 4톤 다층 동심원 수렴 파동 셰이더(화살표 ZERO · 월드 스케일 보정으로 반경 일정 유지)
+        if (hammerOrb != null)
+        {
+            hammerOrb.enabled = true;
+            float invScale = 1f / Mathf.Max(0.5f, currentHammerScale);
+            float quadScale = (OrbHalfSize * 2f / QuadSize) * invScale;
+            hammerOrb.transform.localScale = new Vector3(quadScale, quadScale, 1f);
+            if (hammerPivot != null)
+                hammerOrb.transform.localRotation = Quaternion.Inverse(hammerPivot.localRotation);
+
+            hammerOrb.GetPropertyBlock(block);
+            block.SetColor(OuterColorId, P1Outer[s]);
+            block.SetColor(MidColorId, P1Mid[s]);
+            block.SetColor(InnerColorId, P1Inner[s]);
+            block.SetColor(CoreColorId, P1Core[s]);
+            block.SetColor(DarkColorId, P1Dark[s]);
+            block.SetFloat(StageId, s);
+            block.SetFloat(ProgressId, progress);
+            block.SetFloat(OrbRadiusId, 0.46f);
+            block.SetFloat(AlphaId, hammerBlend);
+            block.SetFloat(FlashId, flash);
+            block.SetFloat(ClockId, now);
+            hammerOrb.SetPropertyBlock(block);
+        }
+
+        // 6) 사방 수렴 스트림 (단계별 동심원 반경에 맞춰 Outer → Inner 복합색으로 흡입)
+        if (hammerConvergeMotes != null)
+        {
+            float invScale = 1f / Mathf.Max(0.5f, currentHammerScale);
+            float spawnR = HammerMoteRadii[s] * invScale;
+            const float life = 0.26f;
+            var main = hammerConvergeMotes.main;
+            main.startColor = new ParticleSystem.MinMaxGradient(P1Outer[s], P1Inner[s]);
+            main.startLifetime = life;
+            main.startSpeed = -spawnR / life;
+            var shape = hammerConvergeMotes.shape;
+            shape.radius = spawnR;
+            var emission = hammerConvergeMotes.emission;
+            emission.rateOverTime = HammerMoteRates[s];
+            if (!hammerConvergeMotes.isPlaying) hammerConvergeMotes.Play(true);
+        }
+    }
+
+    private void UpdateGroundEffects()
+    {
+        bool grounded = owner != null && owner.IsGrounded;
+        int s = Mathf.Clamp(stage, 1, ClampCount);
+
+        if (groundAirflow != null)
+        {
+            bool wantAirflow = grounded && s >= 2;
+            if (wantAirflow)
+            {
+                var main = groundAirflow.main;
+                main.startColor = new ParticleSystem.MinMaxGradient(P1Outer[s], P1Inner[s]);
+                var em = groundAirflow.emission;
+                em.rateOverTime = AirflowRates[s];
+                if (!groundAirflow.isPlaying) groundAirflow.Play(true);
+            }
+            else if (groundAirflow.isEmitting)
+            {
+                groundAirflow.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            }
+        }
+
+        if (groundDebris != null)
+        {
+            bool wantDebris = grounded && s >= 3;
+            if (wantDebris)
+            {
+                var main = groundDebris.main;
+                main.startColor = new ParticleSystem.MinMaxGradient(P1Mid[s], P1Core[s]);
+                var em = groundDebris.emission;
+                em.rateOverTime = DebrisRates[s];
+                if (!groundDebris.isPlaying) groundDebris.Play(true);
+            }
+            else if (groundDebris.isEmitting)
+            {
+                groundDebris.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            }
+        }
+    }
+
+    private void StopGroundEffects(bool clear)
+    {
+        var behavior = clear ? ParticleSystemStopBehavior.StopEmittingAndClear : ParticleSystemStopBehavior.StopEmitting;
+        if (groundAirflow != null) groundAirflow.Stop(true, behavior);
+        if (groundDebris != null) groundDebris.Stop(true, behavior);
+    }
+
+    private void HideHammerChargeObjects()
+    {
+        ActiveGhostCount = 0;
+        if (hammerGhostPivots != null)
+        {
+            for (int i = 0; i < hammerGhostPivots.Length; i++)
+                if (hammerGhostPivots[i] != null) hammerGhostPivots[i].gameObject.SetActive(false);
+        }
+        if (hammerChargeRoot != null && hammerChargeRoot.activeSelf)
+            hammerChargeRoot.SetActive(false);
+        if (hammerConvergeMotes != null)
+            hammerConvergeMotes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+    }
+
+    private void HideIdleHammer()
+    {
+        if (idleHammerHidden || idleHammerRenderers == null) return;
+        for (int i = 0; i < idleHammerRenderers.Length; i++)
+        {
+            if (idleHammerRenderers[i] != null && idleHammerRenderers[i].enabled)
+                idleHammerRenderers[i].enabled = false;
+        }
+        idleHammerHidden = true;
+    }
+
+    private void RestoreIdleHammer()
+    {
+        if (!idleHammerHidden || idleHammerRenderers == null) return;
+        for (int i = 0; i < idleHammerRenderers.Length; i++)
+        {
+            if (idleHammerRenderers[i] != null)
+                idleHammerRenderers[i].enabled = true;
+        }
+        idleHammerHidden = false;
+    }
+
+    private void RestoreBodyPose()
+    {
+        if (!bodyPoseApplied) return;
+        if (modelTransform != null)
+        {
+            modelTransform.localPosition = Vector3.zero;
+            modelTransform.localRotation = Quaternion.identity;
+        }
+        if (circleTransform != null)
+        {
+            circleTransform.localScale = circleBaseScale;
+            circleTransform.localRotation = Quaternion.identity;
+        }
+        bodyPoseApplied = false;
     }
 
     private float EndDuration()
@@ -271,54 +705,19 @@ public sealed class PlayerGearVisual : MonoBehaviour
         };
     }
 
-    private void EvaluateEnding()
-    {
-        float t = Mathf.Clamp01(phaseAge / EndDuration());
-        float startAlpha = alpha;
-        switch (endReason)
-        {
-            case EndReason.Fired:
-                open = Mathf.Lerp(1f, 0.72f, 1f - (1f - t) * (1f - t));
-                alpha = (1f - t) * (1f - t);
-                flash = Mathf.Max(flash, 0.6f * (1f - t));
-                break;
-            case EndReason.Disengaged:
-                open = Mathf.Lerp(1f, 1.22f, t);
-                alpha = (1f - t) * (Mathf.Repeat(phaseAge, 0.05f) < 0.025f ? 1f : 0.4f);   // 전원이 나가듯 깜빡이며 꺼진다
-                break;
-            default:
-                alpha = Mathf.Min(startAlpha, 1f - t);
-                break;
-        }
-    }
-
-    private void Apply()
-    {
-        if (ring == null)
-            return;
-
-        ring.GetPropertyBlock(block);
-        block.SetColor(StageColorId, stageColor);
-        block.SetColor(PaleColorId, Color.Lerp(stageColor, Color.white, paleWhite));
-        block.SetFloat(ProgressId, progress);
-        block.SetFloat(AlphaId, alpha);
-        block.SetFloat(FlashId, flash);
-        block.SetFloat(SpinId, spin);
-        block.SetFloat(OpenId, open);
-        block.SetFloat(StageId, Mathf.Min(stage, ClampCount));
-        block.SetFloat(SlideId, slide);
-        block.SetFloat(LitId, lit);
-        ring.SetPropertyBlock(block);
-    }
-
     private void Hide()
     {
         phase = Phase.Inactive;
         phaseAge = 0f;
-        progress = flash = spin = spinTarget = alpha = slide = lit = 0f;
-        open = 1f;
+        progress = flash = recoil = 0f;
         stage = lastTick = 0;
+        atChargeCap = false;
+        StopCameraShake();
         StopLoops();
+        RestoreIdleHammer();
+        RestoreBodyPose();
+        HideHammerChargeObjects();
+        StopGroundEffects(true);
         if (ring != null) ring.enabled = false;
         if (motes != null) motes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         if (tickSparks != null) tickSparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -326,7 +725,8 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void ApplyStageColor()
     {
-        stageColor = gearUI != null ? gearUI.GetStageColor(stage) : Color.white;
+        int s = Mathf.Clamp(stage, 1, ClampCount);
+        stageColor = gearUI != null ? gearUI.GetStageColor(s) : P1Mid[s];
     }
 
     private GearStagePresentation GetPresentation(int forStage)
@@ -336,6 +736,15 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
         int index = forStage - 1;
         return index >= 0 && index < data.gearStagePresentations.Length ? data.gearStagePresentations[index] : null;
+    }
+
+    private void StopCameraShake()
+    {
+        if (activeHeldShake == null) return;
+        FeedbackPlayer fp = feedbackPlayer != null ? feedbackPlayer : FeedbackPlayer.Instance;
+        if (fp != null)
+            fp.EndHeldShake(activeHeldShake);
+        activeHeldShake = null;
     }
 
     private void StopLoops()

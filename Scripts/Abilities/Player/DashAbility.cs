@@ -39,6 +39,8 @@ public class DashAbility : PlayerAbility
     protected override bool CanDo()
     {
         var attack = manager.AttackAbility;
+        if (attack != null && attack.IsGearCharging)
+            return true;
         if (manager.StateMachine.CurrentState == PlayerState.Attack && attack != null
             && (attack.IsStoringSkill || attack.IsMachineGunAttacking))
             return true;
@@ -59,6 +61,8 @@ public class DashAbility : PlayerAbility
 
         lastDashTime = Time.time;
         var attack = manager.AttackAbility;
+        if (attack != null && attack.IsGearCharging)
+            attack.CancelGearForAction();
         manager.InterruptAbilitiesExcept(attack != null && attack.IsMachineGunAttacking ? attack : null);
         StartDash();
     }

@@ -39,8 +39,10 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 점프가 지금 공격을 끊고 나갈 수 있는지(2026-11-21 사용자 지시 "공격 중 점프도 대시와 똑같이", JumpAbility.TryJump).
     // 대시와 같은 범위다: 회수 단계(PlayerStateMachine.CanPerform의 대시 조건)와 기술 저장 중. 기관총 연사는 끊지 않고 쏘면서 뛰므로 제외한다.
     public bool CanJumpCancel => IsActive && !IsMachineGunAttacking && (isStoringSkill || abilityState == AbilityState.Recover);
-    // 상호작용·크레인 탑승이 지금 공격을 끊고 나갈 수 있는지(후딜레이 Recover·기술 저장 중·기관총 연사 중 - 주무기·보조무기 공통).
-    public bool CanInteractCancel => IsActive && (isStoringSkill || abilityState == AbilityState.Recover || IsMachineGunAttacking);
+    // 상호작용·크레인 탑승이 지금 공격을 끊고 나갈 수 있는지(기어 차징 중·후딜레이 Recover·기술 저장 중·기관총 연사 중).
+    public bool CanInteractCancel => IsGearCharging || (IsActive && (isStoringSkill || abilityState == AbilityState.Recover || IsMachineGunAttacking));
+    /// <summary>현재 장착한 기본 무기가 해머인지(해머 전용 기어 차징 자세 표시용).</summary>
+    public bool IsHammerEquipped => ActiveArmamentId == "Hammer" || (normalWeapon != null && normalWeapon.weaponName == hammerWeaponName);
     // 상호작용 선입력을 잠시 보류해야 하는 실제 공격 실행 구간(Windup·Execute, 기관총 제외).
     public bool IsAttackActionLocked => IsActive && !CanInteractCancel;
     public Vector2 PrimaryFireDirection { get; private set; } = Vector2.right;
@@ -54,7 +56,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private bool restoreStorageIdle;
     public bool QueuePrimaryStarShot(RangedWeaponSO weapon, WeaponBaseSO.DamageInfo damage, Vector2 direction)
         => starAim != null && starAim.Queue(weapon, damage, direction);
-    public const int StoredSkillCapacity = 3;
+    public const int StoredSkillCapacity = 2;
     private readonly List<StoredGearSkill> storedSkills = new();
     public IReadOnlyList<StoredGearSkill> StoredSkills => storedSkills;
     public float GetStoredSkillCooldownRemaining(int slotIndex)
@@ -124,6 +126,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 저장 기술 사용 입력(아래 + 공격). 누른 순간 아래가 들어 있고 저장해 둔 기술이 있으면 기본 공격 버퍼 대신 여기에 넣는다(2026-11-17).
     // 기본 공격 중이면 곧바로 그 공격을 끊고 쓰고, 다른 기술 중이면 남겨 두었다가 그 기술이 끝나는 프레임에 쓴다(회수 중에 누른 것은 끝날 때까지 유지).
     private readonly InputBuffer storedSkillBuffer = new(0f);
+    // 기어 1단계 짧은 탭(눌렀다 떼기) 선입력: 공격 콤보 중 최단 후딜레이(Recover 첫 프레임)에 기어 1스킬을 발동한다.
+    private readonly InputBuffer gearStage1Buffer = new(0f);
     // 아래와 공격을 거의 함께 눌렀는데 공격이 한두 프레임 먼저 들어온 경우: 그 공격 키를 누르고 있는 채 이 시간 안에 아래가 들어오면 아래 + 공격으로 본다.
     private const float SimultaneousInputWindow = 0.1f;
     private float primaryPressTime = -999f;
@@ -137,6 +141,9 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 공격·기술 중에 새로 누른 Gear 키(2026-11-17). 끝났을 때 키를 아직 누르고 있으면 충전을 시작한다.
     private bool gearPressQueued;
     private bool gearKeyDown;
+    private bool gearTapPressPending;
+    private float gearQueuedPressTime = -999f;
+    public bool HasBufferedGearStage1 => gearStage1Buffer.IsValid;
     // 공격마다 하나씩 늘리는 번호. 지난 공격의 코루틴이 다음 공격을 회수로 넘기지 못하게 한다(기술을 끝나는 프레임에 바로 이을 때).
     private int attackRun;
     private readonly Dictionary<WeaponBaseSO, float> weaponLastUseTimes = new();
@@ -189,25 +196,48 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         Waiting
     }
 
+    public const int MaxGearStage = 4;
     private GearState gearState = GearState.Inactive;
     private int gearStage = 0;
     private int chargingTargetStage = 0;
     private float gearTimer = 0f;
     private bool isGearHeld = false;
-    // 대기(Waiting) 중 기어 키를 다시 눌러 다음 단계 충전을 바로 시작했는지(빠른 장전, 2026-11-26 기초 훈련 빠른 장전 수업).
-    // 대기 중 다시 누른 분기에서만 켜고, 처음 1단계를 시작하거나 누른 채 기다려 자동으로 넘어가거나 기어가 풀리면 끈다.
     private bool gearQuickCharged = false;
+    private bool isGearSkillExecution = false;
+    private float gearTapGraceElapsed = 0f;
+    private bool gearChargePresented = false;
 
-    // 기어 상태의 읽기 전용 공개 값과 알림(2026-11-26). 기초 훈련 안내(TutorialWaveGuide)가 리플렉션 대신 읽고 구독한다.
-    // GearState 열거형은 검증 도구가 NonPublic 중첩 형식으로 찾으므로 공개하지 않고 bool·int 값으로만 내보낸다.
-    /// <summary>기어 단계를 충전하는 중인지.</summary>
+    /// <summary>기어 단계를 홀드 차징하는 중인지.</summary>
     public bool IsGearCharging => gearState == GearState.Charging;
-    /// <summary>기어 단계가 준비되어 발동·저장·다음 단계 입력을 기다리는 중인지.</summary>
-    public bool IsGearWaiting => gearState == GearState.Waiting;
-    /// <summary>준비된 기어 단계(대기 중이면 1~3, 아니면 0).</summary>
-    public int GearStage => gearState == GearState.Waiting ? gearStage : 0;
-    /// <summary>지금 충전 중이거나 준비된 단계가 빠른 장전(대기 중 다시 누름)으로 올라온 것인지.</summary>
-    public bool IsGearQuickCharged => gearState != GearState.Inactive && gearQuickCharged;
+    /// <summary>순간 탭 유예시간을 지나 실제 차징 연출·소리가 시작되었는지.</summary>
+    public bool IsGearChargePresented => gearState == GearState.Charging && gearChargePresented;
+    /// <summary>빠른차지 및 대기 상태는 제거되어 항상 false.</summary>
+    public bool IsGearWaiting => false;
+    /// <summary>현재 준비 완료된 기어 단계(차징 중이면 1~4, 아니면 0).</summary>
+    public int GearStage => gearState == GearState.Charging ? gearStage : 0;
+    /// <summary>현재 보유 스킬 게이지 칸 수(0~4)에 따라 충전 가능한 최대 기어 단계.</summary>
+    public int MaxAllowedGearStage => GetAvailableGearStageCap();
+    /// <summary>현재 단계에서 다음 단계로 차징 중인 진행률(0~1, 최대 허용 단계 도달 시 1).</summary>
+    public float GearChargeProgress
+    {
+        get
+        {
+            if (gearState != GearState.Charging) return 0f;
+            int stageCap = GetAvailableGearStageCap();
+            if (gearStage >= stageCap || gearStage >= MaxGearStage) return 1f;
+            return Mathf.Clamp01(gearTimer / Mathf.Max(0.0001f, weaponData != null ? weaponData.GetGearChargeDuration(gearStage + 1) : 1f));
+        }
+    }
+    /// <summary>기어 차징 단계별 이동 속도 배율(비차징 1.0, 1~3단 점진 감소, 4단 0.0).</summary>
+    public float GearChargeMoveSpeedMultiplier => gearState == GearState.Charging
+        ? (weaponData != null ? weaponData.GetGearChargeMoveSpeedMultiplier(gearStage) : (gearStage >= MaxGearStage ? 0f : Mathf.Max(0f, 1f - gearStage * 0.25f)))
+        : 1f;
+    /// <summary>빠른차지 삭제로 항상 false.</summary>
+    public bool IsGearQuickCharged => false;
+    /// <summary>현재 기어 스킬(직접 발동 또는 저장 스킬 발동)을 실행 중인지(공통 노란 기어 오오라 표시용).</summary>
+    public bool IsPerformingGearSkill => IsActive && !isStoringSkill && (isGearSkillExecution || executionSetIndex >= 0);
+    /// <summary>4단계 특수 메커니즘 발동 알림(실제 발동 기술 미정, 확장 훅).</summary>
+    public event System.Action<int> GearStage4Activated;
     /// <summary>현재 스킬 게이지.</summary>
     public float SkillGaugeValue => skillGauge;
     internal float SkillGaugeCapacity => maxSkillGauge;
@@ -246,8 +276,9 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // Gear·무기 변경의 몸 둘레 표시. DashAbility처럼 실행 중에 Player 아래에 만든다.
     private PlayerGearVisual gearVisual;
     private PlayerWeaponSwapVisual weaponSwapVisual;
-    // 스킬 게이지를 몸 옆 배터리로 보여 주는 표시(2026-11-15, 날아오는 구슬 대신). 게이지는 적중 즉시 오른다.
-    private PlayerSkillBatteryVisual skillBattery;
+    private PlayerSkillMemoryVisual skillMemoryVisual;
+    public PlayerGearVisual GearVisual => gearVisual;
+    public PlayerSkillMemoryVisual SkillMemoryVisual => skillMemoryVisual;
 
     public override void Initialize(AbilityManager manager)
     {
@@ -266,6 +297,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         normalWeaponBuffer.SetBufferTime(data.inputBufferTime);
         storedSkillBuffer.SetBufferTime(data.inputBufferTime);
+        gearStage1Buffer.SetBufferTime(data.inputBufferTime);
         secondaryWeaponBuffer.SetBufferTime(data.inputBufferTime);
 
         controller.OnNormalWeapon += RegisterNormalAttack;
@@ -282,7 +314,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (weaponData.gearVisual != null)
         {
             gearVisual = Instantiate(weaponData.gearVisual, transform);
-            gearVisual.Initialize(weaponData, gearUI, feedbackPlayer);
+            gearVisual.Initialize(weaponData, gearUI, feedbackPlayer, controller, this);
         }
 
         if (weaponData.weaponSwapVisual != null)
@@ -291,11 +323,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             weaponSwapVisual.Initialize(controller.model.transform.Find("Circle"));
         }
 
-        if (weaponData.skillBatteryVisual != null)
-        {
-            skillBattery = Instantiate(weaponData.skillBatteryVisual, transform);
-            skillBattery.Initialize(controller);
-        }
+        // Player 주변 스킬 배터리 아이콘은 개편으로 삭제(코너 HUD 게이지만 유지).
 
         // HUD의 기어 슬롯·눈금은 머리 위 GearUI의 단계 색을 그대로 쓴다.
         if (gearUI != null)
@@ -303,8 +331,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         if (weaponData.skillMemoryVisual != null)
         {
-            var memoryVisual = Instantiate(weaponData.skillMemoryVisual, transform);
-            memoryVisual.Initialize(this, weaponData);
+            skillMemoryVisual = Instantiate(weaponData.skillMemoryVisual, transform);
+            skillMemoryVisual.Initialize(this, weaponData);
         }
         starAim = gameObject.AddComponent<PlayerStarShotAim>();
         starAim.Initialize(controller, this);
@@ -326,7 +354,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         selectedWeapon = normalWeapon;
         skillGauge = 0;
-        if (skillBattery != null) skillBattery.SetGauge(0f, maxSkillGauge, true);
 
         CancelGear();
 
@@ -351,6 +378,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         restartAfterHit = false;
         normalWeaponBuffer.Reset();
         secondaryWeaponBuffer.Reset();
+        gearStage1Buffer.Reset();
+        gearTapPressPending = false;
     }
 
     public void ResetSkillGauge(bool preserveExecutingAttack = false)
@@ -386,7 +415,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private void PublishSkillGauge(bool silent = false)
     {
         UIManager.Instance.UpdateSkillGauge(skillGauge, maxSkillGauge, weaponData.weaponSets[currentSetIndex]);
-        if (skillBattery != null) skillBattery.SetGauge(skillGauge, maxSkillGauge, silent);
     }
     // 이동 입력에 아래가 들어 있는지(대각선 아래, 다른 방향을 함께 누른 것 포함)
     private bool IsDownHeld() => InputManager.Instance != null ? InputManager.Instance.MoveDownHeld : InputManager.IsDownward(controller.MoveInput);
@@ -419,10 +447,14 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             primaryPressPending = true;
         }
         primaryPressDown = down;
-        if (gearState == GearState.Waiting && !down)
+        if (gearState == GearState.Charging)
         {
-            var target = weaponData.weaponSets[currentSetIndex].GetGearWeapon(gearStage);
-            if (RejectAttack(GetWeaponReadinessBlock(target))) { normalWeaponBuffer.Reset(); return; }
+            // 기어 홀드 중 공격키는 방향키와 무관하게 2·3단 스킬 저장(1·4단은 거부)으로 해석한다.
+            primaryPressDown = false;
+            primaryPressRawDown = false;
+            primaryPressPending = false;
+            normalWeaponBuffer.RegisterInput();
+            return;
         }
         // Gear+공격 동시 입력은 모든 입력 이벤트가 끝난 Tick에서 해석한다.
         normalWeaponBuffer.RegisterInput();
@@ -449,31 +481,32 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         restartAfterHit = false;
         // 기술 저장과 사용은 모두 '아래 + 공격'이다(아래를 누른 채 공격을 눌러도 되고, 대각선 아래처럼 다른 방향이 함께 눌려도 된다).
         // Gear 대기 중이면 그 단계의 기술을 저장하고, Gear를 쓰지 않을 때는 저장해 둔 기술을 꺼내 쓴다(누른 순간 아래가 들어 있었으면 storedSkillBuffer).
+        if (gearState == GearState.Charging)
+        {
+            bool wantsStore = storePreparedGear || normalWeaponBuffer.ConsumeIfValid();
+            if (wantsStore)
+            {
+                normalWeaponBuffer.Reset();
+                suppressHeldPrimaryUntilRelease = true;
+                // 신규 규칙: 2단계(2→3 차지 중)·3단계(3→4 차지 중)만 저장 가능. 1단계는 저장 불가, 4단계는 미정.
+                if (gearStage == 2 || gearStage == 3)
+                    TryStoreGearSkill();
+                else
+                {
+                    RejectAttack(RejectionReason.Unavailable);
+                    gearUI?.PlayStoreRejected();
+                }
+            }
+            secondaryWeaponBuffer.Reset();
+            return;
+        }
         if (storePreparedGear)
         {
             normalWeaponBuffer.Reset();
-            if (gearState == GearState.Waiting) TryStoreGearSkill();
-            else RejectAttack(gearState == GearState.Charging ? RejectionReason.GearCharging : RejectionReason.Unavailable);
+            RejectAttack(RejectionReason.Unavailable);
             return;
         }
         bool down = UseStorageChord && (primaryPressDown || IsDownHeld());
-        if (gearState != GearState.Inactive)
-        {
-            if (normalWeaponBuffer.ConsumeIfValid())
-            {
-                suppressHeldPrimaryUntilRelease = true;
-                // Gear를 충전하는 동안에는 아무 일도 하지 않는다(TryStartGearWeapon은 대기 중에만 쏜다).
-                // 저장하려다 조금 일찍 눌러, 저장해 둔 기술이 대신 나가 버리지 않게 한다.
-                if (down && gearState == GearState.Waiting)
-                    TryStoreGearSkill();
-                else if (gearState == GearState.Charging)
-                    RejectAttack(RejectionReason.GearCharging);
-                else if (!down) TryStartGearWeapon();
-                if (IsActive) { secondaryWeaponBuffer.Reset(); return; }
-            }
-            if (secondaryWeaponBuffer.ConsumeIfValid()) StartSecondaryWeapon();
-            return;
-        }
         // 보조무기는 기본 공격 키 유지 중에도 새 입력으로 우선 사용할 수 있다.
         if (secondaryWeaponBuffer.ConsumeIfValid()) { StartSecondaryWeapon(); return; }
         // 입력이 막힌 연출(해금 연출 등) 중에는 회수 때 붙잡아 둔 아래 + 공격도 버린다.
@@ -484,6 +517,12 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             if (IsActive) return;
             if (storedSkills.Count > 0 || !UseStorageChord) return;
             StartNormalWeapon();        // 그사이 저장 목록이 비었으면 평소 공격
+            return;
+        }
+        if (!controller.CanReceiveInput) gearStage1Buffer.Reset();
+        if (gearStage1Buffer.ConsumeIfValid())
+        {
+            StartGearStage1Now();
             return;
         }
         if (normalWeaponBuffer.ConsumeIfValid())
@@ -526,6 +565,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         }
         normalWeaponBuffer.Hold();
         storedSkillBuffer.Hold();
+        gearStage1Buffer.Hold();
     }
 
     // 끊긴 공격이 아직 아무 효과도 내지 않은 기본 무기의 첫 타격인지. 게이지를 쓰는 무기는 두 번 차감되지 않게 제외한다.
@@ -763,39 +803,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         CancelGear();
         StartWindup();
     }
-    private void TryStartGearWeapon()
-    {
-        // Gear 대기 상태가 아니면 아무 일도 하지 않는다.
-        // 예: Charging 중 Normal 입력
-        if (gearState != GearState.Waiting || gearStage <= 0)
-            return;
-
-        WeaponBaseSO gearWeapon = weaponData
-            .weaponSets[currentSetIndex]
-            .GetGearWeapon(gearStage);
-
-        // 해당 단계 무기가 없으면 아무 일도 하지 않는다.
-        if (RejectAttack(GetAttackBlock(gearWeapon)))
-            return;
-
-        selectedWeapon = gearWeapon;
-
-        // 1차 구현에서는 Gear Weapon 콤보를 쓰지 않음
-        meleeComboIndex = 0;
-        lastMeleeAttackTime = Time.time;
-
-        skillGauge -= selectedWeapon.skillGauge;
-        MarkWeaponUsed(gearWeapon);
-
-        PublishSkillGauge();
-
-        // CancelGear가 단계와 빠른 장전 표시를 지우기 전에 알린다(기초 훈련 빠른 장전 수업의 완료 판정).
-        GearSkillStarted?.Invoke(gearWeapon, gearStage, gearQuickCharged);
-        CancelGear(selectedWeapon is HandCannonWeaponSO
-            ? PlayerGearVisual.EndReason.Silent : PlayerGearVisual.EndReason.Fired);
-        StartWindup();
-    }
-
     private void StartSecondaryWeapon()
     {
         if (RejectAttack(GetAttackBlock(secondaryWeapon)))
@@ -843,6 +850,17 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             if (activeAttackRunner != null && activeAttackRunner.IsActive)
             {
                 TickActiveAttackRunner();
+                if (!manager.DashAbility.IsActive)
+                {
+                    if (TryCancelNormalRecoverIntoGearStage1())
+                    {
+                        UpdateWeaponCooldownUI();
+                        UpdateGearStageCooldownUI();
+                        return;
+                    }
+                    if (abilityState == AbilityState.None && !HasBufferedInteractInput())
+                        TryChainStoredSkill();
+                }
                 UpdateWeaponCooldownUI();
                 UpdateGearStageCooldownUI();
                 return;
@@ -867,7 +885,17 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
                 PrimaryFireDirection = ReadPrimaryAim(controller.Facing);
             }
 
-            if (abilityState == AbilityState.Recover && !IsNormalAttackRunning && controller.CanReceiveInput) storedSkillBuffer.Hold();
+            if (!manager.DashAbility.IsActive && TryCancelNormalRecoverIntoGearStage1())
+            {
+                UpdateWeaponCooldownUI();
+                UpdateGearStageCooldownUI();
+                return;
+            }
+            if (abilityState == AbilityState.Recover && !IsNormalAttackRunning && controller.CanReceiveInput)
+            {
+                storedSkillBuffer.Hold();
+                gearStage1Buffer.Hold();
+            }
             if (abilityState == AbilityState.Execute && !currentHitboxOpened && IsCurrentHitboxOpen())
                 currentHitboxOpened = true;
             TryQueueComboInput();
@@ -926,7 +954,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         StartQueuedGearCharge();
         UpdateGear();
-        TryAttack(storePreparedGear);
+        if (abilityState == AbilityState.None)
+            TryAttack(storePreparedGear);
 
         UpdateWeaponCooldownUI();
         UpdateGearStageCooldownUI();
@@ -934,7 +963,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private bool TryContinueMachineGunBurst()
     {
-        if (!IsMachineGunAttacking || !CanRepeatPrimary || skillGauge < selectedWeapon.skillGauge
+        if (!IsMachineGunAttacking || !CanRepeatPrimary || gearStage1Buffer.IsValid || skillGauge < selectedWeapon.skillGauge
             || !IsWeaponCooldownReady(selectedWeapon))
             return false;
 
@@ -958,7 +987,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         rifleShotQueued = false;
         if (!IsNormalAttackRunning || !IsRifle(selectedWeapon)) return false;
         // 공격 중에 누른 Gear 키는 공격이 끝나야 충전을 시작한다(StartQueuedGearCharge). 이어 쏘면 Gear를 쓸 수 없으므로 여기서 끊는다.
-        if (gearPressQueued && gearKeyDown) return false;
+        if ((gearPressQueued && gearKeyDown) || gearStage1Buffer.IsValid) return false;
         bool wantsShot = CanRepeatPrimary || (queued && gearState == GearState.Inactive && controller.CanReceiveInput);
         if (!wantsShot) return false;
         var restriction = GetAttackBlock(selectedWeapon, true);
@@ -1044,14 +1073,79 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     // 다른 기술이 끝난 프레임: 그사이 들어와 남아 있는 아래 + 공격이 있으면 같은 프레임에 저장 기술을 이어 쓴다(스킬 공격 뒤 스킬 공격의 선입력).
     // 이 프레임의 상태 기계는 아직 공격(지난 프레임 값)이라 CanDo로 묻지 않는다. 공격을 이어 가는 것이고, 피격·잡기·대시는 공격을 먼저 끊으므로 여기에 오지 않는다.
+    private bool TryCancelNormalRecoverIntoGearStage1()
+    {
+        if (!controller.CanReceiveInput) { gearStage1Buffer.Reset(); return false; }
+        if (!IsNormalAttackRunning || abilityState != AbilityState.Recover || !gearStage1Buffer.IsValid)
+            return false;
+        WeaponBaseSO gearWeapon = weaponData != null && weaponData.weaponSets != null
+            ? weaponData.weaponSets[currentSetIndex].GetGearWeapon(1)
+            : null;
+        if (RejectAttack(GetAttackBlock(gearWeapon))) { gearStage1Buffer.Reset(); return false; }
+        gearStage1Buffer.Reset();
+        if (activeAttackRunner != null)
+        {
+            activeAttackRunner.Interrupt();
+            activeAttackRunner = null;
+        }
+        FinishModelReturn();
+        ClearNormalMeleePresentation();
+        StopAllCoroutines();
+        if (starAim != null) starAim.Restore();
+        controller.PlayerCounterState.EndCounter();
+        comboQueuedThisStep = comboQueuedByHold = false;
+        restartAfterHit = false;
+        normalWeaponBuffer.Reset();
+        if (!StartGearStage1Now())
+        {
+            EndAttack();
+            return true;
+        }
+        return true;
+    }
+
+    private bool StartGearStage1Now()
+    {
+        WeaponBaseSO gearWeapon = weaponData != null && weaponData.weaponSets != null
+            ? weaponData.weaponSets[currentSetIndex].GetGearWeapon(1)
+            : null;
+        if (RejectAttack(GetAttackBlock(gearWeapon)))
+            return false;
+        selectedWeapon = gearWeapon;
+        meleeComboIndex = 0;
+        lastMeleeAttackTime = Time.time;
+        skillGauge -= selectedWeapon.skillGauge;
+        MarkWeaponUsed(gearWeapon);
+        PublishSkillGauge();
+        GearSkillStarted?.Invoke(gearWeapon, 1, false);
+        CancelGear(PlayerGearVisual.EndReason.Silent);
+        isGearSkillExecution = true;
+        StartWindup();
+        if (abilityState == AbilityState.Windup && controller.animator != null && controller.animator.isActiveAndEnabled)
+        {
+            controller.animator.Play("WeaponWindup", 0, 0f);
+            controller.animator.Update(0f);
+        }
+        return abilityState != AbilityState.None;
+    }
+
     private void TryChainStoredSkill()
     {
         if (manager.DashAbility.IsActive) return;
-        if (!controller.CanReceiveInput) { storedSkillBuffer.Reset(); return; }
-        if (abilityState != AbilityState.None || storedSkills.Count == 0 || !storedSkillBuffer.IsValid)
+        if (!controller.CanReceiveInput) { storedSkillBuffer.Reset(); gearStage1Buffer.Reset(); return; }
+        if (abilityState != AbilityState.None)
             return;
-        storedSkillBuffer.Reset();
-        StartStoredSkillNow();
+        if (storedSkills.Count > 0 && storedSkillBuffer.IsValid)
+        {
+            storedSkillBuffer.Reset();
+            StartStoredSkillNow();
+            return;
+        }
+        if (gearStage1Buffer.IsValid)
+        {
+            gearStage1Buffer.Reset();
+            StartGearStage1Now();
+        }
     }
 
     // 저장 목록 맨 앞의 기술을 지금 시작하고, Animator를 그 기술의 준비 Clip 첫 프레임부터 돌린다.
@@ -1069,16 +1163,16 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         return true;
     }
 
-    // 공격·기술 중에 새로 누른 Gear 키를 끝난 뒤에 받는다(키를 아직 누르고 있을 때만 충전을 시작한다).
+    // 공격·대시·피격·상호작용 등 모든 행동 불가 상태에서 새로 누른 Gear 키를 행동 가능해진 첫 프레임에 받는다(키를 아직 누르고 있을 때만 차징 시작).
     private void StartQueuedGearCharge()
     {
         if (!gearPressQueued) return;
-        // 공격이 끝난 첫 프레임은 상태 기계가 아직 공격(지난 프레임 값)이다. 그때는 남겨 두고 다음 프레임에 본다.
-        if (manager.StateMachine.CurrentState == PlayerState.Attack) return;
+        // 공격·대시·피격·상호작용 등이 아직 끝나지 않았으면(CanDo == false) 예약과 탭 대기 상태를 지우지 않고 유지한다.
+        if (!CanDo() || (manager.DashAbility != null && manager.DashAbility.IsActive)) return;
         gearPressQueued = false;
-        if (!gearKeyDown || gearState != GearState.Inactive || !CanDo()) return;
-        isGearHeld = true;
-        StartChargingGear(1);
+        gearTapPressPending = false;
+        if (!gearKeyDown || gearState != GearState.Inactive) return;
+        BeginGearCharge();
     }
 
     #region SwapWeapon
@@ -1125,6 +1219,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         normalWeaponBuffer.Reset();
         secondaryWeaponBuffer.Reset();
+        gearStage1Buffer.Reset();
+        gearTapPressPending = false;
 
         CancelGear();
 
@@ -1314,146 +1410,218 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private void HandleGearPressed()
     {
         gearKeyDown = true;
-        // 공격·기술 중에 새로 누른 Gear 키는 남겨 두었다가 끝났을 때 키를 아직 누르고 있으면 충전을 시작한다(StartQueuedGearCharge)
-        if (abilityState != AbilityState.None)
+        // 공격·대시·피격 등 즉시 차징 불가 상태에서 누른 Gear 키:
+        // 끝날 때까지 누르고 있으면 차징 시작(StartQueuedGearCharge), 짧게 눌렀다 떼면 1단계 선입력(gearStage1Buffer)으로 처리한다.
+        if (abilityState != AbilityState.None || !CanDo() || (manager.DashAbility != null && manager.DashAbility.IsActive))
         {
-            gearPressQueued = true;
+            if (controller.CanReceiveInput && (manager.Grab == null || !manager.Grab.IsActive))
+            {
+                gearPressQueued = true;
+                gearTapPressPending = true;
+                gearQueuedPressTime = Time.time;
+            }
             return;
         }
-
-        if (!CanDo())
-            return;
 
         if (gearState == GearState.Inactive)
-        {
-            isGearHeld = true;
-            StartChargingGear(1);
-            return;
-        }
-
-        if (gearState == GearState.Waiting)
-        {
-            // 3단계 대기 중에는 더 이상 충전할 단계가 없다.
-            if (gearStage >= 3)
-                return;
-
-            isGearHeld = true;
-            StartChargingGear(gearStage + 1);
-            // 빠른 장전: 남은 대기 시간을 건너뛰고 다음 단계 충전을 시작했다(StartChargingGear가 끈 표시를 여기서만 켠다).
-            gearQuickCharged = true;
-            GearQuickCharged?.Invoke(chargingTargetStage);
-        }
+            BeginGearCharge();
     }
 
     private void HandleGearReleased()
     {
+        bool wasTapPending = gearTapPressPending;
+        float heldDuration = Time.time - gearQueuedPressTime;
         isGearHeld = false;
         gearKeyDown = false;
         gearPressQueued = false;
+        gearTapPressPending = false;
 
-        // 확정 규칙:
-        // 충전 중 키를 떼면 어떤 단계든 Gear 전체 취소.
-        if (gearState == GearState.Charging)
+        if (gearState != GearState.Charging)
         {
-            CancelGear(PlayerGearVisual.EndReason.Disengaged);
+            if (wasTapPending && controller.CanReceiveInput && (manager.Grab == null || !manager.Grab.IsActive))
+            {
+                // 원래 1단계 발동 조건과 동일하게 짧게 눌렀다 뗀 경우에만 기어 1단계 선입력을 등록한다.
+                float maxTapHold = weaponData != null ? Mathf.Max(weaponData.gearTapGraceTime * 2f, 0.18f) : 0.18f;
+                if (heldDuration <= maxTapHold)
+                    gearStage1Buffer.RegisterInput();
+            }
+            return;
         }
 
-        // Waiting 중 Release는 허용.
-        // 즉, 이미 도달한 단계의 대기 시간은 유지된다.
+        // 메뉴 열림·연출 입력 차단·피격·잡힘 등으로 강제 해제된 경우 발동하지 않고 조용히 취소한다.
+        if (!controller.CanReceiveInput
+            || manager.StateMachine.CurrentState == PlayerState.Hit
+            || (manager.Grab != null && manager.Grab.IsActive))
+        {
+            CancelGear(PlayerGearVisual.EndReason.Silent);
+            return;
+        }
+
+        // 실제 발동(TryReleaseGearSkill)은 같은 프레임 AbilityManager.Update() 안의 UpdateGearCharging()에서 실행한다.
+        // PlayerController.Update()에서 바로 StartWindup()을 부르면 windupTime=0인 반격(CounterWeaponSO)이
+        // StateMachine이 PlayerState.Attack으로 전환되기 전에 Execute에 들어가 즉시 취소되는 실행 순서 충돌을 막는다.
     }
 
-    private void StartChargingGear(int targetStage)
+    private int GetAvailableGearStageCap()
     {
-        // 새 충전은 빠른 장전이 아닌 것으로 시작한다. 대기 중 다시 누른 분기(HandleGearPressed)만 호출 뒤에 다시 켠다.
+        if (maxSkillGauge <= 0f) return 0;
+        float cells = Mathf.Clamp01(skillGauge / maxSkillGauge) * MaxGearStage;
+        return Mathf.Clamp(Mathf.FloorToInt(cells + 0.0001f), 0, MaxGearStage);
+    }
+
+    private void BeginGearCharge()
+    {
+        int stageCap = GetAvailableGearStageCap();
+        if (stageCap <= 0)
+        {
+            RejectAttack(RejectionReason.Gauge);
+            return;
+        }
+
+        gearTapPressPending = false;
+        gearStage1Buffer.Reset();
         gearQuickCharged = false;
-        chargingTargetStage = Mathf.Clamp(targetStage, 1, 3);
-        gearTimer = 0f;
+        isGearHeld = true;
         gearState = GearState.Charging;
+        // 보유 게이지 칸 수(1~4)가 최대 충전 단계를 결정한다. 0→1단계는 즉시 준비, 탭 유예시간(0.09초) 후 연출 개시.
+        gearStage = 1;
+        chargingTargetStage = stageCap > 1 ? 2 : 1;
+        gearTimer = 0f;
+        gearTapGraceElapsed = 0f;
+        float grace = weaponData != null ? Mathf.Max(0f, weaponData.gearTapGraceTime) : 0f;
+        gearChargePresented = grace <= 0.0001f;
 
-        UpdateGearUI();
-    }
+        // 차징 중 좌·우 이동 및 중력 허용(MoveAbility가 단계별 이동속도 감소를 적용한다).
+        if (GearChargeMoveSpeedMultiplier <= 0.0001f)
+            controller.Velocity.x = 0f;
 
-    private void EnterGearWaiting(int stage)
-    {
-        gearStage = Mathf.Clamp(stage, 1, 3);
-        chargingTargetStage = 0;
-        gearTimer = weaponData.gearWaitTime;
-        gearState = GearState.Waiting;
-
-        // 여기서 isGearHeld를 false로 만들지 않는다.
-        // 키를 계속 누르고 있어도, 다음 단계로 넘어가려면
-        // 대기 시간 안에 Gear 키를 다시 눌러야 하기 때문.
-        // 즉, Press 이벤트 기반 리듬 입력을 유지한다.
-
-        UpdateGearUI();
+        if (gearChargePresented)
+            UpdateGearPresentation(true);
     }
 
     private void UpdateGear()
     {
-        switch (gearState)
-        {
-            case GearState.Inactive:
-                return;
-
-            case GearState.Charging:
-                UpdateGearCharging();
-                break;
-
-            case GearState.Waiting:
-                UpdateGearWaiting();
-                break;
-        }
+        if (gearState == GearState.Charging)
+            UpdateGearCharging();
     }
 
     private void UpdateGearCharging()
     {
         if (!isGearHeld)
         {
+            TryReleaseGearSkill();
+            return;
+        }
+
+        // 4단계(속도 배율 0) 도달 프레임에도 가로 미끄러짐이 남지 않게 즉시 정지한다(중력 y는 유지).
+        if (GearChargeMoveSpeedMultiplier <= 0.0001f)
+            controller.Velocity.x = 0f;
+
+        int stageCap = GetAvailableGearStageCap();
+        if (stageCap <= 0)
+        {
             CancelGear(PlayerGearVisual.EndReason.Disengaged);
             return;
         }
 
-        gearTimer += Time.deltaTime;
-
-        float chargeTime = Mathf.Max(0.0001f, weaponData.gearStageChargeTime);
-
-        if (gearTimer >= chargeTime)
+        // 순간 탭 유예시간 동안은 1단(반격 등) 즉시 발동 대기만 유지하고 차징 이펙트·효과음을 지연한다.
+        if (!gearChargePresented)
         {
-            EnterGearWaiting(chargingTargetStage);
+            float grace = weaponData != null ? Mathf.Max(0f, weaponData.gearTapGraceTime) : 0f;
+            gearTapGraceElapsed += Time.deltaTime;
+            if (gearTapGraceElapsed < grace)
+                return;
+
+            gearChargePresented = true;
+            gearTimer = gearStage < stageCap ? Mathf.Max(0f, gearTapGraceElapsed - grace) : 0f;
+            chargingTargetStage = gearStage < stageCap ? gearStage + 1 : gearStage;
+            UpdateGearPresentation(true);
             return;
         }
 
-        UpdateGearUI();
+        bool stageReached = false;
+        if (gearStage < stageCap)
+        {
+            gearTimer += Time.deltaTime;
+            while (gearStage < stageCap)
+            {
+                float chargeTime = Mathf.Max(0.0001f, weaponData.GetGearChargeDuration(gearStage + 1));
+                if (gearTimer < chargeTime)
+                    break;
+
+                gearTimer -= chargeTime;
+                gearStage++;
+                chargingTargetStage = gearStage < stageCap ? gearStage + 1 : gearStage;
+                stageReached = true;
+                if (gearStage >= stageCap)
+                {
+                    gearTimer = 0f;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            gearTimer = 0f;
+            chargingTargetStage = gearStage;
+        }
+
+        if (GearChargeMoveSpeedMultiplier <= 0.0001f)
+            controller.Velocity.x = 0f;
+
+        UpdateGearPresentation(stageReached);
     }
 
-    private void UpdateGearWaiting()
+    private void TryReleaseGearSkill()
     {
-        gearTimer -= Time.deltaTime;
-
-        if (gearTimer > 0f)
-        {
-            UpdateGearUI();
-            return;
-        }
-
-        // 3단계는 최종 단계라서 더 이상 다음 단계로 가지 않는다.
-        // 대기 시간이 끝나면 해제.
-        if (gearStage >= 3)
+        if (gearState != GearState.Charging || gearStage <= 0)
         {
             CancelGear(PlayerGearVisual.EndReason.Disengaged);
             return;
         }
 
-        // Waiting 시간이 끝났을 때 Gear 키를 계속 누르고 있다면,
-        // 느리더라도 자동으로 다음 단계 충전을 시작한다.
-        if (isGearHeld)
+        int fireStage = gearStage;
+        // 4단계: 특수 메커니즘만 존재(실제 발동 기술 미정) - 노란 기어 오오라 점화 및 확장 이벤트 발행
+        if (fireStage >= MaxGearStage)
         {
-            StartChargingGear(gearStage + 1);
+            CancelGear(PlayerGearVisual.EndReason.Fired);
+            gearVisual?.TriggerGearAuraPulse(0.6f);
+            GearStage4Activated?.Invoke(fireStage);
             return;
         }
 
-        // 키를 누르고 있지 않다면 기존처럼 Gear 해제.
-        CancelGear(PlayerGearVisual.EndReason.Disengaged);
+        WeaponBaseSO gearWeapon = weaponData
+            .weaponSets[currentSetIndex]
+            .GetGearWeapon(fireStage);
+
+        if (RejectAttack(GetAttackBlock(gearWeapon)))
+        {
+            CancelGear(PlayerGearVisual.EndReason.Disengaged);
+            return;
+        }
+
+        selectedWeapon = gearWeapon;
+        meleeComboIndex = 0;
+        lastMeleeAttackTime = Time.time;
+
+        skillGauge -= selectedWeapon.skillGauge;
+        MarkWeaponUsed(gearWeapon);
+        PublishSkillGauge();
+
+        GearSkillStarted?.Invoke(gearWeapon, fireStage, false);
+        bool hadPresentation = gearChargePresented;
+        CancelGear(!hadPresentation || selectedWeapon is HandCannonWeaponSO
+            ? PlayerGearVisual.EndReason.Silent : PlayerGearVisual.EndReason.Fired);
+        isGearSkillExecution = true;
+        gearVisual?.SetGearSkillAura(true);
+        StartWindup();
+    }
+
+    /// <summary>점프·대쉬·상호작용으로 기어 차징을 발동 없이 즉시 캔슬한다.</summary>
+    public void CancelGearForAction()
+    {
+        if (gearState == GearState.Charging)
+            CancelGear(gearChargePresented ? PlayerGearVisual.EndReason.Disengaged : PlayerGearVisual.EndReason.Silent);
     }
 
     private void CancelGear(PlayerGearVisual.EndReason reason = PlayerGearVisual.EndReason.Silent)
@@ -1462,68 +1630,43 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         gearStage = 0;
         chargingTargetStage = 0;
         gearTimer = 0f;
+        gearTapGraceElapsed = 0f;
+        gearChargePresented = false;
         isGearHeld = false;
         gearQuickCharged = false;
 
-        // Gear 상태에서 눌렀던 Normal 입력이
-        // Gear 해제 후 기본공격으로 발동되는 것을 방지
         normalWeaponBuffer.Reset();
 
         if (gearVisual != null)
             gearVisual.End(reason);
 
-        UpdateGearUI();
+        UpdateGearPresentation(false);
     }
 
-    private void UpdateGearUI()
+    private void UpdateGearPresentation(bool stageJustReached)
     {
-        UpdateGearVisual();
+        if (gearState == GearState.Charging && !gearChargePresented)
+            return;
+
+        int stageCap = GetAvailableGearStageCap();
+        bool atCap = gearStage >= stageCap || gearStage >= MaxGearStage;
+        float fill = GearChargeProgress;
+
+        if (gearVisual != null && gearState == GearState.Charging)
+            gearVisual.SetChargeState(gearStage, fill, stageJustReached, atCap);
 
         if (gearUI == null)
             return;
 
         if (gearState == GearState.Inactive)
         {
-            gearUI.SetGearUI(false, 0, 0f, false);
+            gearUI.SetGearCharge(false, 0, 0f, false);
             gearUI.SetStageWeaponCooldown(null, 0f, 0f, false);
             return;
         }
 
-        if (gearState == GearState.Charging)
-        {
-            float chargeTime = Mathf.Max(0.0001f, weaponData.gearStageChargeTime);
-            float fill = Mathf.Clamp01(gearTimer / chargeTime);
-
-            // 충전 중에는 아직 도달한 stage가 아니라 목표 stage를 보여주는 편이 확인하기 좋음.
-            gearUI.SetGearUI(true, chargingTargetStage, fill, false);
-            UpdateGearStageCooldownUI();
-            return;
-        }
-
-        if (gearState == GearState.Waiting)
-        {
-            float waitTime = Mathf.Max(0.0001f, weaponData.gearWaitTime);
-            float fill = Mathf.Clamp01(gearTimer / waitTime);
-
-            gearUI.SetGearUI(true, gearStage, fill, true);
-            UpdateGearStageCooldownUI();
-        }
-    }
-    private void UpdateGearVisual()
-    {
-        if (gearVisual == null)
-            return;
-
-        if (gearState == GearState.Charging)
-        {
-            float chargeTime = Mathf.Max(0.0001f, weaponData.gearStageChargeTime);
-            gearVisual.SetCharging(chargingTargetStage, Mathf.Clamp01(gearTimer / chargeTime));
-        }
-        else if (gearState == GearState.Waiting)
-        {
-            float waitTime = Mathf.Max(0.0001f, weaponData.gearWaitTime);
-            gearVisual.SetWaiting(gearStage, Mathf.Clamp01(gearTimer / waitTime));
-        }
+        gearUI.SetGearCharge(true, gearStage, fill, stageJustReached, Mathf.Max(gearStage, stageCap));
+        UpdateGearStageCooldownUI();
     }
 
     #endregion
@@ -1618,13 +1761,11 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             return;
         }
 
-        int displayStage = gearState == GearState.Charging
-            ? chargingTargetStage
-            : gearStage;
+        int displayStage = gearStage;
 
-        WeaponBaseSO gearWeapon = weaponData
-            .weaponSets[currentSetIndex]
-            .GetGearWeapon(displayStage);
+        WeaponBaseSO gearWeapon = displayStage >= 1 && displayStage <= 3
+            ? weaponData.weaponSets[currentSetIndex].GetGearWeapon(displayStage)
+            : null;
 
         if (gearWeapon == null)
         {
@@ -1673,9 +1814,14 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         controller.animator.Play("Idle", 0, 0f);
         controller.animator.Update(0f);
     }
-    // 상호작용·크레인 탑승으로 공격 후딜레이(주무기·보조무기·기술 저장)를 즉시 정리한다.
+    // 상호작용·크레인 탑승으로 공격 후딜레이(주무기·보조무기·기술 저장) 및 기어 차징을 즉시 정리한다.
     public void CancelForInteract()
     {
+        if (IsGearCharging && !IsActive)
+        {
+            CancelGearForAction();
+            return;
+        }
         Interrupt();
         if (!controller.animator.isActiveAndEnabled) return;
         controller.animator.Play("Idle", 0, 0f);
@@ -1690,8 +1836,12 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         SwordFinisherCinematic.End(controller);
         FinishModelReturn();
         storedSkillBuffer.Reset();
+        gearStage1Buffer.Reset();
         primaryPressPending = false;
         gearPressQueued = false;
+        gearTapPressPending = false;
+        isGearSkillExecution = false;
+        gearVisual?.SetGearSkillAura(false);
         if (abilityState == AbilityState.None)
         {
             CancelGear();
@@ -1928,6 +2078,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     }
     private void TryStoreGearSkill()
     {
+        if (gearStage < 2 || gearStage > 3)
+            return;
         var weapon = weaponData.weaponSets[currentSetIndex].GetGearWeapon(gearStage);
         if (RejectAttack(weapon == null || weaponData.skillStoreAnimation == null ? RejectionReason.Unavailable
             : skillGauge < weapon.skillGauge ? RejectionReason.Gauge : RejectionReason.None)) return;
@@ -1991,6 +2143,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         meleeComboIndex = 0; lastMeleeAttackTime = Time.time;
         CancelGear(selectedWeapon is HandCannonWeaponSO
             ? PlayerGearVisual.EndReason.Silent : PlayerGearVisual.EndReason.Fired);
+        isGearSkillExecution = true;
+        gearVisual?.SetGearSkillAura(true);
         StartWindup();
         StoredSkillUsed?.Invoke();
     }
@@ -2060,6 +2214,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         meleeComboIndex = 0;
         controller.PlayerCounterState.EndCounter();
 
+        isGearSkillExecution = false;
+        gearVisual?.SetGearSkillAura(false);
         comboQueuedThisStep = false;
         if (!manager.DashAbility.IsActive) controller.GravityOn = true;
         abilityState = AbilityState.None;
@@ -2553,7 +2709,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
                 if (cmd != WeaponCommandKind.None && cmd != WeaponCommandKind.Blocked)
                     activeAttackRunner.TryStartOrChain(ctx, cmd);
             }
-            else if (CanRepeatPrimary && !IsDownHeld())
+            else if (CanRepeatPrimary && !IsDownHeld() && !gearStage1Buffer.IsValid)
             {
                 var ctx = BuildCommandContext(false, false);
                 activeAttackRunner.TryQueueHoldRepeat(ctx);
@@ -2562,6 +2718,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             {
                 comboRunner.CancelHoldQueueIfReleased();
             }
+            if (gearStage1Buffer.IsValid && activeAttackRunner is WeaponComboAttackRunner gearCancelRunner)
+                gearCancelRunner.ClearQueuedCombo();
         }
 
         if (activeAttackRunner != null && activeAttackRunner.IsActive)
