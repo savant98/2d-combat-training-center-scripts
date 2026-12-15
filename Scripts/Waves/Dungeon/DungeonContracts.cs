@@ -138,11 +138,14 @@ public interface IDungeonPassagePoint
     void PlayEject();
 }
 
-/// <summary>방 배경 교체 요청(정적 벽면 방).</summary>
+/// <summary>방 배경 교체 요청. 템플릿 좌표와 실제 연결 공간을 함께 전달한다.</summary>
 public struct DungeonRoomBackdropRequest
 {
     public DungeonBackdropMode mode;
     public DungeonWallKit kit;
+    public DungeonRoomTemplateSO template;
+    /// <summary>비밀방 이동량을 반영한 템플릿의 실내 영역. 가동 설비의 기준점이다.</summary>
+    public Rect interior;
     /// <summary>키트 Prefab(DungeonRulesSO.WallKitPrefab). null이면 시차 배경을 유지한다.</summary>
     public GameObject kitPrefab;
     /// <summary>방 연결 공간(방 로컬). 벽면을 이 크기에 맞춘다.</summary>
@@ -153,7 +156,7 @@ public struct DungeonRoomBackdropRequest
 
 /// <summary>
 /// 방 배경을 바꾸는 쪽(WaveRoomBackground가 구현). DungeonRoomStage가 셀을 바꾼 직후(화면이 덮인 동안) ApplyRoom을 부르고,
-/// 다음 Wave 준비·초기화(ApplyWave)는 덮어쓰기를 스스로 푼다. 시차 배경 방이면 ClearRoom.
+/// 다음 Wave 준비·초기화(ApplyWave)에서 시작 방 배경을 고른다. 전용 구성이 없는 시차 방은 ClearRoom으로 돌아간다.
 /// </summary>
 public interface IDungeonRoomBackdrop
 {

@@ -733,7 +733,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
             {
                 insideSecret = secret;
                 terrain?.ShowRoom(secret.OpenCells, secret.EntryPoint);
-                ActiveStage.ApplySecretBackdrop(secret.Chamber);
+                ActiveStage.ApplyBackdrop(secret.Chamber);
                 PlaceSecretRoomFixtures(secret);
                 EnterSecretCourse(secret, player);
                 if (!secret.Visited) RevealSecret(secret);
@@ -965,14 +965,17 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
             {
                 insideBossSecret = false;
                 terrain?.ShowRoom(activeCells, targetSecret.ToHost);
-                stage?.ClearBackdrop();
+                // 보스 처치로 Wave가 끝나면 무대의 Room은 비워진다. 비밀 통로의 원래 방을 실행 데이터에서 다시 찾는다.
+                var boss = run?.FloorFor(1)?.Room(targetSecret.HostId);
+                if (boss != null) stage?.ApplyBackdrop(boss);
+                else stage?.ClearBackdrop();
             }
             else
             {
                 insideBossSecret = true;
                 targetSecret.Visited = true;
                 terrain?.ShowRoom(activeCells, targetSecret.ToChamber);
-                stage?.ApplySecretBackdrop(targetSecret.Chamber);
+                stage?.ApplyBackdrop(targetSecret.Chamber);
                 EnsureBossGateSpawned();
             }
             Teleport(player, (Vector2)Origin() + (returning ? targetSecret.ToHost : targetSecret.ToChamber));

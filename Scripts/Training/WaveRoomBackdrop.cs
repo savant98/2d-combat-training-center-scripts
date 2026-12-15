@@ -423,9 +423,10 @@ public sealed class WaveRoomBackdrop : MonoBehaviour
     // 가까운 이동에는 원래 레이어 가중치를 적용한다. 멀리 이동해도 양축의 시차가 남도록
     // 일부는 선형으로 유지하고, 나머지는 반복 모듈의 수와 이음새 노출을 줄이도록 완만하게 제한한다.
     private Vector2 Residual(Layer layer, Vector2 delta) => Residual(layer, delta, MeasureViewport());
-    private static Vector2 Residual(Layer layer, Vector2 delta, Vector2 extent)
+    private static Vector2 Residual(Layer layer, Vector2 delta, Vector2 extent) => Residual(layer.parallax, delta, extent);
+    internal static Vector2 Residual(float follow, Vector2 delta, Vector2 extent)
     {
-        float rest = Mathf.Clamp01(1f - layer.parallax);
+        float rest = Mathf.Clamp01(1f - follow);
         Vector2 travel = delta * rest;
         Vector2 limit = new Vector2(extent.x * (.1f + .5f * rest), extent.y * (.25f + .6f * rest));
         Vector2 limited = new Vector2(

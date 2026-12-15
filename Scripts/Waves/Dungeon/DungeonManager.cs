@@ -246,6 +246,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         threat.Reset();
         var looseParent = cells != null ? cells.transform : transform;
         stage = new DungeonRoomStage(cells, Origin, looseParent);
+        if (cells != null) cells.GetComponent<WaveRoomBackground>()?.BindDungeon(run);
         // 연구소 상시 서버 홀 무대(서버 방어 던전에서만 쓴다).
         ConfigureLab(cells, looseParent);
         // 6차: 컷씬 감독(Wave를 넘는 연출은 거기서 돈다 — 여기는 연결만).
@@ -345,8 +346,9 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var first = run.FloorFor(0);
         var start = first != null ? first.Room(first.layout.startRoom) : null;
         if (start != null) terrain.ShowRoom(start.cells, start.entry);
-        // 새 시작 방은 시차 배경 방이다(정적 벽면에 있다가 재도전하면 시차 배경으로 되돌린다).
-        stage?.ClearBackdrop();
+        // 재도전으로 새로 고른 시작 방의 시차 배경을 즉시 복원한다.
+        if (start != null) stage?.ApplyBackdrop(start);
+        else stage?.ClearBackdrop();
         // 재생성으로 쓰지 않게 된 옛 셀 배열의 초기맵 조회 집합을 놓아 준다(재도전마다 쌓이지 않게).
         terrain.ForgetStaleInitialCaches();
     }
@@ -2261,7 +2263,11 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
                 var kit = room?.ResolveWallKit(rules);
                 if (kit == null || !TryRoomSpace(room, out var bounds)) continue;
                 if (requests.Exists(r => r.kitPrefab == kit && r.bounds == bounds)) continue;
-                requests.Add(new DungeonRoomBackdropRequest { mode = DungeonBackdropMode.Wall, kit = room.wallKit, kitPrefab = kit, bounds = bounds });
+                requests.Add(new DungeonRoomBackdropRequest
+                {
+                    mode = DungeonBackdropMode.Wall, kit = room.wallKit, kitPrefab = kit, bounds = bounds,
+                    template = room.node?.template, interior = room.interior
+                });
             }
         }
         return requests;

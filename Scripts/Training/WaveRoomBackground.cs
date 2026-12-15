@@ -5,8 +5,8 @@ using UnityEngine;
 using UnityEngine.Tilemaps;
 
 // 배경 선택은 카메라·통창·지형·진행 오브젝트와 별도로 적용한다. null은 원본 유지다.
-// 던전 정적 벽면 방(IDungeonRoomBackdrop)은 그 위에 '방 덮어쓰기' 한 겹을 더한다: 방 덮어쓰기(벽면 키트) > Wave 배경 > 시차 원본.
-// 덮어쓰기는 DungeonRoomStage가 셀을 바꾼 직후(관 통과 덮개 아래) 켜고, ApplyWave(다음 Wave 준비·초기화)가 스스로 푼다.
+// 던전 방은 전용 배경 또는 벽면 키트를 Wave 배경과 원본 시차 배경보다 먼저 선택한다.
+// 관 통과 때는 DungeonRoomStage가, 층 준비와 재도전 때는 ApplyWave가 다음 배경을 맞춘다.
 // 덮어쓰기를 한 번도 쓰지 않으면(던전이 아닌 훈련) 지금까지와 같은 경로만 탄다.
 // 시차 배경 변형(IDungeonRoomBackdropVariant)은 배경 Prefab 안의 RoomBackdropVariantSet이 묶음 하나만 켜는 것으로 처리한다(변형 묶음이 없는 배경은 그대로).
 public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, IDungeonRoomBackdropVariant
@@ -33,7 +33,9 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     public GameObject Instance => instance;
     /// <summary>지금 방 덮어쓰기로 켠 벽면 키트(없으면 null).</summary>
     public RoomWallBackdrop RoomWall => roomWall;
-    public bool HasRoomOverride => roomWall != null;
+    private CombatScenery scenery;
+    private DungeonRun dungeon;
+    public bool HasRoomOverride => roomWall != null || (scenery != null && scenery.gameObject.activeSelf);
     /// <summary>지금 켠 정적 벽면 키트의 Prefab(없으면 null). 화면 가독성 안개가 키트별 안개(backdropHazes)를 고르는 열쇠다(연구소 흰 벽면, 2026-11-30).</summary>
     public GameObject RoomWallPrefab { get; private set; }
     public GameObject SelectedPrefab => selectedPrefab;
@@ -63,6 +65,7 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     public void Configure(WaveDataSO source)
     {
         data = source;
+        dungeon = null;
         foreach (var map in GetComponentsInChildren<Tilemap>(true))
             if (map.GetComponent<TilemapCollider2D>() == null)
             {
@@ -84,26 +87,33 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
         SetRoomBounds(data.room.bounds);
         ApplyWave(0);
     }
+    // 지형 준비 중에도 이전 통창이 잠깐 드러나지 않게 시작 방을 먼저 고른다.
+    internal void BindDungeon(DungeonRun run)
+    {
+        dungeon = run;
+        ShowStart(0);
+    }
+
+    private bool ShowStart(int index)
+    {
+        var floor = dungeon?.FloorFor(index);
+        if (floor?.layout == null) return false;
+        var start = floor.Room(floor.layout.startRoom);
+        var layout = CombatScenery.Find(start?.node?.template);
+        return layout != null && ShowScenery(layout, start.interior, start.ResolveWallKit(DungeonRulesSO.Default));
+    }
+
     public void ApplyWave(int index)
     {
         if (data == null) return;
-        // 던전 방 덮어쓰기는 Wave 준비·초기화에서 푼다(다음 Wave·재도전은 시차 배경 위에서 시작한다). 덮어쓰기가 없으면 아무것도 하지 않는다.
-        ClearRoom();
+        if (!ShowStart(index)) ClearRoom();
         Apply(data.BackgroundAt(index), data.FitBackgroundAt(index));
         // 유리·반사만 선택적으로 숨긴다. 프레임·케이블과 통창의 공간 크기는 그대로 유지한다.
         foreach (var row in observationGlass)
             if (row.Key != null) row.Key.enabled = data.ShowObservationGlassAt(index) && row.Value;
         // 통창 전체 숨김: 프레임·테두리 빛·케이블까지 통째로 끈다(개체를 꺼서 케이블 흐름 같은 갱신도 돌지 않는다).
         // 통창의 위치·크기는 WaveRoomBackdrop이 꺼진 동안에도 맞춰 두고, 그동안 건너뛴 둘레 케이블은 다시 켤 때 맞춘다.
-        if (observationWindow != null)
-        {
-            bool show = observationWindowActive && (ObservationWindowOverride ?? !data.hideObservationWindow);
-            if (observationWindow.activeSelf != show)
-            {
-                observationWindow.SetActive(show);
-                if (show) GetComponent<WaveRoomBackdrop>()?.RefreshWindow();
-            }
-        }
+        RefreshRoomWindow();
     }
     public void Apply(GameObject prefab) => Apply(prefab, false);
     public void Apply(GameObject prefab, bool fit)
@@ -136,21 +146,38 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
             MeasureSource();
             Fit();
             // 방 덮어쓰기 중에 바뀐 Wave 배경은 덮어쓰기를 풀 때 보인다.
-            if (roomWall != null) { instance.SetActive(false); roomHidInstance = true; }
+            if (HasRoomOverride) { instance.SetActive(false); roomHidInstance = true; }
         }
     }
 
-    /// <summary>
-    /// 정적 벽면 방: 시차 배경을 감추고(WaveRoomBackdrop.SetSuppressed), 통창을 통째로 숨기고, 키트 인스턴스(Prefab마다 하나, 재사용)를 실내에 맞춰 켠다.
-    /// 키트 Prefab이 없으면 ClearRoom과 같다. 실내는 지금 연결 공간(SetRoomBounds — ShowRoom이 방금 맞춘 값)을 우선하고, 아직 없으면 요청의 bounds를 쓴다.
-    /// 뒤이어 연결 공간이 바뀌면(SetRoomBounds) 키트가 LateUpdate에서 다시 맞춘다.
-    /// </summary>
+    private bool ShowScenery(CombatScenery.Layout layout, Rect bounds, GameObject prefab)
+    {
+        if (bounds.width <= 0 || bounds.height <= 0 || (layout.kit == "None") != (prefab == null)) return false;
+        if (scenery == null)
+        {
+            var root = new GameObject("CombatScenery");
+            root.SetActive(false);
+            root.transform.SetParent(transform, false);
+            scenery = root.AddComponent<CombatScenery>();
+        }
+        if (!scenery.Show(layout, bounds)) return false;
+        if (roomWall != null) roomWall.gameObject.SetActive(false);
+        roomWall = null;
+        RoomWallPrefab = prefab;
+        SuppressOriginal();
+        return true;
+    }
+
+    /// <summary>전용 배경은 템플릿 실내에 맞춘다. 일반 벽면 키트는 현재 연결 공간에 맞추고 그 크기를 계속 추적한다.</summary>
     public void ApplyRoom(DungeonRoomBackdropRequest request)
     {
         var prefab = request.kitPrefab;
+        var layout = CombatScenery.Find(request.template);
+        if (layout != null && ShowScenery(layout, request.interior, prefab)) return;
         if (prefab == null) { ClearRoom(); return; }
         var wall = RoomWallFor(prefab);
         if (wall == null) { ClearRoom(); return; }
+        if (scenery != null) scenery.Hide();
         if (roomWall != null && roomWall != wall) roomWall.gameObject.SetActive(false);
         roomWall = wall;
         RoomWallPrefab = prefab;
@@ -162,6 +189,11 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
         Rect interior = hasRoomBounds ? roomBounds : request.bounds;
         if (interior.width > 0 && interior.height > 0) wall.Fit(interior);
         if (!wall.gameObject.activeSelf) wall.gameObject.SetActive(true);
+        SuppressOriginal();
+    }
+
+    private void SuppressOriginal()
+    {
         GetComponent<WaveRoomBackdrop>()?.SetSuppressed(true);
         if (instance != null && instance.activeSelf) { instance.SetActive(false); roomHidInstance = true; }
         RefreshRoomWindow();
@@ -176,8 +208,9 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     /// <summary>방 덮어쓰기를 푼다: 키트를 끄고, 시차 배경·Wave 배경·통창을 원래대로 돌린다. 덮어쓰기가 없으면 아무것도 하지 않는다.</summary>
     public void ClearRoom()
     {
-        if (roomWall == null) return;
-        roomWall.gameObject.SetActive(false);
+        if (!HasRoomOverride) return;
+        if (scenery != null) scenery.Hide();
+        if (roomWall != null) roomWall.gameObject.SetActive(false);
         roomWall = null;
         RoomWallPrefab = null;
         GetComponent<WaveRoomBackdrop>()?.SetSuppressed(false);
@@ -190,6 +223,12 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     public void PrewarmRoom(DungeonRoomBackdropRequest request)
     {
         if (request.kitPrefab == null || request.bounds.width <= 0 || request.bounds.height <= 0) return;
+        var layout = CombatScenery.Find(request.template);
+        if (layout != null)
+        {
+            Resources.LoadAsync<Texture2D>(CombatScenery.Root + layout.name);
+            return;
+        }
         var wall = RoomWallFor(request.kitPrefab);
         if (wall != null) wall.Prewarm(request.bounds);
     }
@@ -224,7 +263,7 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     private void RefreshRoomWindow()
     {
         if (observationWindow == null) return;
-        bool show = roomWall == null && observationWindowActive && (ObservationWindowOverride ?? (data == null || !data.hideObservationWindow));
+        bool show = !HasRoomOverride && observationWindowActive && (ObservationWindowOverride ?? (data == null || !data.hideObservationWindow));
         if (observationWindow.activeSelf == show) return;
         observationWindow.SetActive(show);
         if (show) GetComponent<WaveRoomBackdrop>()?.RefreshWindow();
