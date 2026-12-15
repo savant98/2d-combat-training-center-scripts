@@ -1,0 +1,65 @@
+using UnityEngine;
+
+/// <summary>
+/// 적 파괴 파편의 공통 값(2026-12-16 웹 시안에서 사용자가 정한 값).
+/// 파편 양·식은 색(채도·밝기)은 Editor 도구가 적별 파편 설계(EnemyDebrisProfileSO)에 미리 굽고, 여기 값은 실행 중 물리·식음·수명에 쓴다.
+/// </summary>
+[CreateAssetMenu(menuName = "Feedback/Enemy Debris Settings", fileName = "EnemyDebrisSettings")]
+public sealed class EnemyDebrisSettingsSO : ScriptableObject
+{
+    [Header("튀는 힘")]
+    [Tooltip("폭발 중심에서 바깥으로 튀는 기본 속도(칸/초). 작은 조각일수록 빠르고 무거운 부품은 느리다.")]
+    public float force = 8f;
+    public float gravity = -32f;
+
+    [Header("바닥")]
+    [Tooltip("바닥에 부딪힐 때 남는 세로 속도 비율")]
+    public float bounce = .35f;
+    [Tooltip("이보다 느리게 떨어지면 튀지 않고 바로 눕는다(칸/초)")]
+    public float bounceMinSpeed = 2.4f;
+    public float slideFriction = 5f;
+    public float rollFriction = 1.2f;
+
+    [Header("식음")]
+    [Tooltip("발광이 식어 회색 잔해가 되는 시간(초). 코어는 더 늦게, 부스러기는 더 빨리 식는다.")]
+    public float coolTime = .8f;
+    public float coreCoolScale = 1.7f;
+    public float crumbCoolScale = .6f;
+    [Tooltip("처음 과열 섬광 시간과 밝기 배율")]
+    public float flashTime = .08f;
+    public float flashBoost = 1.6f;
+
+    [Header("수명")]
+    [Tooltip("멈춘 뒤 남는 시간(초)")]
+    public float linger = 5f;
+    public float fadeTime = .6f;
+    public float maxLife = 14f;
+
+    [Header("성능")]
+    [Tooltip("동시에 움직이는 조각 상한. 넘으면 오래 멈춰 있던 조각부터 빨리 사라지고, 그래도 넘치면 부스러기·작은 조각을 덜 낸다.")]
+    public int maxActivePieces = 600;
+    [Tooltip("한 프레임에 꺼내는 조각 수(한꺼번에 많이 죽을 때 나눠 낸다)")]
+    public int spawnPerFrame = 160;
+
+    [Header("잔해 어두워짐")]
+    [Tooltip("다 식은 뒤 이 시간(초)에 걸쳐 화면 밝기를 darkMin 배까지 더 낮춘다(색은 유지). 0이면 식은 색에서 멈춘다.")]
+    public float darkTime = 4f;
+    [Tooltip("다 어두워졌을 때 화면 밝기 배율(식은 색 기준)")]
+    [Range(0f, 1f)] public float darkMin = .45f;
+
+    [Header("식은 색(Editor 도구가 굽는 값)")]
+    [Range(0f, 1f)] public float deadSaturation = .8f;
+    [Range(0f, 1f)] public float deadBrightness = .25f;
+
+    [Header("튀지 않는 칸")]
+    [Tooltip("잘게 나눈 판·고리에서 이번에 튀지 않은 칸이 밝게 타며 사라지는 시간(초). 0이면 바로 사라진다.")]
+    public float burnTime = .25f;
+    [Tooltip("타는 동안 폭발 중심에서 바깥으로 밀려나는 속도(칸/초)")]
+    public float burnDrift = 1.6f;
+
+    [Header("조각 테두리(Enemy/DebrisBorder)")]
+    [Tooltip("조각 둘레 바깥 검은 대비 선(마스크 R 채널)")]
+    public Material borderRingMaterial;
+    [Tooltip("잘린 면 발광선(마스크 G 채널). 색은 조각과 함께 뜨거운 색 → 식은 색")]
+    public Material borderLineMaterial;
+}

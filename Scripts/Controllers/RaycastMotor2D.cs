@@ -182,6 +182,39 @@ public class RaycastMotor2D : MonoBehaviour
         return nearest;
     }
 
+    // [파편] Collider 없는 작은 정사각 몸(적 파괴 파편 - EnemyDebrisSystem)을 옮기는 질의. 회전하지 않는 상자를 BoxCast로 보내
+    // CastBody와 같은 규칙으로 가장 가까운 차단점을 돌려준다: 통과 발판·움직이는 발판은 아래로 갈 때 몸 바닥이 윗면 위에 있을 때만 막고,
+    // 레일·경사·구속·발판 실어 나르기는 하지 않는다. 상자는 DebrisSkin만큼 줄여 보내므로 이동량은 hit.distance - DebrisSkin이다.
+    public const float DebrisSkin = .01f;
+    private static readonly System.Collections.Generic.List<RaycastHit2D> debrisHits = new();
+    public static RaycastHit2D CastDebrisBox(Vector2 center, float half, Vector2 direction, float distance, LayerMask solidLayer)
+    {
+        float size = Mathf.Max(.01f, (half - DebrisSkin) * 2f);
+        bool down = direction.y < 0f;   // 아래 성분이 있는 대각선 이동도 포함(날아가는 파편은 이동 방향으로 한 번에 보낸다)
+        int mask = solidLayer.value | (down ? OneWayLayer | MovingLayer : 0);
+        var filter = new ContactFilter2D();
+        filter.SetLayerMask(mask); filter.useTriggers = Physics2D.queriesHitTriggers;
+        debrisHits.Clear();
+        Physics2D.BoxCast(center, new Vector2(size, size), 0f, direction, filter, debrisHits, Mathf.Max(distance, 1e-4f));
+        float bodyBottom = center.y - half;
+        RaycastHit2D nearest = default;
+        float nearestDistance = float.PositiveInfinity;
+        foreach (var hit in debrisHits)
+        {
+            Collider2D c = hit.collider;
+            if (c == null) continue;
+            if (OneWayPlatform.IsSurface(c) || MovingPlatform.IsSurface(c))
+            {
+                if (!down || bodyBottom < c.bounds.max.y - DebrisSkin * 2f) continue;
+            }
+            else if ((solidLayer.value & (1 << c.gameObject.layer)) == 0) continue;
+            if (hit.distance >= nearestDistance) continue;
+            nearest = hit; nearestDistance = hit.distance;
+        }
+        debrisHits.Clear();
+        return nearest;
+    }
+
     // 발밑 지면(고체 플랫폼·통과 발판·움직이는 발판·레일)까지의 수직 거리(칸)를 구한다.
     // 머리 위 천장 겹침 오검출을 막기 위해 발바닥 바로 위 얇은 가로 조각(skinWidth*2)만 아래로 투사한다.
     // maxDistance 안에 지면이 없으면 float.PositiveInfinity를 반환한다.
