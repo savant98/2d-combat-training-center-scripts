@@ -66,11 +66,13 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     private const float Gear2Angle = 136f;
     private const float Gear2Scale = 1.64f;
     private const float HammerTipAlong = 0.98f;
-    private const float BlastTotalDuration = 0.58f;
+    private const float BlastTotalDuration = 0.46f;
+    private const float BlastVisualRadiusScale = 0.68f; // 기어 3단 지면 평탄화와 명확한 시각 체급 차 확보 (판정 반경 5.2칸은 유지)
     private const float ChargeLoopFadeDuration = 0.05f;
-    private const float ChargeRiseStartOffset = 0.08f;
-    private const float ChargeRiseLoopStart = 0.45f;
-    private const float ChargeRiseLoopEnd = 0.95f;
+    private const float ChargeRiseStartOffset = 0.10f;
+    private const float ChargeRiseLoopStart = 0.48f;
+    private const float ChargeRiseCrossfadeTrigger = 0.72f;
+    private const float ChargeRiseCrossfadeDuration = 0.14f;
     private const float ChargeRiseStartVolRatio = 0.1875f; // 0.18 / 0.96
     private const float ChargeRiseStartPitch = 0.96f;
     private const float ChargeRiseEndPitch = 1.26f;
@@ -140,11 +142,9 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     private bool slamSwingAudioPlayed;
     private bool impactAudioPlayed;
 
-    private SoundHandle activeChargeLoop;
-    private float chargeLoopBaseVolume = 0.96f;
+    private readonly SeamlessChargeLoopPlayer chargeLoop = new SeamlessChargeLoopPlayer();
     private float chargeRiseElapsed;
     private float chargeRiseSpan = 0.53f;
-    private Coroutine chargeFadeRoutine;
     private Coroutine delayedUppercutRoutine;
     private Coroutine delayedSlamTorchRoutine;
 
@@ -155,9 +155,11 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     public bool IsChargeOrbVisible => chargeOrbRenderer != null && chargeOrbRenderer.enabled && chargeOrbRenderer.gameObject.activeInHierarchy;
     public bool IsWindProwVisible => windProwRenderer != null && windProwRenderer.enabled && windProwRenderer.gameObject.activeInHierarchy;
     public bool IsExplosionVisible => blastRenderer != null && blastRenderer.enabled && blastAge >= 0f && blastAge <= BlastTotalDuration;
-    public bool IsChargeLoopPlaying => activeChargeLoop != null && activeChargeLoop.IsValid;
-    public float CurrentChargeLoopVolume => (activeChargeLoop != null && activeChargeLoop.IsValid && activeChargeLoop.GetSource() != null) ? activeChargeLoop.GetSource().volume : 0f;
-    public float CurrentChargeLoopPitch => (activeChargeLoop != null && activeChargeLoop.IsValid && activeChargeLoop.GetSource() != null) ? activeChargeLoop.GetSource().pitch : 0f;
+    public bool IsChargeLoopPlaying => chargeLoop.IsPlaying;
+    public float CurrentChargeLoopVolume => chargeLoop.EffectiveVolume;
+    public float CurrentChargeLoopPitch => chargeLoop.CurrentPitch;
+    public int ChargeLoopCrossfadeCount => chargeLoop.CrossfadeCount;
+    public bool ChargeLoopHitTailOrWrapped => chargeLoop.HitTailOrWrapped;
     public bool ChargeLoopFadeStartedAtImpact { get; private set; }
     public bool SlamLandedOnGround { get; private set; }
     public Vector3 WindProwWorldPosition => windProwRenderer != null ? windProwRenderer.transform.position : transform.position;
@@ -420,13 +422,15 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         if (phase != Phase.ExplosionTail)
             invulnerability.Hold();
 
+        bool paused = GameTimeController.Instance != null && GameTimeController.Instance.IsPaused;
         float dt = Time.deltaTime;
+        float unscaledDt = paused ? 0f : Time.unscaledDeltaTime;
         skillElapsed += dt;
         phaseElapsed += dt;
         if (blastAge >= 0f) blastAge += dt;
 
-        // 상향 쳐올리기 → 정점 → 하강 동안 기어 차지음(GearOverhaulCharge23) 실시간 가압(볼륨 0.18→0.96, 피치 0.96→1.26)
-        UpdateChargeLoopModulation(dt);
+        // 상향 쳐올리기 → 정점 → 하강 동안 기어 차지음(GearOverhaulCharge23) 실시간 가압 + 듀얼 보이스 무중단 크로스페이드
+        UpdateChargeLoopModulation(dt, unscaledDt);
 
         if (phase != Phase.ExplosionTail)
             transform.position = owner.transform.position;
@@ -846,7 +850,8 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         blastRenderer.enabled = show;
         if (!show) return;
 
-        float halfSize = Mathf.Max(5.6f, blastRadius + 1.4f);
+        float visualRadius = Mathf.Max(2.2f, blastRadius * BlastVisualRadiusScale);
+        float halfSize = Mathf.Max(4.2f, visualRadius + 1.15f);
         float fullSpan = halfSize * 2f;
         blastRenderer.transform.position = blastWorldPos + new Vector3(0f, 0.30f * fullSpan, 0f); // UV y=0.20 -> world y=0
         blastRenderer.transform.rotation = Quaternion.identity;
@@ -855,88 +860,60 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
 
         blastRenderer.GetPropertyBlock(block);
         block.SetFloat(BlastAgeId, blastAge);
-        block.SetFloat(BlastAlphaId, 1f);
-        block.SetFloat(BlastRadiusId, blastRadius);
+        block.SetFloat(BlastAlphaId, 0.88f);
+        block.SetFloat(BlastRadiusId, visualRadius);
         block.SetFloat(BlastHalfSizeId, halfSize);
         blastRenderer.SetPropertyBlock(block);
     }
 
     // =========================================================================
-    // 사운드 제어 (상향 쳐올리기 → 정점 → 하강 구간 기어 차지 상승 + 착탄 폭발 동시 0.05s 소멸)
+    // 사운드 제어 (상향 쳐올리기 → 정점 → 하강 구간 듀얼 보이스 무중단 기어 차지 상승 + 착탄 폭발 동시 0.05s 소멸)
     // =========================================================================
     private void StartRisingChargeLoop(float expectedSpan)
     {
         StopChargeLoopOnly();
         if (SoundManager.Instance == null || chargeLoopSound == null || chargeLoopSound.clip == null) return;
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        activeChargeLoop = SoundManager.Instance.PlayLoop(chargeLoopSound, pos, owner != null ? owner.transform : transform);
+        Transform follow = owner != null ? owner.transform : transform;
         chargeRiseElapsed = 0f;
         chargeRiseSpan = Mathf.Max(0.25f, expectedSpan);
-        if (activeChargeLoop != null && activeChargeLoop.IsValid)
-        {
-            AudioSource src = activeChargeLoop.GetSource();
-            if (src != null)
-            {
-                chargeLoopBaseVolume = Mathf.Max(0.01f, src.volume);
-                if (src.clip != null && src.clip.length > ChargeRiseStartOffset + 0.05f)
-                    src.time = ChargeRiseStartOffset;
-                src.pitch = ChargeRiseStartPitch;
-                src.volume = chargeLoopBaseVolume * ChargeRiseStartVolRatio;
-            }
-        }
+        chargeLoop.Start(
+            chargeLoopSound,
+            pos,
+            follow,
+            ChargeRiseStartOffset,
+            ChargeRiseLoopStart,
+            ChargeRiseCrossfadeTrigger,
+            ChargeRiseCrossfadeDuration,
+            ChargeRiseStartVolRatio,
+            ChargeRiseStartPitch);
     }
 
-    private void UpdateChargeLoopModulation(float dt)
+    private void UpdateChargeLoopModulation(float dt, float unscaledDt)
     {
-        if (activeChargeLoop == null || !activeChargeLoop.IsValid || chargeFadeRoutine != null) return;
-        AudioSource src = activeChargeLoop.GetSource();
-        if (src == null) return;
+        if (!chargeLoop.IsPlaying) return;
+        if (chargeLoop.IsFadingOut)
+        {
+            chargeLoop.Update(unscaledDt, 0f, chargeLoop.CurrentPitch);
+            return;
+        }
 
         chargeRiseElapsed += Mathf.Max(0f, dt);
         float u = Mathf.Clamp01(chargeRiseElapsed / Mathf.Max(0.25f, chargeRiseSpan));
         // 지수형 볼륨 상승(0.18 → 0.96) + 선형 피치 상승(0.96× → 1.26×)
         float volRatio = ChargeRiseStartVolRatio * Mathf.Pow(1f / ChargeRiseStartVolRatio, u);
-        src.volume = Mathf.Clamp01(chargeLoopBaseVolume * volRatio);
-        src.pitch = Mathf.Lerp(ChargeRiseStartPitch, ChargeRiseEndPitch, u);
-
-        // 공중 고고도 시전으로 하강이 길어질 때 앞부분 무음/초기 구간으로 되돌아가지 않도록 상단 차지 구간(0.45~0.95s)을 유지 루프
-        if (src.clip != null && src.clip.length >= ChargeRiseLoopEnd && src.time >= ChargeRiseLoopEnd)
-            src.time = ChargeRiseLoopStart;
+        float pitch = Mathf.Lerp(ChargeRiseStartPitch, ChargeRiseEndPitch, u);
+        chargeLoop.Update(unscaledDt, volRatio, pitch);
     }
 
     private void FadeOutChargeLoop(float fadeSec)
     {
-        if (activeChargeLoop == null || !activeChargeLoop.IsValid) return;
-        if (chargeFadeRoutine != null) StopCoroutine(chargeFadeRoutine);
-        chargeFadeRoutine = StartCoroutine(FadeOutChargeLoopRoutine(Mathf.Max(0.02f, fadeSec)));
-    }
-
-    private IEnumerator FadeOutChargeLoopRoutine(float fadeSec)
-    {
-        SoundHandle handle = activeChargeLoop;
-        AudioSource src = handle != null && handle.IsValid ? handle.GetSource() : null;
-        float startVol = src != null ? src.volume : 0f;
-        float elapsed = 0f;
-        while (elapsed < fadeSec && handle != null && handle.IsValid && src != null)
-        {
-            elapsed += Time.unscaledDeltaTime;
-            float t = Mathf.Clamp01(elapsed / fadeSec);
-            src.volume = Mathf.Lerp(startVol, 0f, t);
-            yield return null;
-        }
-        if (handle != null && handle.IsValid) handle.Stop();
-        if (activeChargeLoop == handle) activeChargeLoop = null;
-        chargeFadeRoutine = null;
+        chargeLoop.BeginFadeOut(fadeSec);
     }
 
     private void StopChargeLoopOnly()
     {
-        if (chargeFadeRoutine != null) { StopCoroutine(chargeFadeRoutine); chargeFadeRoutine = null; }
-        if (activeChargeLoop != null)
-        {
-            if (activeChargeLoop.IsValid) activeChargeLoop.Stop();
-            activeChargeLoop = null;
-        }
+        chargeLoop.StopImmediate();
         chargeRiseElapsed = 0f;
     }
 
