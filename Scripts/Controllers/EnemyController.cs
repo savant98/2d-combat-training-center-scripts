@@ -65,12 +65,21 @@ public class EnemyController : CharacterController2D
     [SerializeField, Tooltip("중력 없이 나는 적이 쉴드 브레이크 동안 중력(-55)으로 바닥이나 통과 발판에 떨어집니다. 평소 비행 규칙은 그대로입니다.")]
     private bool fallOnShieldBreak;
     private bool breakFalling;
+    private bool heavyStaggered;
+    private bool heavyFalling;
+    private bool touchSuppressedByFreeze;
+    private bool touchSuppressedByBreak;
+    private bool touchSuppressedByHeavyStagger;
     private bool oneWayLandingRequested;
     private bool baseOneWayLanding;
     private bool baseFloorDetection;
     public bool FallOnShieldBreak => fallOnShieldBreak;
     // 검증용: 브레이크로 떨어지는 중인지, 패턴이 통과 발판 착지를 요청했는지
     public bool IsBreakFalling => breakFalling;
+    /// <summary>경직: 강(Heavy)으로 브레이크처럼 날아가 약 0.5초 회복 대기 중인지.</summary>
+    public bool IsHeavyStaggered => heavyStaggered;
+    /// <summary>쉴드 브레이크 또는 강경직 다운 상태인지(물리·접촉피해 공통 소유자 판정).</summary>
+    public bool IsKnockedDown => (shieldSystem != null && shieldSystem.IsBreaking) || heavyStaggered;
     public bool IsOneWayLandingRequested => oneWayLandingRequested;
     private bool plungeDragged;
     private float plungeDragTargetY;
@@ -87,6 +96,19 @@ public class EnemyController : CharacterController2D
     public bool IsForwardPushed => forwardPushed;
     /// <summary>쉴드가 없고 강제 이동이 허용된 생존 적만 전방 투척 밀기 대상이 됩니다.</summary>
     public bool CanBeForwardPushed => CanBePlungeDragged && !plungeDragged;
+    private bool mobileStrikeCarried;
+    private Vector2 mobileStrikeTarget;
+    private float mobileStrikeMaxSpeed = 48f;
+    private float mobileStrikeCarryExpireTime;
+    private bool mobileStrikeAllowOneWay;
+    private bool mobileStrikeTouchSuppressed;
+    private bool mobileStrikeHoldApplied;
+    public bool IsMobileStrikeCarried => mobileStrikeCarried;
+    /// <summary>본래 쉴드 적(BaseUsesShield)을 제외한 생존 적(추가 속성 엘리트 포함)만 기동타격 강제 이동·경직 대상이 됩니다.</summary>
+    public bool CanBeMobileStrikeCarried => isActiveAndEnabled && CanReceiveWeaponKnockback && enemyHealth != null
+        && enemyHealth.currentHP > 0f && !enemyHealth.IsDamageBlocked && !enemyHealth.HasInnateShield
+        && (EnemyPool.Instance == null || !EnemyPool.Instance.IsSpawning(this))
+        && (brain == null || !brain.isPaused || enemyHealth.IsBreakStaggerable);
 
     protected override void Awake()
     {
@@ -117,6 +139,25 @@ public class EnemyController : CharacterController2D
     }
     protected override Vector2 CalculateVelocity()
     {
+        if (mobileStrikeCarried)
+        {
+            if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.HasInnateShield || Time.time >= mobileStrikeCarryExpireTime)
+            {
+                EndMobileStrikeCarry(false);
+            }
+            else
+            {
+                externalForce = Vector2.zero;
+                float fixedDt = Mathf.Max(Time.fixedDeltaTime, 1e-4f);
+                Vector2 delta = mobileStrikeTarget - (Vector2)transform.position;
+                if (mobileStrikeAllowOneWay && IsGrounded && delta.y < 0f) delta.y = 0f;
+                Vector2 desiredVel = delta / fixedDt;
+                if (desiredVel.sqrMagnitude > mobileStrikeMaxSpeed * mobileStrikeMaxSpeed)
+                    desiredVel = desiredVel.normalized * mobileStrikeMaxSpeed;
+                Velocity = desiredVel;
+                return Velocity;
+            }
+        }
         if (plungeDragged)
         {
             if (!isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || enemyHealth.HasSuperArmor)
@@ -154,19 +195,20 @@ public class EnemyController : CharacterController2D
                 else
                 {
                     float vx = forwardPushFacing * Mathf.Min(forwardPushMaxSpeed, signedRemaining / fixedDt);
-                    float vy = GravityOn || breakFalling ? Velocity.y + Gravity * Time.deltaTime : 0f;
+                    float vy = GravityOn || breakFalling || heavyFalling ? Velocity.y + Gravity * Time.deltaTime : 0f;
                     Velocity = new Vector2(vx, vy);
                     return Velocity;
                 }
             }
         }
-        Velocity.y += GravityOn || breakFalling ? Gravity * Time.deltaTime : 0;
+        Velocity.y += GravityOn || breakFalling || heavyFalling ? Gravity * Time.deltaTime : 0;
         // 착지 콜백이 Recover로 바꾸기 전에 이번 물리 이동의 공격 구간과 피해량을 보존한다.
         foreach (var source in contactSources)
             if (source != null) source.CaptureBodyContactStep();
         return Velocity;
     }
     public const float HitDuration = 0.32f;
+    public const float HeavyHitDuration = 0.50f;
     private static readonly int HitState = Animator.StringToHash("Base Layer.Hit");
     private static readonly int IdleState = Animator.StringToHash("Base Layer.Idle");
     private static readonly int BreakState = Animator.StringToHash("Base Layer.Break");
@@ -174,14 +216,41 @@ public class EnemyController : CharacterController2D
     private float breakHitEndTime;
     private Coroutine breakHitRoutine;
 
-    internal void EnterHit()
+    internal void EnterHit() => EnterHit(StaggerStrength.Light, Vector2.zero, 0);
+
+    /// <summary>
+    /// 경직 강도에 따라 피격 경직에 진입한다.
+    /// - 약(Light): 기존 짧은 경직(0.32s, Hit 자세).
+    /// - 강(Heavy): 쉴드 브레이크와 같은 발사 물리(knockbackForce, Gravity -55, 접촉피해 비활성)를 적용하고 약 0.5초 뒤 회복한다.
+    /// 쉴드 브레이크와 중첩될 때는 각 소유자 플래그로 물리·접촉피해를 합산 관리해 브레이크 종료/중력을 침범하지 않는다.
+    /// 브레이크 방식 발사 넉백을 적용했으면 true를 반환한다.
+    /// </summary>
+    internal bool EnterHit(StaggerStrength strength, Vector2 knockbackOrigin, int knockbackFacing)
     {
-        if (!isActiveAndEnabled || plungeDragged || forwardPushed || brain == null) return;
+        if (!isActiveAndEnabled || plungeDragged || forwardPushed || mobileStrikeCarried || brain == null)
+            return false;
+        bool isHeavy = strength == StaggerStrength.Heavy;
         if (brain.isPaused)
         {
-            // 등장 정지·기존 쉴드 적의 브레이크는 그대로 무시한다. 엘리트 쉴드 속성 적만 브레이크 중에도 경직 자세를 보인다.
-            if (enemyHealth != null && enemyHealth.IsBreakStaggerable) EnterBreakHit();
-            return;
+            // 등장 정지·본래 쉴드 적의 브레이크는 그대로 무시한다.
+            // 엘리트 쉴드 속성 적의 브레이크 중에는 브레이크 소유권을 건드리지 않고 경직 자세·강경직 발사만 겹친다.
+            if (enemyHealth != null && enemyHealth.IsBreakStaggerable)
+            {
+                EnterBreakHit(isHeavy, knockbackOrigin, knockbackFacing);
+                return isHeavy && CanReceiveWeaponKnockback;
+            }
+            return false;
+        }
+        if (isHeavy)
+        {
+            EnterHeavyStagger(knockbackOrigin, knockbackFacing);
+            return CanReceiveWeaponKnockback;
+        }
+        // 이미 강경직으로 날아가는 중에는 약경직이 강경직 자세·속도·남은 시간을 덮어쓰지 않는다.
+        if (heavyStaggered)
+        {
+            brain.EnterHit(HitDuration);
+            return false;
         }
         brain.EnterHit(HitDuration);
         // 행동 종료 후에도 남을 수 있는 순간이동 예약을 취소한다.
@@ -191,13 +260,41 @@ public class EnemyController : CharacterController2D
         animator.ResetTrigger("Spawn");
         animator.SetInteger("Attack0", 0);
         animator.Play(HitState, 0, 0f);
+        return false;
+    }
+
+    private void EnterHeavyStagger(Vector2 knockbackOrigin, int knockbackFacing)
+    {
+        brain.EnterHit(HeavyHitDuration);
+        if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
+        heavyStaggered = true;
+        touchSuppressedByHeavyStagger = true;
+        if (CanReceiveWeaponKnockback && !GravityOn) heavyFalling = true;
+
+        animator.ResetTrigger("Idle");
+        animator.ResetTrigger("Spawn");
+        animator.SetInteger("Attack0", 0);
+        if (animator.isActiveAndEnabled)
+        {
+            if (animator.HasState(0, BreakState)) animator.Play(BreakState, 0, 0f);
+            else if (animator.HasState(0, HitState)) animator.Play(HitState, 0, 0f);
+        }
+
+        ApplyBreakStyleLaunch(knockbackOrigin, knockbackFacing);
+        RefreshKnockdownAndTouchState();
     }
 
     internal void ExitHit()
     {
-        CanTouchDamageActive(true);
-        // 다음 패턴이 Override를 다시 바인딩하기 전에 피격 자세를 풀어 둔다.
-        ReleaseAnimatorPose();
+        bool wasHeavyFalling = heavyFalling;
+        heavyStaggered = false;
+        heavyFalling = false;
+        touchSuppressedByHeavyStagger = false;
+        if (wasHeavyFalling && !breakFalling) { Velocity = Vector2.zero; externalForce.y = 0f; }
+        RefreshKnockdownAndTouchState();
+        // 쉴드 브레이크 진입(PauseBrain) 중 호출된 ExitHit이면 방금 재생한 Break 자세를 Idle로 덮지 않는다.
+        if (shieldSystem == null || !shieldSystem.IsBreaking)
+            ReleaseAnimatorPose();
     }
 
     /// <summary>
@@ -211,12 +308,16 @@ public class EnemyController : CharacterController2D
         animator.Update(0f);
     }
 
-    private void EnterBreakHit()
+    private void EnterBreakHit(bool isHeavy = false, Vector2 knockbackOrigin = default, int knockbackFacing = 0)
     {
-        // 브레이크 낙하와 브레이크 순간 넉백은 그대로 두고(Velocity 유지) 경직 자세만 보인다. 무기 넉백은 EnemyHealth가 이어서 준다.
+        // 브레이크 소유권(isBreaking, breakEndTime, Gravity, 접촉피해 비활성)은 그대로 두고 경직 자세와 강경직 발사만 겹친다.
         if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
-        animator.Play(HitState, 0, 0f);
-        breakHitEndTime = Time.time + HitDuration;
+        if (animator.isActiveAndEnabled)
+            animator.Play(HitState, 0, 0f);
+        if (isHeavy)
+            ApplyBreakStyleLaunch(knockbackOrigin, knockbackFacing);
+        float dur = isHeavy ? HeavyHitDuration : HitDuration;
+        breakHitEndTime = Mathf.Max(breakHitEndTime, Time.time + dur);
         breakHitRoutine ??= StartCoroutine(BreakHitRoutine());
     }
 
@@ -233,7 +334,7 @@ public class EnemyController : CharacterController2D
     {
         // 쉴드 종류와 엘리트(슈퍼아머)는 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다.
         // 쉴드 브레이크 순간의 기존 전용 외력은 HandleBreak에서 별도로 처리한다.
-        if (plungeDragged || forwardPushed || !CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.HasSuperArmor ||
+        if (plungeDragged || forwardPushed || mobileStrikeCarried || !CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.HasSuperArmorAgainst(info) ||
             IgnoreExternalForces || !isActiveAndEnabled || info.knockbackFacing == 0 ||
             info.sourceWeapon == null)
             return;
@@ -248,25 +349,48 @@ public class EnemyController : CharacterController2D
         externalForce.x = direction * power;
     }
 
-    private void HandleBreak()
+    // 쉴드 브레이크와 경직: 강(Heavy)이 공용으로 쓰는 날아감 발사 물리(Dummy는 위치 불변).
+    private void ApplyBreakStyleLaunch(Vector2 origin, int fallbackFacing)
     {
-        // 즉시 멈춤
         Velocity = Vector2.zero;
         externalForce = Vector2.zero;
-        CanTouchDamageActive(false);
-
-        // Dummy는 무장 피격과 쉴드 소진 모두 위치를 밀지 않는다. 브레이크 상태 전환은 유지한다.
         if (!CanReceiveWeaponKnockback) return;
 
-        Vector2 force = knockbackForce;
-        force.x *= GameManager.Instance.Player.transform.position.x - transform.position.x < 0 ? -1f : 1f;
+        Vector2 sourcePos = origin;
+        if (sourcePos == Vector2.zero && GameManager.Instance != null && GameManager.Instance.Player != null)
+            sourcePos = GameManager.Instance.Player.transform.position;
 
-        Gravity = -55f;
+        float horiz = Mathf.Abs(knockbackForce.x) > 0.01f ? Mathf.Abs(knockbackForce.x) : 10f;
+        float vert = Mathf.Abs(knockbackForce.y) > 0.01f ? Mathf.Abs(knockbackForce.y) : 10f;
+        if (heavyFalling && !breakFalling) vert = Mathf.Min(vert, 5f);
+        float offset = transform.position.x - sourcePos.x;
+        float dir = Mathf.Abs(offset) > 0.05f ? Mathf.Sign(offset) : (fallbackFacing != 0 ? Mathf.Sign(fallbackFacing) : -Facing);
+        AddKnockback(new Vector2(dir * horiz, vert));
+    }
+
+    // 쉴드 브레이크·강경직·강제 이동·등장 정지의 소유자 플래그를 합산해 중력·지면·접촉 피해를 단일 경로로 결정한다.
+    private void RefreshKnockdownAndTouchState()
+    {
+        if (touchSuppressedByFreeze)
+            Gravity = 0f;
+        else
+            Gravity = IsKnockedDown ? -55f : initialGravity;
+        ApplyGroundBody();
+        bool anySuppressed = touchSuppressedByFreeze || touchSuppressedByBreak || touchSuppressedByHeavyStagger
+            || plungeDragTouchSuppressed || mobileStrikeTouchSuppressed;
+        CanTouchDamageActive(!anySuppressed);
+    }
+
+    private void HandleBreak()
+    {
+        touchSuppressedByBreak = true;
         // 비행 적은 브레이크 동안만 중력을 받아 바닥(통과 발판 포함)에 떨어진다. 지상 적은 원래대로 GravityOn을 쓴다.
-        if (fallOnShieldBreak && !GravityOn)
-            SetBreakFalling(true);
-
-        AddKnockback(force);
+        if (CanReceiveWeaponKnockback && fallOnShieldBreak && !GravityOn)
+            breakFalling = true;
+        Vector2 playerPos = GameManager.Instance != null && GameManager.Instance.Player != null
+            ? (Vector2)GameManager.Instance.Player.transform.position : Vector2.zero;
+        ApplyBreakStyleLaunch(playerPos, 0);
+        RefreshKnockdownAndTouchState();
     }
     private void HandleBreakEnd()
     {
@@ -277,16 +401,16 @@ public class EnemyController : CharacterController2D
             StopCoroutine(breakHitRoutine);
             breakHitRoutine = null;
         }
+        touchSuppressedByBreak = false;
         // Break·경직 자세에서만 바뀐 값(공용 EnemyBreak의 몸 기울기 등)이 다음 패턴의 다시 바인딩 기본값으로 남지 않게 Idle을 먼저 평가한다(2026-12-15).
         ReleaseAnimatorPose();
         // 떨어져 있던 비행 적은 그 자리에서 멈춘 채 다시 뜬다(이후 순찰이 원래 높이로 데려간다).
         if (breakFalling)
         {
-            SetBreakFalling(false);
-            Velocity = Vector2.zero;
+            breakFalling = false;
+            if (!heavyFalling) Velocity = Vector2.zero;
         }
-        Gravity = initialGravity;
-        CanTouchDamageActive(true);
+        RefreshKnockdownAndTouchState();
     }
     public void ApplyAttackAnimation(AnimationSetSO set)
     {
@@ -428,7 +552,7 @@ public class EnemyController : CharacterController2D
         if (plungeDragTouchSuppressed)
         {
             plungeDragTouchSuppressed = false;
-            CanTouchDamageActive(true);
+            RefreshKnockdownAndTouchState();
         }
         if (applyLandingStagger && isActiveAndEnabled && enemyHealth != null && enemyHealth.currentHP > 0f && brain != null && !brain.isPaused)
             EnterHit();
@@ -463,13 +587,90 @@ public class EnemyController : CharacterController2D
         externalForce = Vector2.zero;
         if (!plungeDragged) brain?.SetExternalHold(false);
     }
+    /// <summary>해머 기어 2단계 [기동타격]에 맞은 적(추가 속성 엘리트 포함, 본래 쉴드 적 제외)을 RaycastMotor2D 경로로 경직·동반 이동시킵니다.</summary>
+    public bool BeginMobileStrikeCarry(Vector2 targetPos, float maxSpeed = 48f, bool allowOneWayLanding = false)
+    {
+        if (!CanBeMobileStrikeCarried) return false;
+        if (plungeDragged) EndPlungeDrag(false);
+        if (forwardPushed) EndForwardPush();
+        heavyStaggered = false;
+        heavyFalling = false;
+        touchSuppressedByHeavyStagger = false;
+        mobileStrikeCarried = true;
+        mobileStrikeTarget = targetPos;
+        mobileStrikeMaxSpeed = Mathf.Max(10f, maxSpeed);
+        mobileStrikeAllowOneWay = allowOneWayLanding;
+        mobileStrikeCarryExpireTime = Time.time + 0.35f;
+        externalForce = Vector2.zero;
+        if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
+        if (brain != null && !brain.isPaused)
+        {
+            brain.SetExternalHold(true);
+            mobileStrikeHoldApplied = true;
+        }
+        if (!mobileStrikeTouchSuppressed)
+        {
+            mobileStrikeTouchSuppressed = true;
+            CanTouchDamageActive(false);
+        }
+        if (animator != null && animator.isActiveAndEnabled && animator.HasState(0, HitState))
+        {
+            animator.ResetTrigger("Idle");
+            animator.SetInteger("Attack0", 0);
+            animator.Play(HitState, 0, 0f);
+        }
+        ApplyGroundBody();
+        return true;
+    }
+    public void UpdateMobileStrikeCarry(Vector2 targetPos, float maxSpeed = 48f, bool allowOneWayLanding = false)
+    {
+        if (!mobileStrikeCarried) return;
+        mobileStrikeTarget = targetPos;
+        mobileStrikeMaxSpeed = Mathf.Max(10f, maxSpeed);
+        mobileStrikeCarryExpireTime = Time.time + 0.35f;
+        if (mobileStrikeAllowOneWay != allowOneWayLanding)
+        {
+            mobileStrikeAllowOneWay = allowOneWayLanding;
+            ApplyGroundBody();
+        }
+    }
+    public void EndMobileStrikeCarry(bool applyStagger = false)
+    {
+        if (!mobileStrikeCarried) return;
+        mobileStrikeCarried = false;
+        mobileStrikeAllowOneWay = false;
+        Velocity = Vector2.zero;
+        externalForce = Vector2.zero;
+        ApplyGroundBody();
+        if (mobileStrikeHoldApplied)
+        {
+            mobileStrikeHoldApplied = false;
+            brain?.SetExternalHold(false);
+        }
+        if (mobileStrikeTouchSuppressed)
+        {
+            mobileStrikeTouchSuppressed = false;
+            RefreshKnockdownAndTouchState();
+        }
+        if (applyStagger && isActiveAndEnabled && enemyHealth != null && enemyHealth.currentHP > 0f)
+            EnterHit();
+    }
     private void ClearPlungeDragSilent()
     {
-        bool hadHold = plungeDragged || forwardPushed;
+        bool hadHold = plungeDragged || forwardPushed || mobileStrikeHoldApplied;
         plungeDragged = false;
         forwardPushed = false;
+        mobileStrikeCarried = false;
+        mobileStrikeAllowOneWay = false;
+        mobileStrikeHoldApplied = false;
+        heavyStaggered = false;
+        heavyFalling = false;
+        touchSuppressedByBreak = false;
+        touchSuppressedByHeavyStagger = false;
         plungeDragTouchSuppressed = false;
+        mobileStrikeTouchSuppressed = false;
         if (hadHold) brain?.SetExternalHold(false);
+        RefreshKnockdownAndTouchState();
     }
     // 패턴이 잠시 통과 발판 위에 내려앉아야 할 때(Aegis 내려찍기) 켠다. 패턴이 끝나거나 멈출 때 반드시 끈다.
     public void SetOneWayLanding(bool value)
@@ -495,10 +696,10 @@ public class EnemyController : CharacterController2D
     {
         if (motor != null)
         {
-            motor.SupportsOneWayPlatforms = baseOneWayLanding || breakFalling || oneWayLandingRequested || plungeDragged;
-            motor.SupportsSlopes = motor.SupportsOneWayPlatforms;   // [경사] 통과 발판에 서는 동안(브레이크 낙하 포함)만 경사·레일을 걷는다
+            motor.SupportsOneWayPlatforms = baseOneWayLanding || breakFalling || heavyFalling || oneWayLandingRequested || plungeDragged || (mobileStrikeCarried && mobileStrikeAllowOneWay);
+            motor.SupportsSlopes = motor.SupportsOneWayPlatforms;   // [경사] 통과 발판에 서는 동안(브레이크·강경직 낙하 포함)만 경사·레일을 걷는다
         }
-        floorDetectionSpeedControl = baseFloorDetection || breakFalling || plungeDragged;
+        floorDetectionSpeedControl = baseFloorDetection || breakFalling || heavyFalling || plungeDragged || (mobileStrikeCarried && mobileStrikeAllowOneWay);
     }
     public void CanTouchDamageActive(bool value)
     {
@@ -518,11 +719,9 @@ public class EnemyController : CharacterController2D
         // 브레이크 중 사망·풀 반환처럼 브레이크 종료가 오지 않는 경로도 평소 비행 상태로 되돌린다.
         ResetGroundBody();
 
-        // 중력 끄기
-        Gravity = 0f;
-
+        touchSuppressedByFreeze = true;
         ColliderActive(false);
-        CanTouchDamageActive(false);
+        RefreshKnockdownAndTouchState();
         enemyHealth.IsInvincible = true;
     }
     public void ExitFreeze()
@@ -536,11 +735,10 @@ public class EnemyController : CharacterController2D
             shieldSystem.IsSpawnLocked = false;
 
         // 물리 복구
+        touchSuppressedByFreeze = false;
         model.SetActive(true);
-        Gravity = initialGravity;
-
         ColliderActive(true);
-        CanTouchDamageActive(true);
+        RefreshKnockdownAndTouchState();
         enemyHealth.IsInvincible = false;
     }
     public IEnumerator OnSpawn() => OnSpawn(false);

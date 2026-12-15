@@ -1,6 +1,13 @@
 using System;
 using System.Collections;
 using UnityEngine;
+/// <summary>적 피격 경직 강도. 약(기본) = 기존 짧은 경직(0.32s), 강 = 쉴드 브레이크처럼 날아갔다 약 0.5초 뒤 회복(해머 반격·기동타격).</summary>
+public enum StaggerStrength
+{
+    [InspectorName("약")] Light = 0,
+    [InspectorName("강")] Heavy = 1,
+}
+
 [UnityEngine.Scripting.APIUpdating.MovedFrom(false, sourceNamespace: "", sourceAssembly: "Assembly-CSharp", sourceClassName: "WeaponBase")]
 public abstract class WeaponBaseSO : ScriptableObject
 {
@@ -59,6 +66,9 @@ public abstract class WeaponBaseSO : ScriptableObject
     // 회수 Clip이 대기 자세에서 끝나는 기술인지. 그러면 대기로 넘어갈 때 섞지 않는다(PlayerWeaponAbility.EndAttack).
     public virtual bool RecoverEndsAtIdle => false;
 
+    // Execute 단계 동안 기술이 직접 이동 속도(controller.Velocity)를 제어하는지. true면 MoveAbility가 가로 속도를 0으로 덮어쓰지 않는다.
+    public virtual bool ControlsSkillMovement => false;
+
     [Serializable]
     public struct DamageInfo
     {
@@ -66,6 +76,8 @@ public abstract class WeaponBaseSO : ScriptableObject
         public DamageType damageType;
         [Tooltip("쉴드를 사용하지 않는 적의 행동을 중단합니다. 일반/스킬 피해 구분 및 넉백과 독립입니다.")]
         public bool canStagger;
+        [Tooltip("경직 강도. 약(기본) = 기존 짧은 경직(0.32s), 강 = 브레이크처럼 날아갔다 약 0.5초 뒤 회복(해머 반격·기동타격).")]
+        public StaggerStrength staggerStrength;
         [NonSerialized] public int popupGroup;
         [NonSerialized] public bool popupAnchorOnly;
         [NonSerialized] public Vector3? popupPathPoint;
@@ -82,6 +94,8 @@ public abstract class WeaponBaseSO : ScriptableObject
         [NonSerialized] public float hitRewardScale;
         // 엘리트 공격 배율을 이미 곱했는지(2026-12-14). 같은 피해를 하위 탄에 넘길 때 두 번 곱하지 않게 한다.
         [NonSerialized] public bool eliteScaled;
+        // 본래 쉴드가 없는 추가 속성 엘리트(EnemyHealth.IsElite && !HasInnateShield)의 슈퍼아머를 돌파해 경직·강제 이동을 적용하는지(기동타격).
+        [NonSerialized] public bool bypassEliteSuperArmor;
     }
 
     private static int nextPopupGroup;
@@ -99,6 +113,8 @@ public abstract class WeaponBaseSO : ScriptableObject
     {
         // 콤보 키트와 별도 반격 판정도 무기의 기본 경직 설정을 상속한다.
         info.canStagger |= damageInfo.canStagger;
+        if (damageInfo.staggerStrength > info.staggerStrength)
+            info.staggerStrength = damageInfo.staggerStrength;
         info.sourceWeapon = this;
         info.sourceOwner = owner;
         if (owner is PlayerController player)

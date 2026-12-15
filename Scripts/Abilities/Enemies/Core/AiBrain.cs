@@ -201,7 +201,8 @@ public class AiBrain : MonoBehaviour
     internal void EnterHit(float duration)
     {
         EnsureInitialized();
-        hitEndTime = Time.time + duration;
+        float targetEnd = Time.time + duration;
+        hitEndTime = IsHit ? Mathf.Max(hitEndTime, targetEnd) : targetEnd;
         if (IsHit) return;
         IsHit = true;
         InterruptPatterns();

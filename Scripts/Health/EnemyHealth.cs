@@ -18,6 +18,22 @@ public class EnemyHealth : HealthBase
     public bool HasSuperArmor => (enemyShieldSystem != null || IsElite) && !IsBreakStaggerable;
     /// <summary>엘리트 쉴드 속성으로 생긴 쉴드가 깨져 브레이크 중이라 일반 적처럼 경직·넉백을 받는 상태.</summary>
     public bool IsBreakStaggerable => shieldComponent != null && shieldComponent.IsBreaking && shieldComponent.IsEliteGrantedShield;
+    /// <summary>Prefab 본래 쉴드 속성이 있는 적(Bulwark·Aegis·Stomper·HeavyFencer 등)인지. 엘리트 추가 속성 쉴드는 제외한다.</summary>
+    public bool HasInnateShield => shieldComponent != null && shieldComponent.BaseUsesShield;
+    /// <summary>지정한 피해에 대해 슈퍼아머(경직·넉백·강제 이동 면역)가 유지되는지. bypassEliteSuperArmor 또는 경직: 강(Heavy)은 본래 쉴드가 없는 추가 속성 엘리트를 돌파한다.</summary>
+    public bool HasSuperArmorAgainst(in WeaponBaseSO.DamageInfo info)
+        => HasSuperArmor && !((info.bypassEliteSuperArmor || info.staggerStrength == StaggerStrength.Heavy) && IsElite && !HasInnateShield);
+    /// <summary>추가 속성 엘리트 쉴드 적이 엘리트 돌파·강경직 기술에 쉴드 타격을 입었을 때 경직·넉백을 적용한다.</summary>
+    internal void ApplyEliteBypassStaggerAndKnockback(in WeaponBaseSO.DamageInfo damageInfo)
+    {
+        if (controller == null || !(damageInfo.bypassEliteSuperArmor || damageInfo.staggerStrength == StaggerStrength.Heavy)
+            || !IsElite || HasInnateShield || HasSuperArmorAgainst(damageInfo) || currentHP <= 0f)
+            return;
+        bool heavyLaunched = damageInfo.canStagger
+            && controller.EnterHit(damageInfo.staggerStrength, damageInfo.knockbackOrigin, damageInfo.knockbackFacing);
+        if (!heavyLaunched)
+            controller.ApplyWeaponKnockback(damageInfo);
+    }
 
     internal void SetElite(bool elite, float healthScale)
     {
@@ -164,12 +180,15 @@ public class EnemyHealth : HealthBase
         if (applied > 0f)
         {
             // 무적·0 피해·사망 후 풀 반환에는 외력을 남기지 않는다.
-            if (controller != null && !HasSuperArmor &&
+            if (controller != null && !HasSuperArmorAgainst(damageInfo) &&
                 (currentHP > damageInfo.damage || this is TrainingDummyHealth || this is PursuerHealth))
             {
                 // 중단하면서 패턴이 소유한 외력 무시를 먼저 해제한 뒤 무기 외력을 적용한다.
-                if (damageInfo.canStagger) controller.EnterHit();
-                controller.ApplyWeaponKnockback(damageInfo);
+                // 경직: 강(Heavy)이 브레이크 방식 발사 넉백을 적용했으면 일반 수평 넉백으로 덮어쓰지 않는다.
+                bool heavyLaunched = damageInfo.canStagger
+                    && controller.EnterHit(damageInfo.staggerStrength, damageInfo.knockbackOrigin, damageInfo.knockbackFacing);
+                if (!heavyLaunched)
+                    controller.ApplyWeaponKnockback(damageInfo);
             }
             DamageApplied?.Invoke(this, damageInfo, applied);
         }

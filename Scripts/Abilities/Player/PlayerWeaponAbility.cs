@@ -30,7 +30,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     }
     public string ActiveArmamentId => GetEquippedArmament(currentSetIndex)?.armamentId;
     public bool IsMachineGunAttacking => IsNormalAttackRunning && selectedWeapon is MachineGunWeaponSO;
-    public bool ControlsAttackMovement => activeAttackRunner != null && activeAttackRunner.ControlsMovement;
+    public bool ControlsAttackMovement => (activeAttackRunner != null && activeAttackRunner.ControlsMovement)
+        || (IsActive && !isStoringSkill && abilityState == AbilityState.Execute && selectedWeapon != null && selectedWeapon.ControlsSkillMovement);
     public bool IsAirComboUsed => airComboUsed;
     public float MinAirAttackHeight => minAirAttackHeight;
     public WeaponCommandKind ActiveAttackCommandKind => activeAttackRunner != null && activeAttackRunner.IsActive ? activeAttackRunner.ActiveKind : WeaponCommandKind.None;

@@ -32,6 +32,8 @@ public static class ArmamentMenuGuide
     {
         CounterWeaponSO => ("방어 자세에서 타격을 받아내고 충격파로 반격합니다.",
             "재생성 대기 중이 아닐 때 반격에 성공하면 해머 방어막이 100%로 채워집니다."),
+        HammerMobileStrikeWeaponSO => ("전방 6칸을 고속 태클로 돌파해 적을 끌어모은 뒤 관성 상향 쳐올리기와 바닥 착탄 응축 폭발로 연계합니다.",
+            "추가 속성 엘리트 적도 경직·끌려나가며(본래 쉴드 적 제외), 타격 피해로 해머 방어막이 충전됩니다."),
         RangedWeaponSO ranged when ranged.projectilePrefab is SpinningHammerShot
             => ("회전하는 해머를 던져 진행 경로의 적을 공격합니다.",
                 "멀리 있는 적에게 피해를 줘도 해머 방어막이 충전됩니다."),

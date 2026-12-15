@@ -57,7 +57,7 @@ public sealed class EnemyEliteAffix : MonoBehaviour
     public bool PlayerInsideField { get; private set; }
     /// <summary>속성 동작이 지금 도는지(살아 있고, 등장 중이 아니고, 행동이 멈추지 않았음).</summary>
     public bool AffixesActive => IsElite && isActiveAndEnabled && controller != null && controller.Health != null
-        && controller.Health.currentHP > 0f && (controller.Brain == null || !controller.Brain.isPaused)
+        && controller.Health.currentHP > 0f && !controller.IsHeavyStaggered && (controller.Brain == null || !controller.Brain.isPaused)
         && (EnemyPool.Instance == null || !EnemyPool.Instance.IsSpawning(controller));
     // 검사용 기록(이번 등장 동안).
     public int Explosions { get; private set; }

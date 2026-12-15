@@ -257,6 +257,8 @@ public class EnemyShieldSystem : MonoBehaviour
                 StopCoroutine(coroutine);
 
             coroutine = StartCoroutine(ShieldHitFlash());
+            if ((dmgInfo.bypassEliteSuperArmor || dmgInfo.staggerStrength == StaggerStrength.Heavy) && IsEliteGrantedShield && health != null)
+                health.ApplyEliteBypassStaggerAndKnockback(dmgInfo);
             return;
         }
 
@@ -271,6 +273,8 @@ public class EnemyShieldSystem : MonoBehaviour
         enemyUI.ShowBreakable(data.breakableDuration);
         UIManager.Instance.StartShieldBreakEffect();
         FeedbackPlayer.Instance.Play(data.shieldBreakFeedback, transform);
+        if ((dmgInfo.bypassEliteSuperArmor || dmgInfo.staggerStrength == StaggerStrength.Heavy) && IsEliteGrantedShield && health != null)
+            health.ApplyEliteBypassStaggerAndKnockback(dmgInfo);
     }
     private void EnterBreakState()
     {

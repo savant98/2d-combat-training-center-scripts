@@ -251,9 +251,13 @@ public class CounterWeaponSO : WeaponBaseSO
             : center + fallbackDir * 1.45f;
 
         CounterReflectShot shot = WorldEntityPool.Instance.Spawn(reflectShotPrefab, spawnPos, Quaternion.identity);
-        DamageInfo info = reflectDamageInfo.damage > 0f ? reflectDamageInfo : counterDamageInfo;
+        DamageInfo info = WithSource(reflectDamageInfo.damage > 0f ? reflectDamageInfo : counterDamageInfo, player);
+        info.canStagger = true;
+        info.staggerStrength = StaggerStrength.Heavy;
+        info.knockbackOrigin = spawnPos;
+        info.knockbackFacing = fallbackDir.x >= 0f ? 1 : -1;
         LayerMask mask = reflectPlatformLayer.value != 0 ? reflectPlatformLayer : LayerMask.GetMask("Platform");
-        shot.Initialize(player, WithSource(info, player), reflectProjectileSpeed, shotIndex, mask);
+        shot.Initialize(player, info, reflectProjectileSpeed, shotIndex, mask);
         shot.OnHitEnemy += (owner, hitPoint) => OnHitEnemy?.Invoke(owner, hitPoint);
         float delay = Mathf.Max(0f, baseHoldDelay) + shotIndex * reflectStaggerInterval;
         shot.ArmAndLaunch(spawnPos, shooterAlive ? shooter : null, fallbackDir, delay, reflectMaxFlightDistance);
@@ -325,7 +329,12 @@ public class CounterWeaponSO : WeaponBaseSO
             Quaternion.identity);
 
         hitbox.SetHitFeedback(counterHitFeedback);
-        hitbox.Initialize(controller, WithSource(counterDamageInfo, controller));
+        DamageInfo info = WithSource(counterDamageInfo, controller);
+        info.canStagger = true;
+        info.staggerStrength = StaggerStrength.Heavy;
+        info.knockbackOrigin = controller.transform.position;
+        info.knockbackFacing = controller.Facing;
+        hitbox.Initialize(controller, info);
     }
 
     public override bool ShouldEnterRecover()
