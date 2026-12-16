@@ -1,8 +1,8 @@
 using UnityEngine;
 
 /// <summary>
-/// 기어 차지 루프 음원(GearOverhaulCharge23/34 등 끝부분 페이드아웃이 있는 단발성 1초 클립)을
-/// 듀얼 보이스 등전력(equal-power) 크로스페이드로 끊김·볼륨 낙하·클립 끝 0초 랩어라운드 없이
+/// 해머 기술의 기어 유지음처럼 양끝에 페이드가 있는 클립을
+/// 듀얼 보이스 크로스페이드로 끊김·볼륨 낙하·클립 끝 0초 랩어라운드 없이
 /// 폭발 순간까지 연속 재생하는 공용 루퍼.
 /// - 기동타격(HammerMobileStrikeEffect)과 지면 평탄화(HammerGroundFlatteningEffect)가 함께 사용한다.
 /// - 실제 오디오 하드웨어 진행과 동기화되도록 Time.unscaledDeltaTime(일시정지 존중)으로 크로스페이드·페이드아웃을 갱신하므로,
@@ -24,6 +24,8 @@ public sealed class SeamlessChargeLoopPlayer
     private float baseVolume = 1f;
 
     private bool active;
+    private bool paused;
+    private int holdPeriodSamples;
     private bool fadingOut;
     private float fadeOutElapsed;
     private float fadeOutDuration;
@@ -45,15 +47,24 @@ public sealed class SeamlessChargeLoopPlayer
     public float MaxObservedClipTime { get; private set; }
     public bool HitTailOrWrapped { get; private set; }
 
-    /// <summary>듀얼 보이스의 등전력 합산 실효 음량(크로스페이드 중에도 볼륨 낙하 0 검증용).</summary>
+    /// <summary>동위상 유지음은 진폭, 일반 차지음은 전력 기준으로 합산한 음량.</summary>
     public float EffectiveVolume
     {
         get
         {
             float v1 = GetVoiceVolume(primary);
             float v2 = GetVoiceVolume(secondary);
-            return Mathf.Sqrt(v1 * v1 + v2 * v2);
+            return holdPeriodSamples > 0 ? v1 + v2 : Mathf.Sqrt(v1 * v1 + v2 * v2);
         }
+    }
+
+    // Hold4는 0.6초 길이이며 110 Hz 공명과 5 Hz 맥동이 0.2초마다 함께 반복된다.
+    // 한 주기 전의 같은 위상으로 돌아간다. 전환을 일찍 시작해 긴 프레임에도 끝의 무음 구간을 피한다.
+    internal void StartHold(SoundOptions sound, Transform follow, float volumeRatio)
+    {
+        const float period = .2f, start = .06f;
+        Start(sound, follow.position, follow, 0f, start, start + period, .07f, volumeRatio, 1f);
+        if (active) holdPeriodSamples = Mathf.RoundToInt(sound.clip.frequency * period);
     }
 
     /// <summary>
@@ -121,15 +132,21 @@ public sealed class SeamlessChargeLoopPlayer
     }
 
     /// <summary>
-    /// 매 프레임(LateUpdate) 호출. 볼륨·피치 변조와 듀얼 보이스 등전력 크로스페이드를 실시간(unscaledDt)으로 갱신한다.
+    /// 매 프레임(LateUpdate) 호출. 볼륨·피치 변조와 듀얼 보이스 크로스페이드를 실시간(unscaledDt)으로 갱신한다.
     /// </summary>
     public void Update(float unscaledDt, float volumeMultiplier, float targetPitch)
     {
         if (!active)
             return;
 
-        if (GameTimeController.Instance != null && GameTimeController.Instance.IsPaused)
-            return;
+        bool freeze = GameTimeController.Instance != null && GameTimeController.Instance.IsPaused;
+        if (paused != freeze)
+        {
+            paused = freeze;
+            SetPaused(primary, paused);
+            SetPaused(secondary, paused);
+        }
+        if (paused) return;
 
         float dt = Mathf.Clamp(unscaledDt, 0f, 0.10f);
 
@@ -182,12 +199,12 @@ public sealed class SeamlessChargeLoopPlayer
             float u = Mathf.Clamp01(crossfadeElapsed / Mathf.Max(0.02f, crossfadeDuration));
             float angle = u * (Mathf.PI * 0.5f);
 
-            // 등전력(equal-power) 크로스페이드: cos² + sin² = 1 → 전환 구간 음량 낙하 0%
+            // 같은 위상의 유지음은 선형으로 합쳐 교차 중 음량이 솟지 않게 한다.
             primarySrc.pitch = currentPitch;
-            primarySrc.volume = currentTargetVolume * Mathf.Cos(angle);
+            primarySrc.volume = currentTargetVolume * (holdPeriodSamples > 0 ? 1f - u : Mathf.Cos(angle));
 
             secSrc.pitch = currentPitch;
-            secSrc.volume = currentTargetVolume * Mathf.Sin(angle);
+            secSrc.volume = currentTargetVolume * (holdPeriodSamples > 0 ? u : Mathf.Sin(angle));
 
             if (secSrc.time > MaxObservedClipTime)
                 MaxObservedClipTime = secSrc.time;
@@ -228,6 +245,8 @@ public sealed class SeamlessChargeLoopPlayer
         StopHandle(ref primary);
         StopHandle(ref secondary);
         active = false;
+        paused = false;
+        holdPeriodSamples = 0;
         fadingOut = false;
         crossfading = false;
         crossfadeElapsed = 0f;
@@ -251,7 +270,13 @@ public sealed class SeamlessChargeLoopPlayer
             return;
         }
 
-        if (secSrc.clip != null && secSrc.clip.length > loopStart + 0.04f)
+        if (holdPeriodSamples > 0)
+        {
+            int start = Mathf.RoundToInt(loopStart * secSrc.clip.frequency);
+            int elapsed = Mathf.Max(0, primary.GetSource().timeSamples - start);
+            secSrc.timeSamples = start + elapsed % holdPeriodSamples;
+        }
+        else if (secSrc.clip != null && secSrc.clip.length > loopStart + 0.04f)
             secSrc.time = loopStart;
         secSrc.pitch = currentPitch;
         secSrc.volume = 0f;
@@ -276,6 +301,14 @@ public sealed class SeamlessChargeLoopPlayer
 
         if (u >= 1f || (pSrc == null && sSrc == null))
             StopImmediate();
+    }
+
+    private static void SetPaused(SoundHandle handle, bool pause)
+    {
+        var source = GetLiveSource(handle);
+        if (source == null) return;
+        if (pause) source.Pause();
+        else source.UnPause();
     }
 
     private bool HasLiveVoice() => GetLiveSource(primary) != null || GetLiveSource(secondary) != null;

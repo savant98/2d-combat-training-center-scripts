@@ -80,10 +80,6 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     private const float PerspectiveCamDist = 9.2f;
     private const float BlastTotalDuration = 0.82f;
     private const float ChargeLoopFadeDuration = 0.055f;
-    private const float ChargeLoopStartOffset = 0.56f;
-    private const float ChargeLoopSustainStart = 0.48f;
-    private const float ChargeLoopCrossfadeTrigger = 0.72f;
-    private const float ChargeLoopCrossfadeDuration = 0.14f;
 
     // 360° 3D 원심 회전 궤도 (시안 A: 피오나 정통 원심 분쇄)
     private const float OrbitRx = 2.38f;
@@ -160,7 +156,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     private int activeGearStage = 3;
     private HammerGroundFlatteningColumn column;
     internal HammerGroundFlatteningColumn Column => activeGearStage == 4 ? column : null;
-    private bool UsesChargeMix => Column != null && Column.HasChargeMix;
+    private bool UsesMotionMix => Column != null && Column.HasChargeMix;
     private bool castFromGearCharge = true;
     private float skillElapsed;
     private float phaseElapsed;
@@ -177,7 +173,6 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     private bool detonationAudioPlayed;
 
     private readonly SeamlessChargeLoopPlayer chargeLoop = new SeamlessChargeLoopPlayer();
-    private float chargePitchCurrent = 1.04f;
     private Coroutine delayedSpinSwingRoutine;
     private CinemachineImpulseManager.ImpulseEvent activeSpinRumble;
 
@@ -307,7 +302,8 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         BindOwnerModel();
         HideIdleHammer();
         SetHammerRigVisible(true);
-        if (!UsesChargeMix) StartChargeLoop();
+        // 4단계 전용 파일에는 동작음만 담고 유지음은 두 단계 모두 실제 충격까지 재생한다.
+        chargeLoop.StartHold(chargeLoopSound, owner != null ? owner.transform : transform, 1f);
 
         float wDur = Mathf.Max(0.01f, weapon != null ? weapon.windupTime : 0.02f);
         EnterPhase(Phase.Windup, wDur);
@@ -319,7 +315,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         EnterPhase(Phase.Spin, Mathf.Max(0.10f, duration));
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
         // 4단계 시연 음원에는 회전·도약·휘두르기가 이미 들어 있다.
-        if (!UsesChargeMix)
+        if (!UsesMotionMix)
         {
             PlayOneShot(spinWhooshSound, pos);
             if (delayedSpinSwingRoutine != null) StopCoroutine(delayedSpinSwingRoutine);
@@ -338,7 +334,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         StopSpinGroundSparks();
         EnterPhase(Phase.Leap, Mathf.Max(0.08f, duration));
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        if (!UsesChargeMix) PlayOneShot(leapSwingSound, pos);
+        if (!UsesMotionMix) PlayOneShot(leapSwingSound, pos);
 
         if (leapBurstParticles != null)
         {
@@ -362,7 +358,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
     public void TriggerSlamSwingSound()
     {
-        if (slamSwingAudioPlayed || UsesChargeMix) return;
+        if (slamSwingAudioPlayed || UsesMotionMix) return;
         slamSwingAudioPlayed = true;
         PlayOneShot(slamTorchSound, owner != null ? owner.transform.position : transform.position);
     }
@@ -529,7 +525,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
             if (blastAge >= 0f) blastAge += dt;
         }
 
-        UpdateChargeLoopModulation(unscaledDt);
+        chargeLoop.Update(unscaledDt, 1f, 1f);
 
         if (phase != Phase.ExplosionTail)
             transform.position = owner.transform.position;
@@ -1177,71 +1173,16 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     }
 
     // =========================================================================
-    // 사운드 제어 (기어 3단 차지 듀얼 보이스 무중단 루프 → 폭발 순간 0.055s 자연 소멸 + 중량 폭발 레이어)
+    // 사운드 제어 (기어 풀차징 유지음 → 폭발 순간 0.055s 자연 소멸 + 중량 폭발 레이어)
     // =========================================================================
-    private void StartChargeLoop()
-    {
-        StopChargeLoopOnly();
-        if (SoundManager.Instance == null || chargeLoopSound == null || chargeLoopSound.clip == null) return;
-        Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        Transform follow = owner != null ? owner.transform : transform;
-        chargePitchCurrent = 1.04f;
-        chargeLoop.Start(
-            chargeLoopSound,
-            pos,
-            follow,
-            ChargeLoopStartOffset,
-            ChargeLoopSustainStart,
-            ChargeLoopCrossfadeTrigger,
-            ChargeLoopCrossfadeDuration,
-            1.02f,
-            chargePitchCurrent);
-    }
-
-    private void UpdateChargeLoopModulation(float unscaledDt)
-    {
-        if (!chargeLoop.IsPlaying) return;
-        if (chargeLoop.IsFadingOut)
-        {
-            chargeLoop.Update(unscaledDt, 0f, chargePitchCurrent);
-            return;
-        }
-
-        float targetPitch = phase switch
-        {
-            Phase.Spin => 1.12f,
-            Phase.Leap => 1.22f,
-            Phase.Apex => 1.30f,
-            Phase.Slam => 1.36f,
-            Phase.HitStop => 1.42f,
-            _ => 1.04f
-        };
-        float targetVolMul = phase switch
-        {
-            Phase.Spin => 1.10f,
-            Phase.Leap => 1.20f,
-            Phase.Apex => 1.28f,
-            Phase.Slam => 1.35f,
-            Phase.HitStop => 1.42f,
-            _ => 1.02f
-        };
-        chargePitchCurrent = Mathf.MoveTowards(chargePitchCurrent, targetPitch, unscaledDt * 2.4f);
-        chargeLoop.Update(unscaledDt, targetVolMul, chargePitchCurrent);
-    }
-
     private void FadeOutChargeLoop(float fadeSec)
     {
         chargeLoop.BeginFadeOut(fadeSec);
     }
 
-    private void StopChargeLoopOnly()
-    {
-        chargeLoop.StopImmediate();
-    }
-
     private void StopChargeLoopImmediate()
     {
-        StopChargeLoopOnly();
+        chargeLoop.StopImmediate();
         if (delayedSpinSwingRoutine != null) { StopCoroutine(delayedSpinSwingRoutine); delayedSpinSwingRoutine = null; }
     }
 

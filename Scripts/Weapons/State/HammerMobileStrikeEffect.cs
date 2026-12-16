@@ -64,13 +64,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     private const float BlastTotalDuration = 0.46f;
     private const float BlastVisualRadiusScale = 0.68f; // 기어 3단 지면 평탄화와 명확한 시각 체급 차 확보 (판정 반경 5.2칸은 유지)
     private const float ChargeLoopFadeDuration = 0.05f;
-    private const float ChargeRiseStartOffset = 0.10f;
-    private const float ChargeRiseLoopStart = 0.48f;
-    private const float ChargeRiseCrossfadeTrigger = 0.72f;
-    private const float ChargeRiseCrossfadeDuration = 0.14f;
-    private const float ChargeRiseStartVolRatio = 0.1875f; // 0.18 / 0.96
-    private const float ChargeRiseStartPitch = 0.96f;
-    private const float ChargeRiseEndPitch = 1.26f;
+    private const float ChargeRiseStartVolRatio = 0.32f;
 
     private static readonly Color Gear2Outer = new Color(0.149f, 0.776f, 1.000f, 1f); // #26c6ff
     private static readonly Color Gear2Mid = new Color(0.612f, 0.302f, 1.000f, 1f);   // #9c4dff
@@ -98,7 +92,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     [SerializeField] private SpriteRenderer slamArcRenderer;
     [SerializeField] private SpriteRenderer blastRenderer;
 
-    [Header("Sound Layers (W2 Tackle Wind + Suite C Brake/Uppercut/Slam/Blast + Rising Gear Charge)")]
+    [Header("Sound Layers (W2 Tackle Wind + Suite C Brake/Uppercut/Slam/Blast + Gear Hold)")]
     [SerializeField] private SoundOptions chargeLoopSound;
     [SerializeField] private SoundOptions tackleSound;
     [SerializeField] private SoundOptions brakeSound;
@@ -231,7 +225,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         BindOwnerModel();
         HideIdleHammer();
         SetHammerRigVisible(true);
-        // 돌진 중에는 차징 루프를 재생하지 않고, 상향 쳐올리기 개시 시점부터 상승 차징을 시작한다.
+        // 기어 유지음은 상향 쳐올리기부터 재생한다.
         StopChargeLoopImmediate();
         EnterPhase(Phase.Windup, Mathf.Max(0.01f, weapon != null ? weapon.windupTime : 0.025f));
         EvaluateVisuals(0f);
@@ -276,7 +270,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     {
         EnterPhase(Phase.Uppercut, Mathf.Max(0.05f, duration));
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        // 상향 쳐올리기 → 정점 체공 → 하강 구간 동안 기존 기어 차지음(GearOverhaulCharge23)이 점점 커지며 폭발로 이어짐
+        // 기어 풀차징 유지음의 높이는 그대로 두고 하강까지 음량만 키운다.
         float expectedApex = sourceWeapon != null ? sourceWeapon.ApexDuration : 0.15f;
         StartRisingChargeLoop(Mathf.Max(0.05f, duration) + Mathf.Max(0.01f, expectedApex) + 0.15f);
 
@@ -315,7 +309,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         blastAge = 0.012f;
         EnterPhase(Phase.Impact, 0.14f);
 
-        // ★ 착탄 순간 상향→하강 동안 점점 커지던 기어 차지음이 폭발음과 함께 0.05s 자연 소멸!
+        // 착탄하면 유지음을 0.05초 동안 줄인다.
         ChargeLoopFadeStartedAtImpact = true;
         FadeOutChargeLoop(ChargeLoopFadeDuration);
 
@@ -437,7 +431,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         phaseElapsed += dt;
         if (blastAge >= 0f) blastAge += dt;
 
-        // 상향 쳐올리기 → 정점 → 하강 동안 기어 차지음(GearOverhaulCharge23) 실시간 가압 + 듀얼 보이스 무중단 크로스페이드
         UpdateChargeLoopModulation(dt, unscaledDt);
 
         if (phase != Phase.ExplosionTail)
@@ -823,7 +816,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     }
 
     // =========================================================================
-    // 사운드 제어 (상향 쳐올리기 → 정점 → 하강 구간 듀얼 보이스 무중단 기어 차지 상승 + 착탄 폭발 동시 0.05s 소멸)
+    // 사운드 제어 (상향 쳐올리기 → 정점 → 하강 구간 기어 유지음 + 착탄 폭발 동시 0.05s 소멸)
     // =========================================================================
     private void UpdateTackleSound(bool paused)
     {
@@ -854,22 +847,9 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
 
     private void StartRisingChargeLoop(float expectedSpan)
     {
-        StopChargeLoopOnly();
-        if (SoundManager.Instance == null || chargeLoopSound == null || chargeLoopSound.clip == null) return;
-        Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        Transform follow = owner != null ? owner.transform : transform;
         chargeRiseElapsed = 0f;
         chargeRiseSpan = Mathf.Max(0.25f, expectedSpan);
-        chargeLoop.Start(
-            chargeLoopSound,
-            pos,
-            follow,
-            ChargeRiseStartOffset,
-            ChargeRiseLoopStart,
-            ChargeRiseCrossfadeTrigger,
-            ChargeRiseCrossfadeDuration,
-            ChargeRiseStartVolRatio,
-            ChargeRiseStartPitch);
+        chargeLoop.StartHold(chargeLoopSound, owner != null ? owner.transform : transform, ChargeRiseStartVolRatio);
     }
 
     private void UpdateChargeLoopModulation(float dt, float unscaledDt)
@@ -883,10 +863,8 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
 
         chargeRiseElapsed += Mathf.Max(0f, dt);
         float u = Mathf.Clamp01(chargeRiseElapsed / Mathf.Max(0.25f, chargeRiseSpan));
-        // 지수형 볼륨 상승(0.18 → 0.96) + 선형 피치 상승(0.96× → 1.26×)
         float volRatio = ChargeRiseStartVolRatio * Mathf.Pow(1f / ChargeRiseStartVolRatio, u);
-        float pitch = Mathf.Lerp(ChargeRiseStartPitch, ChargeRiseEndPitch, u);
-        chargeLoop.Update(unscaledDt, volRatio, pitch);
+        chargeLoop.Update(unscaledDt, volRatio, 1f);
     }
 
     private void FadeOutChargeLoop(float fadeSec)

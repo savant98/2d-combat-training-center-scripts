@@ -21,6 +21,7 @@ public sealed class HammerGroundFlatteningColumn : MonoBehaviour, ISignalSource6
     [SerializeField] private ParticleSystem[] burst;
     [SerializeField] private FeedbackDataSO explosionShake;
     [SerializeField] private FeedbackDataSO pulseShake;
+    [Tooltip("4단계 회전·도약·강하 동작음. 풀차징 유지음은 해머 리그에서 별도로 재생한다.")]
     [SerializeField] private SoundOptions chargeSound;
     [SerializeField] private SoundOptions impactSound;
 
@@ -106,7 +107,7 @@ public sealed class HammerGroundFlatteningColumn : MonoBehaviour, ISignalSource6
 
     private void PlayClip(SoundOptions clip, Vector3 point)
     {
-        // 차징과 착탄은 실제 접지 시점에 교대한다. 메뉴 정지와 취소를 위해 핸들은 유지한다.
+        // 동작음과 착탄음은 실제 접지 시점에 교대한다. 메뉴 정지와 취소를 위해 핸들은 유지한다.
         sound?.Stop();
         sound = SoundManager.Instance != null ? SoundManager.Instance.PlayLoop(clip, point) : null;
         if (sound != null && sound.IsValid) sound.GetSource().loop = false;
