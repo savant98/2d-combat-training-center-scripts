@@ -20,8 +20,9 @@ public sealed class EliteAffixWindow : EditorWindow
     {
         public string Path;
         public EnemyController Prefab;
-        public bool InnateShield;
+        public bool Boss;
         public bool ShieldAffix;
+        public bool Eligible;
     }
 
     private sealed class RulesRow
@@ -93,8 +94,9 @@ public sealed class EliteAffixWindow : EditorWindow
             {
                 Path = path,
                 Prefab = enemy,
-                InnateShield = EnemyEliteAffix.HasInnateShield(enemy),
+                Boss = EnemyEliteAffix.IsBossClass(enemy),
                 ShieldAffix = EnemyEliteAffix.CanTakeShieldAffix(enemy),
+                Eligible = EnemyEliteAffix.CanBeElite(enemy),
             });
         }
         enemies.Sort((a, b) => string.CompareOrdinal(a.Prefab.name, b.Prefab.name));
@@ -324,7 +326,8 @@ public sealed class EliteAffixWindow : EditorWindow
             int index = IndexOf(bodies, row.Prefab);
             using (new EditorGUILayout.HorizontalScope())
             {
-                string badge = row.InnateShield ? " (기본 쉴드)" : row.ShieldAffix ? "" : " (쉴드 속성 불가)";
+                // 강적(기본 쉴드·추적자)·보스급(체력 2000 이상)은 속성을 받지 않는다(2026-12-16 사용자 규칙).
+                string badge = !row.Eligible ? (row.Boss ? " (보스급, 속성 불가)" : " (강적, 속성 불가)") : row.ShieldAffix ? "" : " (쉴드 속성 불가)";
                 if (GUILayout.Button(new GUIContent(row.Prefab.name + badge, row.Path), EditorStyles.label, GUILayout.Width(120))) EditorGUIUtility.PingObject(row.Prefab);
                 float rb;
                 if (index >= 0)
@@ -476,8 +479,7 @@ public sealed class EliteAffixWindow : EditorWindow
         EditorGUILayout.IntSlider(min, 1, 4, new GUIContent("속성 수 최소", min.tooltip));
         EditorGUILayout.IntSlider(max, 1, 4, new GUIContent("속성 수 최대", max.tooltip));
         if (max.intValue < min.intValue) max.intValue = min.intValue;
-        var exclude = elite.FindPropertyRelative("excludeInnateShield");
-        EditorGUILayout.PropertyField(exclude, new GUIContent("기본 쉴드 적 제외", exclude.tooltip));
+        EditorGUILayout.LabelField("강적(기본 쉴드·추적자)·보스급(체력 " + EnemyEliteAffix.BossHealthThreshold.ToString("0") + " 이상)은 항상 제외", EditorStyles.miniLabel);
         var patrol = elite.FindPropertyRelative("includePatrol");
         EditorGUILayout.PropertyField(patrol, new GUIContent("재입장 순찰에도 출현", patrol.tooltip));
         var preview = new List<string>();
@@ -486,10 +488,10 @@ public sealed class EliteAffixWindow : EditorWindow
         EditorGUILayout.LabelField("방 20마리 기준 엘리트 수(기대값): " + string.Join(" · ", preview), EditorStyles.wordWrappedMiniLabel);
         var species = rules.species != null ? rules.species.Where(s => s != null && s.prefab != null).Select(s => s.prefab.GetComponent<EnemyController>()).ToList() : new List<EnemyController>();
         if (rules.bulwark != null && rules.bulwark.prefab != null) species.Add(rules.bulwark.prefab.GetComponent<EnemyController>());
-        var excluded = species.Where(s => s != null && exclude.boolValue && EnemyEliteAffix.HasInnateShield(s)).Select(s => s.name).Distinct().ToArray();
+        var excluded = species.Where(s => s != null && !EnemyEliteAffix.CanBeElite(s)).Select(s => s.name).Distinct().ToArray();
         var candidates = species.Where(s => s != null && !excluded.Contains(s.name)).Select(s => s.name).Distinct().ToArray();
         EditorGUILayout.LabelField("엘리트 후보: " + (candidates.Length > 0 ? string.Join(", ", candidates) : "없음")
-            + (excluded.Length > 0 ? " · 제외(기본 쉴드): " + string.Join(", ", excluded) : ""), EditorStyles.wordWrappedMiniLabel);
+            + (excluded.Length > 0 ? " · 제외(강적·보스급): " + string.Join(", ", excluded) : ""), EditorStyles.wordWrappedMiniLabel);
     }
 }
 #endif

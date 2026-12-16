@@ -60,7 +60,8 @@ public sealed class EliteAffixSettingsSO : ScriptableObject
     [Min(0f)] public float explodeFirstDelay = 3f;
     [Min(0.1f)] public float explodeInterval = 6f;
     [Min(0.05f)] public float explodeWarning = 1f;
-    [Min(0.1f)] public float explodeRadius = 2.5f;
+    [Tooltip("폭발 반경(칸). 2026-12-16 사용자 요청으로 지뢰(2.5)보다 조금 넓은 3. 범위 표시는 이 반경에 맞춰 커진다.")]
+    [Min(0.1f)] public float explodeRadius = 3f;
     [Min(0f)] public float explodeDamage = 20f;
     public FeedbackDataSO explosionFeedback;
     public SoundOptions explosionWarningSound;

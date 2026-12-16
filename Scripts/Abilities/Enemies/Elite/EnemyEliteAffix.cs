@@ -5,7 +5,8 @@ using static WeaponBaseSO;
 /// <summary>
 /// 엘리트 적 속성(2026-12-14, Risk of Rain 2의 엘리트처럼 속성 + 추가 체력·공격력). Prefab에는 없고, EnemyPool.Spawn이 등장 초기화(OnSpawn의
 /// 체력·쉴드 재설정) 전에 Prepare로 붙이거나 지운다. 그래서 체력·쉴드 배율이 등장 순간부터 반영되고, 풀에서 다시 쓸 때 일반 적으로 돌아간다.
-/// 엘리트 = 슈퍼아머(쉴드 적과 같은 경직·넉백·끌림 면역 — EnemyHealth.HasSuperArmor) + 켜진 속성 중 가장 높은 티어의 체력·공격 배율.
+/// 엘리트 = 켜진 속성 중 가장 높은 티어의 체력·공격 배율. 경직은 일반 적과 같다(2026-12-16 사용자 — 예전 엘리트 슈퍼아머 제거).
+/// 쉴드 속성만 쉴드 적처럼 약경직·넉백·끌림 면역이고 브레이크 동안 풀린다(EnemyHealth.HasSuperArmor). 강적·보스급에는 속성이 붙지 않는다(CanBeElite).
 /// 속성 동작은 살아 있고 행동이 멈추지 않았을 때만 돈다(브레이크·등장·Wave 전환 정지 중에는 멈추고, 경고 중이던 폭발은 거둔다).
 ///   자가치유: healInterval마다 코어 자리에 원형 회복 장판(EliteHealZone).
 ///   쉴드: 기본 쉴드가 꺼진 적의 기존 프리셋(체력 40%·재생 0)을 켠다. 기본 쉴드가 있는 적에는 붙지 않는다.
@@ -66,7 +67,8 @@ public sealed class EnemyEliteAffix : MonoBehaviour
     /// <summary>요청한 속성 중 이 적에게 실제로 붙는 것. 기본 쉴드가 있거나 쉴드 시스템이 없는 적은 쉴드 속성을 뺀다.</summary>
     public static EliteAffixFlags Effective(EnemyController enemy, EliteAffixFlags requested)
     {
-        if (enemy == null) return EliteAffixFlags.None;
+        // 강적·보스급·보스로 낸 적에는 어떤 속성도 붙지 않는다(2026-12-16 사용자 규칙 — 배치·던전 규칙과 무관하게 여기서 막는다).
+        if (!CanBeElite(enemy) || enemy.Health.IsBossEnemy) return EliteAffixFlags.None;
         var flags = requested & EliteAffixFlagsUtility.All;
         if (!CanTakeShieldAffix(enemy)) flags &= ~EliteAffixFlags.Shield;
         return flags;
@@ -77,6 +79,24 @@ public sealed class EnemyEliteAffix : MonoBehaviour
     {
         var shield = enemy != null && enemy.Health != null ? enemy.Health.ShieldComponent : null;
         return shield != null && shield.HasShieldData && !shield.BaseUsesShield;
+    }
+
+    /// <summary>보스급 기준(2026-12-16 사용자): 체력 SO의 최대 체력이 이 값 이상이면 보스급이다(Nightmare·Constructor 2000 포함).</summary>
+    public const float BossHealthThreshold = 2000f;
+
+    /// <summary>
+    /// 엘리트 속성을 받을 수 있는 적인지. 2026-12-16 사용자 규칙: 속성은 일반 적만 — 강적(Bulwark·Aegis·HeavyFencer처럼 기본 쉴드, 추적자 Pursuer)과
+    /// 보스급(최대 체력 2000 이상)은 받지 않는다. Prefab에도 쓸 수 있다(격자 편집기·던전 규칙).
+    /// </summary>
+    public static bool CanBeElite(EnemyController enemy)
+        => enemy != null && enemy.Health != null && !enemy.Health.IsStrongEnemy && !IsBossClass(enemy);
+
+    /// <summary>보스급(체력 SO 최대 체력 &gt;= BossHealthThreshold). 엘리트 체력 배율이 곱해지기 전 값으로 본다.
+    /// 추적자(Pursuer)는 체력 3000이지만 강적이다(2026-12-16 사용자) — EnemyHealth.IsStrongEnemy.</summary>
+    public static bool IsBossClass(EnemyController enemy)
+    {
+        var data = enemy != null && enemy.Health != null ? enemy.Health.HealthData : null;
+        return data != null && data.maxHP >= BossHealthThreshold && !(enemy.Health is PursuerHealth);
     }
 
     /// <summary>기본 쉴드를 가진 적(Bulwark·Aegis·Stomper·HeavyFencer 등). Prefab에도 쓸 수 있다(동적 구성의 엘리트 제외 규칙).</summary>

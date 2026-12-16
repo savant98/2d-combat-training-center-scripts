@@ -47,8 +47,6 @@ public sealed class DungeonEliteRule
     [Range(1, 4)] public int minAffixes = 1;
     [Tooltip("엘리트 하나에 붙는 속성 수 최대. 2 이상이면 여러 속성이 겹친 엘리트가 나옵니다.")]
     [Range(1, 4)] public int maxAffixes = 1;
-    [Tooltip("켜면 기본 쉴드를 가진 적(Bulwark·Aegis·Stomper·HeavyFencer 등)은 엘리트로 만들지 않습니다. 그만큼 다른 적에서 채웁니다.")]
-    public bool excludeInnateShield = true;
     [Tooltip("켜면 재입장 순찰 적에도 같은 비율로 엘리트가 나옵니다.")]
     public bool includePatrol = true;
 
@@ -98,13 +96,14 @@ public sealed class DungeonEliteRule
         }
     }
 
-    /// <summary>이 적 Prefab이 엘리트 후보인지(보스 아님·기본 쉴드 제외 규칙·뽑을 수 있는 속성이 하나 이상).</summary>
+    /// <summary>이 적 Prefab이 엘리트 후보인지(보스로 낸 적 아님·일반 적(강적·보스급 제외, EnemyEliteAffix.CanBeElite)·뽑을 수 있는 속성이 하나 이상).
+    /// 2026-12-16 사용자 규칙으로 강적·보스급 제외는 끌 수 없다(예전 '기본 쉴드 적 제외' 옵션 삭제) — 그만큼 다른 적에서 채운다.</summary>
     public bool Eligible(WaveSpawnInfo info, EliteAffixWeights weights)
     {
         if (info == null || info.prefab == null || info.isBossEnemy) return false;
         var enemy = info.prefab.GetComponent<EnemyController>();
         if (enemy == null) return false;
-        if (excludeInnateShield && EnemyEliteAffix.HasInnateShield(enemy)) return false;
+        if (!EnemyEliteAffix.CanBeElite(enemy)) return false;
         bool shieldOk = EnemyEliteAffix.CanTakeShieldAffix(enemy);
         foreach (var affix in EliteAffixFlagsUtility.Ordered)
             if (weights.Of(affix) > 0f && (affix != EliteAffixFlags.Shield || shieldOk)) return true;
@@ -155,7 +154,7 @@ public sealed class DungeonEliteRule
             if (flags.Has(EliteAffixFlags.Overcharge)) overcharge++;
         }
         notes?.Add($"엘리트: 단계 {DungeonThreatText.Label(level)} {ratio * 100f:0.#}% · 전체 {total}마리 중 {made}마리(후보 {candidates.Count}"
-            + (excludeInnateShield ? " · 기본 쉴드 적 제외" : "") + $") · 자가치유 {heal} · 쉴드 {shield} · 폭발 {explode} · 과전하 {overcharge}");
+            + $" · 강적·보스급 제외) · 자가치유 {heal} · 쉴드 {shield} · 폭발 {explode} · 과전하 {overcharge}");
         return made;
     }
 

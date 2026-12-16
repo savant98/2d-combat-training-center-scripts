@@ -1,7 +1,7 @@
 using UnityEngine;
 
 /// <summary>
-/// 적 파괴 파편의 공통 값(2026-12-16 웹 시안에서 사용자가 정한 값).
+/// 적 파괴 파편의 공통 값(2026-12-16 웹 시안에서 사용자가 정한 값, 같은 날 튀는 힘·튕김 '강'·수명 20초로 조정).
 /// 파편 양·식은 색(채도·밝기)은 Editor 도구가 적별 파편 설계(EnemyDebrisProfileSO)에 미리 굽고, 여기 값은 실행 중 물리·식음·수명에 쓴다.
 /// </summary>
 [CreateAssetMenu(menuName = "Feedback/Enemy Debris Settings", fileName = "EnemyDebrisSettings")]
@@ -9,12 +9,12 @@ public sealed class EnemyDebrisSettingsSO : ScriptableObject
 {
     [Header("튀는 힘")]
     [Tooltip("폭발 중심에서 바깥으로 튀는 기본 속도(칸/초). 작은 조각일수록 빠르고 무거운 부품은 느리다.")]
-    public float force = 8f;
+    public float force = 12f;
     public float gravity = -32f;
 
     [Header("바닥")]
     [Tooltip("바닥에 부딪힐 때 남는 세로 속도 비율")]
-    public float bounce = .35f;
+    public float bounce = .5f;
     [Tooltip("이보다 느리게 떨어지면 튀지 않고 바로 눕는다(칸/초)")]
     public float bounceMinSpeed = 2.4f;
     public float slideFriction = 5f;
@@ -30,10 +30,9 @@ public sealed class EnemyDebrisSettingsSO : ScriptableObject
     public float flashBoost = 1.6f;
 
     [Header("수명")]
-    [Tooltip("멈춘 뒤 남는 시간(초)")]
-    public float linger = 5f;
+    [Tooltip("처치부터 사라지기 시작할 때까지의 시간(초). 멈췄든 아니든 이 시간이 지나면 fadeTime에 걸쳐 투명해진다(2026-12-16 사용자: 20초).")]
+    public float lifeTime = 20f;
     public float fadeTime = .6f;
-    public float maxLife = 14f;
 
     [Header("성능")]
     [Tooltip("동시에 움직이는 조각 상한. 넘으면 오래 멈춰 있던 조각부터 빨리 사라지고, 그래도 넘치면 부스러기·작은 조각을 덜 낸다.")]
@@ -42,8 +41,8 @@ public sealed class EnemyDebrisSettingsSO : ScriptableObject
     public int spawnPerFrame = 160;
 
     [Header("잔해 어두워짐")]
-    [Tooltip("다 식은 뒤 이 시간(초)에 걸쳐 화면 밝기를 darkMin 배까지 더 낮춘다(색은 유지). 0이면 식은 색에서 멈춘다.")]
-    public float darkTime = 4f;
+    [Tooltip("사라지기 시작하기 전 이 시간(초) 동안 화면 밝기를 식은 색에서 darkMin 배까지 낮춘다(색은 유지, 2026-12-16 사용자: 사라지기 5초 전부터). 그 전에는 식은 색 그대로다. 0이면 어두워지지 않는다.")]
+    public float darkTime = 5f;
     [Tooltip("다 어두워졌을 때 화면 밝기 배율(식은 색 기준)")]
     [Range(0f, 1f)] public float darkMin = .45f;
 

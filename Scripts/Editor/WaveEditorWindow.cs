@@ -1738,11 +1738,19 @@ public partial class WaveEditorWindow : EditorWindow
         });
     }
     // 엘리트 속성(2026-12-14): 적 배치마다 속성을 켠다. 기본 쉴드가 있거나 쉴드 시스템이 없는 적은 쉴드 속성을 고를 수 없다.
+    // 강적(기본 쉴드·추적자)·보스급(체력 2000 이상)은 속성을 받지 않는다(2026-12-16 사용자 규칙) — 남아 있던 값은 지운다.
     private static void EliteAffixFields(SerializedProperty spawn, EnemyController enemy)
     {
         var property = spawn.FindPropertyRelative("eliteAffixes");
         if (property == null) return;
         var flags = (EliteAffixFlags)property.intValue;
+        if (!EnemyEliteAffix.CanBeElite(enemy))
+        {
+            if (flags != EliteAffixFlags.None) property.intValue = (int)EliteAffixFlags.None;
+            GUILayout.Label("엘리트 속성", EditorStyles.miniBoldLabel);
+            EditorGUILayout.HelpBox("강적(기본 쉴드·추적자)·보스급(체력 2000 이상)은 엘리트 속성을 받을 수 없습니다.", MessageType.None);
+            return;
+        }
         bool canShield = EnemyEliteAffix.CanTakeShieldAffix(enemy);
         GUILayout.Label("엘리트 속성", EditorStyles.miniBoldLabel);
         var next = flags;
@@ -1763,7 +1771,7 @@ public partial class WaveEditorWindow : EditorWindow
         if (next != EliteAffixFlags.None && settings != null)
         {
             var scale = settings.TierAt(next.TopTier());
-            EditorGUILayout.HelpBox($"엘리트 티어 {next.TopTier()} ({next.Describe()}): 슈퍼아머, 체력 ×{scale.health:0.##}, 공격 ×{scale.damage:0.##}." + (canShield ? string.Empty : " 기본 쉴드가 있거나 쉴드 시스템이 없는 적이라 쉴드 속성은 붙지 않습니다."), MessageType.None);
+            EditorGUILayout.HelpBox($"엘리트 티어 {next.TopTier()} ({next.Describe()}): 경직은 일반 적과 같음(쉴드 속성만 약경직 면역), 체력 ×{scale.health:0.##}, 공격 ×{scale.damage:0.##}." + (canShield ? string.Empty : " 기본 쉴드가 있거나 쉴드 시스템이 없는 적이라 쉴드 속성은 붙지 않습니다."), MessageType.None);
         }
         else if (!canShield) EditorGUILayout.HelpBox("기본 쉴드가 있거나 쉴드 시스템이 없는 적이라 쉴드 속성은 고를 수 없습니다.", MessageType.None);
     }

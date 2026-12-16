@@ -13,14 +13,19 @@ public class EnemyHealth : HealthBase
     private float eliteHealthScale = 1f;
     /// <summary>엘리트 적인지(속성이 하나 이상 붙음). 풀에서 다시 쓸 때 EnemyEliteAffix.Prepare가 지운다.</summary>
     public bool IsElite { get; private set; }
-    /// <summary>경직·넉백·강제 이동을 받지 않는 상태(쉴드를 쓰는 적 또는 엘리트, 기존 쉴드 적과 같은 슈퍼아머).
-    /// 엘리트 쉴드 속성으로만 쉴드가 생긴 적은 브레이크 동안 슈퍼아머가 풀린다(2026-12-15, 기존 쉴드 적은 그대로).</summary>
-    public bool HasSuperArmor => (enemyShieldSystem != null || IsElite) && !IsBreakStaggerable;
+    /// <summary>약경직·넉백·강제 이동을 받지 않는 상태(쉴드를 쓰는 적·추적자). 2026-12-16 사용자 규칙:
+    /// 강적(기본 쉴드·추적자)·보스는 브레이크 중에도 약·강경직 모두 면역, 쉴드 속성 엘리트는 약경직만 면역이고 브레이크 동안 풀린다.
+    /// 쉴드 속성이 아닌 엘리트는 일반 적처럼 약·강경직을 모두 받는다(예전 엘리트 슈퍼아머 제거).
+    /// 추적자는 쉴드가 없지만 강적이라 늘 면역이다(고유 경직 게이지·주저앉음은 PursuerHealth가 따로 맡는다).</summary>
+    public bool HasSuperArmor => this is PursuerHealth || (enemyShieldSystem != null && !IsBreakStaggerable);
     /// <summary>엘리트 쉴드 속성으로 생긴 쉴드가 깨져 브레이크 중이라 일반 적처럼 경직·넉백을 받는 상태.</summary>
     public bool IsBreakStaggerable => shieldComponent != null && shieldComponent.IsBreaking && shieldComponent.IsEliteGrantedShield;
     /// <summary>Prefab 본래 쉴드 속성이 있는 적(Bulwark·Aegis·Stomper·HeavyFencer 등)인지. 엘리트 추가 속성 쉴드는 제외한다.</summary>
     public bool HasInnateShield => shieldComponent != null && shieldComponent.BaseUsesShield;
-    /// <summary>지정한 피해에 대해 슈퍼아머(경직·넉백·강제 이동 면역)가 유지되는지. bypassEliteSuperArmor 또는 경직: 강(Heavy)은 본래 쉴드가 없는 추가 속성 엘리트를 돌파한다.</summary>
+    /// <summary>강적인지(2026-12-16 사용자 규칙): 본래 쉴드가 있는 적(Bulwark·Aegis·HeavyFencer 등)과 파괴되지 않는 추적자(Pursuer).
+    /// 약·강경직 모두 면역이고 엘리트 속성이 붙지 않는다. 보스급(체력 SO 최대 체력 2000 이상)은 EnemyEliteAffix.IsBossClass로 따로 본다.</summary>
+    public bool IsStrongEnemy => HasInnateShield || this is PursuerHealth;
+    /// <summary>지정한 피해에 대해 슈퍼아머(경직·넉백·강제 이동 면역)가 유지되는지. bypassEliteSuperArmor 또는 경직: 강(Heavy)은 쉴드 속성 엘리트(본래 쉴드 없음)를 돌파한다.</summary>
     public bool HasSuperArmorAgainst(in WeaponBaseSO.DamageInfo info)
         => HasSuperArmor && !((info.bypassEliteSuperArmor || info.staggerStrength == StaggerStrength.Heavy) && IsElite && !HasInnateShield);
     /// <summary>추가 속성 엘리트 쉴드 적이 엘리트 돌파·강경직 기술에 쉴드 타격을 입었을 때 경직·넉백을 적용한다.</summary>
@@ -181,7 +186,7 @@ public class EnemyHealth : HealthBase
         {
             // 무적·0 피해·사망 후 풀 반환에는 외력을 남기지 않는다.
             if (controller != null && !HasSuperArmorAgainst(damageInfo) &&
-                (currentHP > damageInfo.damage || this is TrainingDummyHealth || this is PursuerHealth))
+                (currentHP > damageInfo.damage || this is TrainingDummyHealth))
             {
                 // 중단하면서 패턴이 소유한 외력 무시를 먼저 해제한 뒤 무기 외력을 적용한다.
                 // 경직: 강(Heavy)이 브레이크 방식 발사 넉백을 적용했으면 일반 수평 넉백으로 덮어쓰지 않는다.

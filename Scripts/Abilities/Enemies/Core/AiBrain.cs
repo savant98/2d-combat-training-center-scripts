@@ -48,7 +48,8 @@ public class AiBrain : MonoBehaviour
         if (isPaused || IsExternallyHeld) return;
         if (IsHit)
         {
-            if (Time.time < hitEndTime) return;
+            // 공중 적 강경직은 바닥에 떨어져 잠깐 누울 때까지 경직을 이어 간다(2026-12-16).
+            if (Time.time < hitEndTime || controller.HoldsHeavyFall()) return;
             IsHit = false;
             controller.ExitHit();
         }

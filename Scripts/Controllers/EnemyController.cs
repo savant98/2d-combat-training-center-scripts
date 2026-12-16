@@ -67,6 +67,11 @@ public class EnemyController : CharacterController2D
     private bool breakFalling;
     private bool heavyStaggered;
     private bool heavyFalling;
+    // 공중 적 강경직 낙하(2026-12-16 사용자: 강경직이면 땅까지 떨어져야 함). 바닥에 닿을 때까지 경직을 늘리고, 닿은 뒤 잠깐 누웠다가 회복한다.
+    private const float HeavyFallMaxTime = 3f;   // 바닥이 없는 곳(구덩이 위 등)에서 끝없이 경직되지 않게 하는 상한
+    private const float HeavyLandHold = .3f;
+    private float heavyFallDeadline;
+    private float heavyLandEndTime = -1f;
     private bool touchSuppressedByFreeze;
     private bool touchSuppressedByBreak;
     private bool touchSuppressedByHeavyStagger;
@@ -86,7 +91,7 @@ public class EnemyController : CharacterController2D
     private float plungeDragMaxSpeed = 48f;
     private bool plungeDragTouchSuppressed;
     public bool IsPlungeDragged => plungeDragged;
-    /// <summary>슈퍼아머(쉴드·엘리트)가 없고 강제 이동이 허용된 생존 적만 공중 내려찍기 동반 하강 대상이 됩니다.</summary>
+    /// <summary>슈퍼아머(쉴드를 쓰는 적, 쉴드 속성 엘리트 포함)가 없고 강제 이동이 허용된 생존 적만 공중 내려찍기 동반 하강 대상이 됩니다.</summary>
     public bool CanBePlungeDragged => isActiveAndEnabled && CanReceiveWeaponKnockback && enemyHealth != null
         && enemyHealth.currentHP > 0f && !enemyHealth.IsDamageBlocked && !enemyHealth.HasSuperArmor
         && (brain == null || !brain.isPaused);    private bool forwardPushed;
@@ -269,7 +274,12 @@ public class EnemyController : CharacterController2D
         if (teleporter != null && teleporter.IsTeleporting) teleporter.Cancel();
         heavyStaggered = true;
         touchSuppressedByHeavyStagger = true;
-        if (CanReceiveWeaponKnockback && !GravityOn) heavyFalling = true;
+        if (CanReceiveWeaponKnockback && !GravityOn)
+        {
+            heavyFalling = true;
+            heavyFallDeadline = Time.time + HeavyFallMaxTime;
+            heavyLandEndTime = -1f;
+        }
 
         animator.ResetTrigger("Idle");
         animator.ResetTrigger("Spawn");
@@ -282,6 +292,19 @@ public class EnemyController : CharacterController2D
 
         ApplyBreakStyleLaunch(knockbackOrigin, knockbackFacing);
         RefreshKnockdownAndTouchState();
+    }
+
+    /// <summary>
+    /// 공중 적 강경직: 아직 떨어지는 중이거나 막 착지해 누워 있는 동안 true(AiBrain이 경직을 끝내지 않는다, 2026-12-16).
+    /// 예전에는 경직 0.5초가 끝나면 떨어지던 중에도 그 자리에서 멈춰 다시 떴다.
+    /// </summary>
+    internal bool HoldsHeavyFall()
+    {
+        if (!heavyFalling || !isActiveAndEnabled || enemyHealth == null || enemyHealth.currentHP <= 0f || Time.time >= heavyFallDeadline)
+            return false;
+        if (!IsGrounded) { heavyLandEndTime = -1f; return true; }
+        if (heavyLandEndTime < 0f) heavyLandEndTime = Time.time + HeavyLandHold;
+        return Time.time < heavyLandEndTime;
     }
 
     internal void ExitHit()
@@ -332,7 +355,7 @@ public class EnemyController : CharacterController2D
 
     public void ApplyWeaponKnockback(WeaponBaseSO.DamageInfo info)
     {
-        // 쉴드 종류와 엘리트(슈퍼아머)는 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다.
+        // 쉴드를 쓰는 적(슈퍼아머)은 소진·브레이크 중에도 일반 피격 넉백을 받지 않는다(쉴드 속성 엘리트는 브레이크 동안 받음, 다른 엘리트는 일반 적과 같음).
         // 쉴드 브레이크 순간의 기존 전용 외력은 HandleBreak에서 별도로 처리한다.
         if (plungeDragged || forwardPushed || mobileStrikeCarried || !CanReceiveWeaponKnockback || enemyHealth == null || enemyHealth.HasSuperArmorAgainst(info) ||
             IgnoreExternalForces || !isActiveAndEnabled || info.knockbackFacing == 0 ||
@@ -385,7 +408,8 @@ public class EnemyController : CharacterController2D
     {
         touchSuppressedByBreak = true;
         // 비행 적은 브레이크 동안만 중력을 받아 바닥(통과 발판 포함)에 떨어진다. 지상 적은 원래대로 GravityOn을 쓴다.
-        if (CanReceiveWeaponKnockback && fallOnShieldBreak && !GravityOn)
+        // 엘리트 쉴드 속성으로 생긴 쉴드도 브레이크 동안 떨어진다(2026-12-16 사용자: 공중 적은 강경직·브레이크에 땅으로, Swarmer 등 비행 적은 옵션이 꺼져 있었다).
+        if (CanReceiveWeaponKnockback && (fallOnShieldBreak || shieldSystem.IsEliteGrantedShield) && !GravityOn)
             breakFalling = true;
         Vector2 playerPos = GameManager.Instance != null && GameManager.Instance.Player != null
             ? (Vector2)GameManager.Instance.Player.transform.position : Vector2.zero;

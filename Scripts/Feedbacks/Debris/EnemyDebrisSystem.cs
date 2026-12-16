@@ -11,6 +11,7 @@ using UnityEngine.U2D;
 ///   이 관리자가 배열로 들고 FixedUpdate에서 속도 → RaycastMotor2D.CastDebrisBox(회전 없는 상자) → 위치 순서로 옮긴다.
 /// - 그림은 렌더 프레임마다 직전 두 고정 틱 사이를 보간한다. 멈춘 조각은 잠들어(질의 없음) 가끔 받침만 확인한다.
 /// - 뜨거운 동안만 MaterialPropertyBlock으로 색을 바꾸고, 식으면 '식은 색' 공유 재질로 바꿔 블록 없이 그린다(SRP 배치 유지).
+///   사라지기 직전(lifeTime − darkTime초부터)에만 다시 블록으로 어두워지고, lifeTime초에 투명해지며 사라진다.
 /// - 조각 오브젝트는 부품 수별 풀에서 꺼내고, 적을 미리 만들 때(입장 로딩) 필요한 수만큼 나눠서 미리 만든다.
 /// - 잘게 나눈 판·고리는 처치마다 풀별로 일부 칸만 튀고, 나머지 칸은 물리 없이 그 자리에서 밝게 타며 사라진다.
 /// - 조각 테두리는 미리 구운 마스크(검은 대비 선은 부품 뒤, 잘린 면 발광선은 부품 위)를 조각마다 두 장 더 그린다.
@@ -27,7 +28,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private const float MaxStepTime = .05f;
     // 뜨거운 색 블록은 열이 이만큼 바뀔 때만 다시 쓴다(식는 동안 약 30번).
     private const float HeatStep = .03f;
-    // 열 = exp(-나이 / 시간 상수)가 0.01이 되는 나이 = 시간 상수 × ln 100(다 식음 → 어두워지기 시작)
+    // 열 = exp(-나이 / 시간 상수)가 0.01이 되는 나이 = 시간 상수 × ln 100(다 식음 → 식은 색 공유 재질)
     private const float ColdLog = 4.6051702f;
     private const float Skin = RaycastMotor2D.DebrisSkin;
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
@@ -181,7 +182,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
                 foreach (var part in piece.parts)
                 {
                     SpriteFor(part);
-                    if (part.additive && profile.settings != null) DeadMaterialFor(part, Rgb(part.dead, Mathf.GammaToLinearSpace(DarkEnd(profile.settings))));
+                    if (part.additive && profile.settings != null) DeadMaterialFor(part, part.dead);
                 }
                 BorderSpriteFor(profile, piece);
             }
@@ -310,14 +311,14 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
 
     private static Color Rgb(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
 
-    // 다 어두워졌을 때 화면 밝기 배율
-    private static float DarkEnd(EnemyDebrisSettingsSO s) => s.darkTime > 0f ? s.darkMin : 1f;
+    // 어두워지기 시작하는 나이 = 사라지기 시작하는 나이 − darkTime(2026-12-16 사용자: 사라지기 5초 전)
+    private static float DarkStart(EnemyDebrisSettingsSO s) => s.lifeTime - Mathf.Max(0f, s.darkTime);
 
-    // 화면 밝기 배율: 다 식은 뒤(열 0.01) darkTime초에 걸쳐 1 → darkMin(부드럽게 시작·끝, 색은 유지)
-    private static float Shade(EnemyDebrisSettingsSO s, float coolT, float age)
+    // 화면 밝기 배율: 어두워지기 시작할 때부터 darkTime초에 걸쳐 1 → darkMin(부드럽게 시작·끝, 색은 유지), 그 전에는 1
+    private static float Shade(EnemyDebrisSettingsSO s, float age)
     {
         if (s.darkTime <= 0f) return 1f;
-        float k = Mathf.Clamp01((age - coolT * ColdLog) / s.darkTime);
+        float k = Mathf.Clamp01((age - DarkStart(s)) / s.darkTime);
         return 1f - (1f - s.darkMin) * k * k * (3f - 2f * k);
     }
 
@@ -694,7 +695,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             if (d.sleeping) Sleep(d, dt); else Step(d, dt);
             d.age += dt;
             var s = d.set;
-            if (d.restT > s.linger || d.age > s.maxLife || d.forceFade) d.fade += dt / s.fadeTime * (d.forceFade ? 3f : 1f);
+            if (d.age >= s.lifeTime || d.forceFade) d.fade += dt / s.fadeTime * (d.forceFade ? 3f : 1f);
             if (d.fade >= 1f || d.pos.y < -500f) { Release(d); active[i] = null; removed = true; }
         }
         if (removed) active.RemoveAll(x => x == null);
@@ -987,17 +988,20 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         else { var c = part.hot; c.a *= k; r.color = c; }
     }
 
-    // 식음: 처음 과열 섬광 → 뜨거운 색에서 식은 색으로(시간 상수 = 식는 시간 × 0.45) → 다 식은 뒤 darkTime초에 걸쳐 더 어두워짐
-    // → 사라질 때 투명해짐. 다 어두워지면 블록을 떼고 (원본 재질, 색)별 공유 재질로 그린다(SRP 배치).
+    // 식음: 처음 과열 섬광 → 뜨거운 색에서 식은 색으로(시간 상수 = 식는 시간 × 0.45) → 다 식으면 블록을 떼고 (원본 재질, 식은 색)별
+    // 공유 재질로 그린다(SRP 배치, 갱신 없음) → 사라지기 darkTime초 전부터 블록으로 다시 어두워짐 → lifeTime초에 투명해지며 사라짐.
     private void ApplyColors(Debris d, bool force)
     {
         var s = d.set;
         bool fading = d.fade > 0f;
-        if (d.cold && !fading && !force) return;
+        bool darkening = s.darkTime > 0f && d.age >= DarkStart(s);
+        if (d.cold && !fading && !darkening && !force) return;
         float coolT = s.coolTime * d.coolScale * .45f;
-        bool settled = d.cold || d.age >= coolT * ColdLog + Mathf.Max(0f, s.darkTime);
-        float heat = settled ? 0f : Mathf.Exp(-d.age / coolT);
-        float shade = settled ? DarkEnd(s) : Shade(s, coolT, d.age);
+        bool cooled = d.cold || d.age >= coolT * ColdLog;
+        float heat = cooled ? 0f : Mathf.Exp(-d.age / coolT);
+        float shade = Shade(s, d.age);
+        // 식은 색 그대로인 구간(다 식음 ~ 어두워지기 전): 공유 재질. 공유 재질 위에 블록을 얹으면 블록 값이 이긴다.
+        bool settled = cooled && !darkening && !fading;
         bool flash = d.age < s.flashTime;
         if (!force && !fading && !settled && !flash && Mathf.Abs(heat - d.lastHeat) < HeatStep && Mathf.Abs(shade - d.lastShade) < HeatStep) return;
         d.lastHeat = heat;
@@ -1013,10 +1017,10 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             var r = d.obj.renderers[k];
             if (part.additive)
             {
-                if (settled && !fading)
+                if (settled)
                 {
                     r.SetPropertyBlock(null);
-                    var dead = DeadMaterialFor(part, Rgb(part.dead, shadeLin));
+                    var dead = DeadMaterialFor(part, part.dead);
                     if (dead != null) r.sharedMaterial = dead;
                     continue;
                 }
@@ -1038,10 +1042,10 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             if (d.lineOn)
             {
                 var lr = d.obj.line;
-                if (settled && !fading)
+                if (settled)
                 {
                     lr.SetPropertyBlock(null);
-                    var dead = LineDeadMaterialFor(s.borderLineMaterial, Rgb(d.piece.lineDead, shadeLin));
+                    var dead = LineDeadMaterialFor(s.borderLineMaterial, d.piece.lineDead);
                     if (dead != null) lr.sharedMaterial = dead;
                 }
                 else
@@ -1053,6 +1057,6 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
                 }
             }
         }
-        if (settled && !fading) d.cold = true;
+        if (settled) d.cold = true;
     }
 }
