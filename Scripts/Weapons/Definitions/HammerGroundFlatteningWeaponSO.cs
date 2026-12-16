@@ -4,17 +4,10 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 해머 기어 3단계(및 추후 4단계 공용 확장 기반) [지면 평탄화] 리메이크 무기 SO (시안 A: 피오나 정통 원심 분쇄).
-/// - 기존 HammerSkill.asset의 GUID·weaponName("지면 평탄화")·게이지(75)·쿨타임(20s)·스킬 피해(750)·해금·단말기 연결을 보존한다.
-/// - 기어 3단계 차지 자세에서 0ms 틈새 없이 연계되어 해머 차지 상태를 유지한 채
-///   360° 3D 원심 회전(0.42s) → 원심 수직 도약(H=2.85칸, +1.75칸 전진) → 정점 임계 응축(0.12s) →
-///   바닥 탐색 초가속 내려찍기 → 착탄 강히트스톱(0.105s 내파 수축) → 고밀도 응축 대폭발(R=5.50칸 · 경직: 강)로 마무리한다.
-/// - 모든 이동은 controller.Velocity → FixedUpdate → RaycastMotor2D.Move 단일 경로만 사용하며,
-///   공격 범위·벽·바닥 질의는 controller.Motor의 기존 메서드만 재사용한다.
-/// - StageProfile 구조로 기어 3단계 / 추후 4단계 동작 수치를 분리해 4단계 확장에 바로 대응한다.
+/// 지면 평탄화. 회전·도약·바닥 탐색을 공유하고 착탄부터 3단계 단발과 4단계 빛기둥을 분리한다.
 /// </summary>
 [CreateAssetMenu(menuName = "Weapon/HammerGroundFlattening")]
-public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
+public class HammerGroundFlatteningWeaponSO : WeaponBaseSO, IFullChargeGearSkill
 {
     [Serializable]
     public struct StageProfile
@@ -35,7 +28,7 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         [Min(15f)] public float slamMaxFallSpeed;
         [Min(0f)] public float slamForwardSpeed;
         [Min(0.2f)] public float slamMaxDuration;
-        [Min(0.02f)] public float hitStopDuration;
+        [Min(0f)] public float hitStopDuration;
         [Min(0.02f)] public float impactHoldDuration;
         [Min(0.5f)] public float impactForwardReach;
         [Min(1.0f)] public float blastRadius;
@@ -68,26 +61,29 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         blastDamage = 750f
     };
 
-    [Header("Stage 4 Profile (추후 기어 4단계 확장 예약)")]
+    [Header("Stage 4 Profile (완전 차지 · 지면 폭발과 빛기둥)")]
     [SerializeField] private StageProfile stage4Profile = new StageProfile
     {
-        spinDuration = 0.48f,
-        spinForwardDistance = 0.50f,
-        leapDuration = 0.28f,
-        leapForwardDistance = 1.90f,
-        leapJumpHeight = 3.20f,
-        apexDuration = 0.15f,
-        apexForwardDrift = 0.14f,
-        slamStartFallSpeed = 32f,
-        slamMaxFallSpeed = 52f,
-        slamForwardSpeed = 3.8f,
-        slamMaxDuration = 1.45f,
-        hitStopDuration = 0.125f,
-        impactHoldDuration = 0.11f,
+        spinDuration = 0.42f,
+        spinForwardDistance = 0.45f,
+        leapDuration = 0.25f,
+        leapForwardDistance = 1.75f,
+        leapJumpHeight = 2.85f,
+        apexDuration = HammerGroundFlatteningColumn.ApexDuration,
+        apexForwardDrift = 0.12f,
+        slamStartFallSpeed = 30f,
+        slamMaxFallSpeed = 72f,
+        slamForwardSpeed = 6.21f,
+        slamMaxDuration = 1.40f,
+        hitStopDuration = 0f,
+        impactHoldDuration = HammerGroundFlatteningColumn.Duration,
         impactForwardReach = 3.10f,
         blastRadius = 6.10f,
         blastDamage = 950f
     };
+
+    [SerializeField] private HammerGroundFlatteningColumn columnPrefab;
+    public HammerGroundFlatteningColumn ColumnPrefab => columnPrefab;
 
     [Header("Targeting")]
     [SerializeField] private LayerMask enemyLayerMask;
@@ -122,7 +118,17 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
     public override bool RecoverEndsAtIdle => true;
     public override bool ControlsSkillMovement => true;
 
-    /// <summary>추후 기어 4단계 발동 훅에서 시전 직전 단계(3 또는 4)를 예약할 때 호출한다.</summary>
+    void IFullChargeGearSkill.PrepareFullCharge(CharacterController2D actor) => PrepareGearStage(actor, 4);
+
+    void IFullChargeGearSkill.InterruptFullCharge(CharacterController2D actor)
+    {
+        if (actor == null) return;
+        PendingGearStages.Remove(actor);
+        var fx = GetActiveEffect(actor);
+        if (fx != null) fx.EndAttack();
+    }
+
+    /// <summary>시전 직전에 한 번만 예약한다. 저장된 지면 평탄화는 기본 3단계다.</summary>
     public static void PrepareGearStage(CharacterController2D actor, int gearStage)
     {
         if (actor == null) return;
@@ -149,7 +155,7 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
 
         int gearStage = ResolvePendingGearStage(controller, consume: false);
         StageProfile profile = GetProfile(gearStage);
-        bool fromGearCharge = DetectFromGearCharge(controller as PlayerController);
+        bool fromGearCharge = gearStage == 4 || DetectFromGearCharge(controller as PlayerController);
         int facing = controller.Facing >= 0 ? 1 : -1;
 
         HammerGroundFlatteningEffect fx = WorldEntityPool.Instance.Spawn(effectPrefab, controller.transform.position, Quaternion.identity);
@@ -167,6 +173,7 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         }
 
         int gearStage = ResolvePendingGearStage(player, consume: true);
+        bool full = gearStage == 4;
         StageProfile profile = GetProfile(gearStage);
         PlayerWeaponAbility attack = player.AbilityManager != null ? player.AbilityManager.AttackAbility : null;
         int facing = player.Facing >= 0 ? 1 : -1;
@@ -179,7 +186,6 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
             ActiveEffects[player] = fx;
         }
 
-        ContactFilter2D enemyFilter = BuildEnemyFilter();
         var blastHitSet = new HashSet<EnemyHealth>();
 
         player.GravityOn = false;
@@ -215,7 +221,9 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         while (leapElapsed < profile.leapDuration && (attack == null || attack.AttackPhase == AbilityState.Execute))
         {
             float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            if (full && Time.timeScale <= 0f) { yield return null; continue; }
             leapElapsed = Mathf.Min(profile.leapDuration, leapElapsed + dt);
+            if (full && fx != null) fx.Column?.DarkenAir(profile.leapDuration - leapElapsed);
             float u = Mathf.Clamp01(leapElapsed / profile.leapDuration);
 
             float targetFwd = profile.leapForwardDistance * (1f - Mathf.Pow(1f - u, 1.85f));
@@ -229,16 +237,20 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         }
 
         // =====================================================================
-        // PHASE 2b: 정점 임계 응축 체공 (Apex Hang 0.12s)
+        // PHASE 2b: 정점 체공. 4단계는 시안의 1프레임만 치켜들고 즉시 내려친다.
         // =====================================================================
         if (fx != null) fx.EnterApex(profile.apexDuration);
         float apexElapsed = 0f;
+        if (full && fx != null) fx.Column?.DarkenAir(-profile.apexDuration);
         while (apexElapsed < profile.apexDuration && (attack == null || attack.AttackPhase == AbilityState.Execute))
         {
             float dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            if (full && Time.timeScale <= 0f) { yield return null; continue; }
+            float previousU = apexElapsed / profile.apexDuration;
             apexElapsed = Mathf.Min(profile.apexDuration, apexElapsed + dt);
             float u = Mathf.Clamp01(apexElapsed / profile.apexDuration);
             float driftSpeed = (profile.apexForwardDrift / Mathf.Max(0.02f, profile.apexDuration)) * (1f - u);
+            if (full) driftSpeed = profile.apexForwardDrift * (u - previousU) * (1f - .5f * (u + previousU)) / dt;
             player.Velocity = new Vector2(facing * driftSpeed, 0f);
             yield return null;
         }
@@ -248,6 +260,9 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         // =====================================================================
         float estFloorDist = EstimateFloorDistance(player);
         float estSlamDur = Mathf.Clamp(estFloorDist / Mathf.Max(1f, (profile.slamStartFallSpeed + profile.slamMaxFallSpeed) * 0.5f), 0.115f, 0.45f);
+        // 보통 높이는 4프레임, 높은 곳에서 사용하면 모터의 실제 착지까지 최대 속도로 더 내려간다.
+        if (full) estSlamDur = Mathf.Max(HammerGroundFlatteningColumn.DescentDuration,
+            1.22f * estFloorDist / profile.slamMaxFallSpeed);
         if (fx != null) fx.EnterSlam(estSlamDur);
 
         float slamElapsed = 0f;
@@ -255,14 +270,22 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         while (slamElapsed < profile.slamMaxDuration && (attack == null || attack.AttackPhase == AbilityState.Execute))
         {
             float dt = Time.deltaTime;
+            if (full && dt <= 0f) { yield return null; continue; }
             slamElapsed += dt;
 
             float accelU = Mathf.Clamp01(slamElapsed / 0.125f);
             float fallSpeed = Mathf.Lerp(profile.slamStartFallSpeed, profile.slamMaxFallSpeed, accelU);
+            if (full)
+            {
+                float down = Mathf.Clamp01(slamElapsed / estSlamDur);
+                float speed = estFloorDist / estSlamDur * 1.22f * Mathf.Pow(down, .22f);
+                fallSpeed = Mathf.Clamp(speed, profile.slamStartFallSpeed, profile.slamMaxFallSpeed);
+                if (down >= 1f) fallSpeed = profile.slamMaxFallSpeed;
+            }
             player.Velocity = new Vector2(facing * profile.slamForwardSpeed, -fallSpeed);
 
             float floorDist = EstimateFloorDistance(player);
-            if (floorDist <= 2.6f || slamElapsed >= 0.04f)
+            if (full || floorDist <= 2.6f || slamElapsed >= 0.04f)
                 if (fx != null) fx.TriggerSlamSwingSound();
 
             if (slamElapsed >= Time.fixedDeltaTime && player.IsGrounded)
@@ -274,13 +297,22 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
         }
 
         // =====================================================================
-        // PHASE 3b: 착탄 순간 강히트스톱(0.105s 내파 수축) + 적중 판정
+        // PHASE 3b: 실제 착탄점에서 단계별 연출과 피해 판정을 시작한다.
         // =====================================================================
         player.Velocity = Vector2.zero;
         Vector3 impactPos = ComputeGroundImpactPoint(player, facing, profile.impactForwardReach);
+        if (full)
+        {
+            // 낙하 한도 안에 발판을 찾지 못하면 공중에 지면 폭발을 만들지 않는다.
+            if (landed)
+                yield return ColumnSequence(player, attack, fx, impactPos, facing, profile, blastHitSet);
+            FinishImpact(player, fx, forceRecover);
+            yield break;
+        }
+
+        ContactFilter2D enemyFilter = BuildEnemyFilter();
         Vector2 blastQueryCenter = (Vector2)impactPos + new Vector2(0f, 0.70f);
         Vector2 knockOrigin = player.transform.position;
-
         if (fx != null) fx.EnterHitStop(impactPos, profile.hitStopDuration, landed);
 
         if (impactContactFeedback != null && FeedbackPlayer.Instance != null)
@@ -320,11 +352,62 @@ public class HammerGroundFlatteningWeaponSO : WeaponBaseSO
             }
         }
 
+        FinishImpact(player, fx, forceRecover);
+    }
+
+    private void FinishImpact(PlayerController player, HammerGroundFlatteningEffect fx, Action forceRecover)
+    {
         player.Velocity = Vector2.zero;
         player.IgnoreExternalForces = false;
         player.GravityOn = true;
         if (fx != null) fx.EnterRecover(recoverTime);
         forceRecover?.Invoke();
+    }
+
+    private IEnumerator ColumnSequence(PlayerController player, PlayerWeaponAbility attack, HammerGroundFlatteningEffect fx,
+        Vector3 point, int facing, StageProfile profile, HashSet<EnemyHealth> hit)
+    {
+        const int hits = HammerGroundFlatteningColumn.Hits;
+        const float delay = HammerGroundFlatteningColumn.Delay;
+        const float height = HammerGroundFlatteningColumn.Height;
+        Vector2 center = (Vector2)point + Vector2.up * (height * .5f);
+        Vector2 size = new Vector2(profile.blastRadius * 2f, height);
+        LayerMask targetLayers = ResolveEnemyLayerMask();
+        var results = new Collider2D[32];
+        var rewarded = new HashSet<EnemyHealth>();
+        int tick = 0;
+        float age = 0f;
+        if (fx != null) fx.EnterColumnImpact(point, profile.impactHoldDuration);
+        while (attack == null || attack.AttackPhase == AbilityState.Execute)
+        {
+            player.Velocity = Vector2.zero;
+            if (Time.timeScale <= 0f) { yield return null; continue; }
+            if (fx != null) fx.UpdateColumn(age);
+            // 프레임이 길어도 예정된 타격 수는 유지한다. 같은 적의 여러 콜라이더는 한 번만 센다.
+            while (tick < hits && age + .0001f >= delay + tick * HammerGroundFlatteningColumn.Interval)
+            {
+                if (fx != null) fx.PulseColumn(tick);
+                bool final = ++tick == hits;
+                int count;
+                while ((count = player.Motor.OverlapAttackBox(center, size, 0f, results, targetLayers)) == results.Length)
+                    Array.Resize(ref results, results.Length * 2);
+                hit.Clear();
+                for (int i = 0; i < count; i++)
+                {
+                    var enemy = ResolveEnemyHealth(results[i]);
+                    if (enemy == null || !hit.Add(enemy)) continue;
+                    var info = BuildBlastDamage(player, profile.blastDamage / hits, player.transform.position, final ? facing : 0);
+                    if (!final) info.staggerStrength = StaggerStrength.Light;
+                    info.hitRewardScale = 1f / hits;
+                    Vector2 pos = results[i].bounds.center;
+                    if (WeaponTraitEffects.ApplyEnemyHit(enemy, info, pos) && rewarded.Add(enemy))
+                        OnHitEnemy?.Invoke(player, pos);
+                }
+            }
+            if (age >= delay + profile.impactHoldDuration) break;
+            yield return null;
+            if (Time.timeScale > 0f) age += Time.unscaledDeltaTime;
+        }
     }
 
     private void ApplyBlastSweep(

@@ -3,13 +3,8 @@ using Unity.Cinemachine;
 using UnityEngine;
 
 /// <summary>
-/// 해머 기어 3단계(및 추후 4단계 공용 기반) [지면 평탄화] 리메이크 시안 A 풀링 연출 개체.
-/// - 기어 3단계 차지 상태(PlayerGearVisual Stage 3)에서 0ms 틈새 없이 연계되어 해머의 차지 상태(HammerChargeOrb 3단)를
-///   360° 3D 입체 원심 회전 → 원심 도약 → 정점 임계 응축 → 초가속 수직 내려찍기 착탄 직전까지 그대로 유지·강화한다.
-/// - Orthographic 2D 카메라에서도 앞쪽 원근 확대(z &lt; 0)와 몸 뒤 동적 깊이 정렬(z &gt; 0, sortingOrder=-1)을
-///   3D 쿼터니언 기저 회전 + 원근 스케일 보정으로 재현한다.
-/// - 착탄 순간 히트스톱(Time.unscaledDeltaTime 기반 내파 수축) 후 고밀도 응축 대폭발(6계층 셰이더 + 2차 여진)을 해방한다.
-/// - Player.prefab 계층을 건드리지 않으며, 종료·중단·대시/점프 캔슬·비활성화·풀 반환 시 본체·대기 해머·진동·루프음을 즉시 복구한다.
+/// 지면 평탄화 공용 해머 리그. 3단은 히트스톱 뒤 폭발하고 4단은 착탄 뒤 기둥 소진까지 접지를 유지한다.
+/// 중단·비활성화·풀 반환 경로에서 조작 중이던 모델, 감속, 음향, 잔해를 복구한다.
 /// </summary>
 [DefaultExecutionOrder(112)]
 public sealed class HammerGroundFlatteningEffect : WorldEntityBase
@@ -146,6 +141,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     [SerializeField] private SoundOptions blastGrenadeSound;
 
     private MaterialPropertyBlock block;
+    private readonly SwordSkillInvulnerability invulnerability = new SwordSkillInvulnerability();
     private HammerGroundFlatteningWeaponSO sourceWeapon;
     private PlayerController ownerPlayer;
     private PlayerWeaponAbility attackAbility;
@@ -162,6 +158,9 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     private Phase phase = Phase.None;
     private int lockedFacing = 1;
     private int activeGearStage = 3;
+    private HammerGroundFlatteningColumn column;
+    internal HammerGroundFlatteningColumn Column => activeGearStage == 4 ? column : null;
+    private bool UsesChargeMix => Column != null && Column.HasChargeMix;
     private bool castFromGearCharge = true;
     private float skillElapsed;
     private float phaseElapsed;
@@ -202,7 +201,8 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     public bool DetonationPresented { get; private set; }
     public bool SlamLandedOnGround { get; private set; }
     public bool ChargeLoopFadeStartedAtImpact { get; private set; }
-    public bool IsExplosionVisible => blastRenderer != null && blastRenderer.enabled && (phase == Phase.HitStop || (blastAge >= 0f && blastAge <= BlastTotalDuration));
+    public bool IsExplosionVisible => (blastRenderer != null && blastRenderer.enabled) ||
+        (Column != null && phase == Phase.Impact && DetonationPresented);
     public Vector3 BlastWorldPosition => blastWorldPos;
     public int HammerSortingOrder => hammerMeshRenderer != null ? hammerMeshRenderer.sortingOrder : 0;
 
@@ -216,6 +216,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     public override void OnSpawnedFromPool()
     {
         base.OnSpawnedFromPool();
+        invulnerability.End();
         StopSpinRumble();
         StopChargeLoopImmediate();
         RestoreIdleHammer();
@@ -250,6 +251,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
     private void OnDisable()
     {
+        invulnerability.End();
         StopSpinRumble();
         StopChargeLoopImmediate();
         RestoreIdleHammer();
@@ -269,10 +271,17 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     {
         owner = actor;
         ownerPlayer = actor as PlayerController;
+        // 기어 차지·저장 중은 제외하고, 실제 발동한 3·4단계만 회수까지 보호한다.
+        invulnerability.Begin(ownerPlayer);
         attackAbility = ownerPlayer != null && ownerPlayer.AbilityManager != null ? ownerPlayer.AbilityManager.AttackAbility : null;
         sourceWeapon = weapon;
         lockedFacing = facing >= 0 ? 1 : -1;
         activeGearStage = Mathf.Clamp(gearStage, 3, 4);
+        if (activeGearStage == 4 && weapon.ColumnPrefab != null)
+        {
+            if (column == null) column = Instantiate(weapon.ColumnPrefab, transform);
+            column.Begin(ownerPlayer, explosionRadius);
+        }
         castFromGearCharge = fromGearCharge;
         blastRadius = Mathf.Max(1.5f, explosionRadius);
 
@@ -298,7 +307,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         BindOwnerModel();
         HideIdleHammer();
         SetHammerRigVisible(true);
-        StartChargeLoop();
+        if (!UsesChargeMix) StartChargeLoop();
 
         float wDur = Mathf.Max(0.01f, weapon != null ? weapon.windupTime : 0.02f);
         EnterPhase(Phase.Windup, wDur);
@@ -309,9 +318,13 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     {
         EnterPhase(Phase.Spin, Mathf.Max(0.10f, duration));
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        PlayOneShot(spinWhooshSound, pos);
-        if (delayedSpinSwingRoutine != null) StopCoroutine(delayedSpinSwingRoutine);
-        delayedSpinSwingRoutine = StartCoroutine(PlayDelayedClip(spinSwingSound, 0.12f));
+        // 4단계 시연 음원에는 회전·도약·휘두르기가 이미 들어 있다.
+        if (!UsesChargeMix)
+        {
+            PlayOneShot(spinWhooshSound, pos);
+            if (delayedSpinSwingRoutine != null) StopCoroutine(delayedSpinSwingRoutine);
+            delayedSpinSwingRoutine = StartCoroutine(PlayDelayedClip(spinSwingSound, 0.12f));
+        }
 
         // 초중량 해머 회전 시 묵직한 지속 진동(종료·중단 시 반드시 해제)
         StopSpinRumble();
@@ -325,7 +338,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         StopSpinGroundSparks();
         EnterPhase(Phase.Leap, Mathf.Max(0.08f, duration));
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
-        PlayOneShot(leapSwingSound, pos);
+        if (!UsesChargeMix) PlayOneShot(leapSwingSound, pos);
 
         if (leapBurstParticles != null)
         {
@@ -338,7 +351,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
     public void EnterApex(float duration)
     {
-        EnterPhase(Phase.Apex, Mathf.Max(0.02f, duration));
+        EnterPhase(Phase.Apex, Mathf.Max(activeGearStage == 4 ? .01f : .02f, duration));
     }
 
     public void EnterSlam(float expectedDuration)
@@ -349,9 +362,37 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
     public void TriggerSlamSwingSound()
     {
-        if (slamSwingAudioPlayed) return;
+        if (slamSwingAudioPlayed || UsesChargeMix) return;
         slamSwingAudioPlayed = true;
         PlayOneShot(slamTorchSound, owner != null ? owner.transform.position : transform.position);
+    }
+
+    internal void EnterColumnImpact(Vector3 point, float duration)
+    {
+        StopSpinRumble();
+        StopSpinGroundSparks();
+        SlamLandedOnGround = true;
+        ChargeLoopFadeStartedAtImpact = true;
+        FadeOutChargeLoop(ChargeLoopFadeDuration);
+        blastWorldPos = point;
+        blastAnchored = true;
+        blastAge = .008f;
+        EnterPhase(Phase.Impact, HammerGroundFlatteningColumn.Delay + duration);
+        if (Column != null) column.Contact(point);
+        EvaluateVisuals(0f);
+    }
+
+    internal void UpdateColumn(float age)
+    {
+        phaseElapsed = age;
+        blastAge = .008f + age;
+        if (Column != null) column.Advance(age);
+    }
+
+    internal void PulseColumn(int index)
+    {
+        DetonationPresented = true;
+        if (Column != null) column.Pulse(index);
     }
 
     public void EnterHitStop(Vector3 impactWorldPos, float stopDuration, bool landedOnGround)
@@ -400,11 +441,13 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
     public void EnterRecover(float duration)
     {
+        if (activeGearStage == 4 && !blastAnchored) FadeOutChargeLoop(ChargeLoopFadeDuration);
         EnterPhase(Phase.Recover, Mathf.Max(0.08f, duration));
     }
 
     public void AbortFromOwner()
     {
+        invulnerability.End();
         StopSpinRumble();
         StopChargeLoopImmediate();
         StopSpinGroundSparks();
@@ -414,6 +457,27 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         phase = Phase.None;
         ReturnToPool();
     }
+
+    internal void EndAttack()
+    {
+        if (phase == Phase.ExplosionTail) return;
+        if (activeGearStage == 3 && (phase == Phase.Recover || phase == Phase.Impact)
+            && blastAnchored && blastAge >= 0f && blastAge < BlastTotalDuration)
+        {
+            // 플레이어가 자유로워지는 순간 무적을 풀고, 지면 폭발 잔상만 유지한다.
+            invulnerability.End();
+            StopSpinRumble();
+            StopChargeLoopImmediate();
+            StopSpinGroundSparks();
+            RestoreIdleHammer();
+            RestoreBodyPose();
+            HideMotionVisualsOnly();
+            phase = Phase.ExplosionTail;
+        }
+        else AbortFromOwner();
+    }
+
+    private void FixedUpdate() => invulnerability.Hold();
 
     private void EnterPhase(Phase next, float duration)
     {
@@ -438,28 +502,22 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
         if (!skillStillOwned && phase != Phase.ExplosionTail)
         {
-            if ((phase == Phase.Recover || phase == Phase.Impact) && blastAnchored && blastAge >= 0f && blastAge < BlastTotalDuration)
-            {
-                StopSpinRumble();
-                StopChargeLoopImmediate();
-                StopSpinGroundSparks();
-                RestoreIdleHammer();
-                RestoreBodyPose();
-                HideMotionVisualsOnly();
-                phase = Phase.ExplosionTail;
-            }
-            else
-            {
-                AbortFromOwner();
-                return;
-            }
+            EndAttack();
+            if (phase != Phase.ExplosionTail) return;
         }
+        invulnerability.Hold();
 
         bool paused = GameTimeController.Instance != null && GameTimeController.Instance.IsPaused;
         float dt = Time.deltaTime;
         float unscaledDt = paused ? 0f : Time.unscaledDeltaTime;
 
-        if (phase == Phase.HitStop)
+        if (activeGearStage == 4 && phase == Phase.Impact)
+        {
+            // 4단계는 피해와 같은 시계로 UpdateColumn에서 자세와 폭발을 구동한다.
+            dt = unscaledDt;
+            skillElapsed += dt;
+        }
+        else if (phase == Phase.HitStop)
         {
             hitStopElapsed += unscaledDt;
             phaseElapsed = hitStopElapsed;
@@ -478,23 +536,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
         EvaluateVisuals(dt);
 
-        if (phase == Phase.Recover && phaseElapsed >= phaseDuration)
-        {
-            RestoreIdleHammer();
-            RestoreBodyPose();
-            HideMotionVisualsOnly();
-            if (blastAnchored && blastAge >= 0f && blastAge < BlastTotalDuration)
-            {
-                phase = Phase.ExplosionTail;
-            }
-            else
-            {
-                ResetAllVisuals();
-                phase = Phase.None;
-                ReturnToPool();
-            }
-        }
-        else if (phase == Phase.ExplosionTail && (blastAge < 0f || blastAge >= BlastTotalDuration))
+        if (phase == Phase.ExplosionTail && (blastAge < 0f || blastAge >= BlastTotalDuration))
         {
             ResetAllVisuals();
             phase = Phase.None;
@@ -764,7 +806,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
                 ghostBehind = new bool[4];
                 for (int g = 0; g < 4; g++)
                 {
-                    float gu = Mathf.Max(0f, slamU - (g + 1) * 0.055f);
+                    float gu = Mathf.Max(0f, slamU - (g + 1) * (activeGearStage == 4 ? .16f : .055f));
                     float gsw = Mathf.Pow(gu, 2.05f);
                     float gang = Mathf.Lerp(152f, ImpactHammerAngle, gsw);
                     float grad = gang * Mathf.Deg2Rad;
@@ -852,6 +894,16 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
             }
         }
 
+        bool full = activeGearStage == 4;
+        if (full && orbVisible)
+        {
+            hEmissive = new Color(3.90f, 1.35f, 3.55f, 1f);
+            orbStage = 4f;
+            orbProgress = 1f;
+            orbFlash = .09f;
+            orbRadius = .46f;
+        }
+
         IsHammerBehindBody = behindBody;
 
         // 1) 본체 + 360° 회전 자세 적용
@@ -866,6 +918,18 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
         if (hammerPivot != null)
         {
+            if (full && blastAnchored && (phase == Phase.Impact || phase == Phase.Recover))
+            {
+                // 손잡이가 흔들려도 해머 머리는 실제 바닥과 벽을 탐색한 착탄점에 남긴다.
+                float hold = phase == Phase.Impact ? 1f : 1f - Smooth(u);
+                float recoil = Column != null ? column.HammerRecoil() : 0f;
+                hScale = Mathf.Lerp(hScale, SlamScale, hold);
+                hRot *= Quaternion.Euler(0f, 0f, (7f + recoil) * hold);
+                Vector3 head = hammerRigRoot.InverseTransformPoint(blastWorldPos + Vector3.up * .50f);
+                Vector3 anchored = head - hRot * (Vector3.up * (SlamScale * HammerTipAlong));
+                anchored.z = hLocalPos.z;
+                hLocalPos = Vector3.Lerp(hLocalPos, anchored, hold);
+            }
             hammerPivot.localPosition = hLocalPos;
             hammerPivot.localRotation = hRot;
             hammerPivot.localScale = Vector3.one * (hScale * perspMul);
@@ -914,16 +978,18 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
                 Vector3 headWorld = hammerPivot.TransformPoint(new Vector3(0f, HammerTipAlong, 0f));
                 chargeOrbRenderer.transform.position = headWorld;
                 chargeOrbRenderer.transform.rotation = Quaternion.identity;
-                chargeOrbRenderer.transform.localScale = Vector3.one * (1.48f * orbScale);
+                chargeOrbRenderer.transform.localScale = Vector3.one * (full ? 9.2f / 6.2f : 1.48f * orbScale);
+                if (Column != null) column.Charge(headWorld, clockNow);
                 chargeOrbRenderer.sortingLayerName = behindBody ? "Player" : "Particle";
                 chargeOrbRenderer.sortingOrder = behindBody ? -2 : 4;
 
                 chargeOrbRenderer.GetPropertyBlock(block);
-                block.SetColor(OrbOuterColorId, Stage3Outer);
-                block.SetColor(OrbMidColorId, Stage3Mid);
-                block.SetColor(OrbInnerColorId, Stage3Inner);
-                block.SetColor(OrbCoreColorId, Stage3Core);
-                block.SetColor(OrbDarkColorId, Stage3Dark);
+                block.SetColor(OrbOuterColorId, full ? new Color(.776f, .094f, .596f) : Stage3Outer);
+                block.SetColor(OrbMidColorId, full ? new Color(1f, .235f, .784f) : Stage3Mid);
+                block.SetColor(OrbInnerColorId, full ? new Color(.369f, .949f, 1f) : Stage3Inner);
+                block.SetColor(OrbCoreColorId, full ? new Color(1f, 1f, 1f) : Stage3Core);
+                block.SetColor(OrbDarkColorId, full ? new Color(.110f, .024f, .133f) : Stage3Dark);
+                if (full) block.SetFloat(IntensityId, 1.2f);
                 block.SetFloat(OrbStageId, orbStage);
                 block.SetFloat(OrbProgressId, orbProgress);
                 block.SetFloat(OrbAlphaId, behindBody ? orbAlpha * 0.72f : orbAlpha);
@@ -1085,12 +1151,13 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     {
         if (blastRenderer == null) return;
         bool inStop = phase == Phase.HitStop && blastAnchored;
-        bool inBlast = blastAnchored && blastAge >= 0f && blastAge <= BlastTotalDuration;
+        bool full = activeGearStage == 4;
+        bool inBlast = blastAnchored && blastAge >= 0f && blastAge <= (full ? .62f : BlastTotalDuration);
         bool show = inStop || inBlast;
         blastRenderer.enabled = show;
         if (!show) return;
 
-        float halfSize = Mathf.Max(7.4f, blastRadius + 1.9f);
+        float halfSize = full ? 7.4f * blastRadius / 5.5f : Mathf.Max(7.4f, blastRadius + 1.9f);
         float fullSpan = halfSize * 2f;
         // UV.y = 0.18이 바닥(world y=0) -> 쿼드 중심은 +0.32 * fullSpan 위
         blastRenderer.transform.position = blastWorldPos + new Vector3(0f, 0.32f * fullSpan, 0f);
@@ -1101,7 +1168,9 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         blastRenderer.GetPropertyBlock(block);
         block.SetFloat(BlastHitStopUId, inStop ? Mathf.Clamp01(hitStopElapsed / Mathf.Max(0.01f, hitStopDuration)) : -1f);
         block.SetFloat(BlastAgeId, inStop ? -1f : blastAge);
-        block.SetFloat(BlastAlphaId, 1f);
+        float opacity = full ? .67f * (1f - .62f * Smooth((blastAge - .095f) / .175f))
+            * (1f - Smooth((blastAge - .30f) / .32f)) : 1f;
+        block.SetFloat(BlastAlphaId, opacity);
         block.SetFloat(BlastRadiusId, blastRadius);
         block.SetFloat(BlastHalfSizeId, halfSize);
         blastRenderer.SetPropertyBlock(block);
@@ -1307,6 +1376,8 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     private void ResetAllVisuals()
     {
         HideMotionVisualsOnly();
+        if (column != null) column.gameObject.SetActive(false);
+        if (activeGearStage == 4 && chargeOrbRenderer != null) chargeOrbRenderer.SetPropertyBlock(null);
         if (blastRenderer != null) blastRenderer.enabled = false;
         if (leapBurstParticles != null) leapBurstParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }

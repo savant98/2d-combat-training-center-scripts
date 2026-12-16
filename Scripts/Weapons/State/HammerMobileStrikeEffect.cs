@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 해머 기어 2단계 [기동타격] 3D 해머·플레이어 코어 중심 차지 크래시 바람 원뿔·기어 2단 동심 유체 충전 파동·
+/// 해머 기어 2단계 [기동타격] 3D 해머·돌진 경로에 남는 W2 잔풍·기어 2단 동심 유체 충전 파동·
 /// 2.5D 상향/내려찍기 궤적·응축 유체 파동 대폭발·끊김 없는 차징 지속 루프 사운드를 통합 제어하는 풀링 연출 개체.
 /// - CounterShield.cs와 동일하게 Player.prefab 계층을 건드리지 않고, 대기 HammerModel은 SpriteRenderer.enabled로만 숨긴다.
 /// - 종료·인터럽트·대시/점프 캔슬·비활성화·풀 반환 시 모든 적 강제 이동·차징 루프 사운드·본체 자세·대기 해머를 즉시 원복한다.
@@ -42,11 +42,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     private static readonly int OrbRadiusId = Shader.PropertyToID("_OrbRadius");
     private static readonly int OrbClockId = Shader.PropertyToID("_Clock");
 
-    private static readonly int WindAlphaId = Shader.PropertyToID("_Alpha");
-    private static readonly int WindGrowId = Shader.PropertyToID("_Grow");
-    private static readonly int WindFlowClockId = Shader.PropertyToID("_FlowClock");
-    private static readonly int WindFloorLocalYId = Shader.PropertyToID("_FloorLocalY");
-    private static readonly int WindFloorProxId = Shader.PropertyToID("_FloorProximity");
 
     private static readonly int ArcHeadId = Shader.PropertyToID("_Head");
     private static readonly int ArcTailId = Shader.PropertyToID("_Tail");
@@ -103,7 +98,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     [SerializeField] private SpriteRenderer slamArcRenderer;
     [SerializeField] private SpriteRenderer blastRenderer;
 
-    [Header("Sound Layers (D1 Clean Tackle + Suite C Brake/Uppercut/Slam/Blast + Rising Gear Charge)")]
+    [Header("Sound Layers (W2 Tackle Wind + Suite C Brake/Uppercut/Slam/Blast + Rising Gear Charge)")]
     [SerializeField] private SoundOptions chargeLoopSound;
     [SerializeField] private SoundOptions tackleSound;
     [SerializeField] private SoundOptions brakeSound;
@@ -134,7 +129,10 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     private float skillElapsed;
     private float phaseElapsed;
     private float phaseDuration = 0.25f;
-    private float dashDistanceMoved;
+    private HammerMobileStrikeWake wake;
+    private SoundHandle tackleHandle;
+    private float tackleVolume;
+    private bool tacklePaused;
     private float blastAge = -1f;
     private float blastRadius = 4.2f;
     private Vector3 blastWorldPos;
@@ -153,7 +151,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     public bool IsRunning => phase != Phase.None && !isReturning;
     public bool IsHammerRigActive => hammerRigRoot != null && hammerRigRoot.gameObject.activeInHierarchy;
     public bool IsChargeOrbVisible => chargeOrbRenderer != null && chargeOrbRenderer.enabled && chargeOrbRenderer.gameObject.activeInHierarchy;
-    public bool IsWindProwVisible => windProwRenderer != null && windProwRenderer.enabled && windProwRenderer.gameObject.activeInHierarchy;
+    public bool IsWindProwVisible => wake != null && wake.Visible;
     public bool IsExplosionVisible => blastRenderer != null && blastRenderer.enabled && blastAge >= 0f && blastAge <= BlastTotalDuration;
     public bool IsChargeLoopPlaying => chargeLoop.IsPlaying;
     public float CurrentChargeLoopVolume => chargeLoop.EffectiveVolume;
@@ -162,7 +160,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     public bool ChargeLoopHitTailOrWrapped => chargeLoop.HitTailOrWrapped;
     public bool ChargeLoopFadeStartedAtImpact { get; private set; }
     public bool SlamLandedOnGround { get; private set; }
-    public Vector3 WindProwWorldPosition => windProwRenderer != null ? windProwRenderer.transform.position : transform.position;
+    public Vector3 WindProwWorldPosition => IsWindProwVisible ? wake.LastPosition : transform.position;
     public Vector3 BlastWorldPosition => blastWorldPos;
     public int CarriedEnemyCount => carriedEnemies.Count;
     /// <summary>기동타격 실행 중 플레이어 무적을 쥐고 있는지.</summary>
@@ -192,7 +190,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         phase = Phase.None;
         skillElapsed = 0f;
         phaseElapsed = 0f;
-        dashDistanceMoved = 0f;
         blastAge = -1f;
         blastAnchored = false;
         slamSwingAudioPlayed = false;
@@ -222,7 +219,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         blastRadius = Mathf.Max(1.0f, explosionRadius);
         skillElapsed = 0f;
         phaseElapsed = 0f;
-        dashDistanceMoved = 0f;
         blastAge = -1f;
         blastAnchored = false;
         slamSwingAudioPlayed = false;
@@ -244,8 +240,20 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     public void EnterTackle(float duration)
     {
         EnterPhase(Phase.Tackle, Mathf.Max(0.05f, duration));
-        dashDistanceMoved = 0f;
-        PlayOneShot(tackleSound, owner != null ? owner.transform.position : transform.position);
+        if (windProwRenderer != null && owner != null && owner.Motor != null && sourceWeapon != null)
+        {
+            wake ??= new HammerMobileStrikeWake(windProwRenderer);
+            wake.Begin(owner, sourceWeapon.DashDistance, lockedFacing, skillElapsed, phaseDuration);
+        }
+
+        // 한 번의 돌진과 잔향을 담은 클립. 일시정지·조기 제동을 제어할 수 있게 핸들을 보관한다.
+        StopTackleSound();
+        if (SoundManager.Instance == null || tackleSound == null || tackleSound.clip == null) return;
+        tackleHandle = SoundManager.Instance.PlayLoop(tackleSound, transform.position);
+        if (tackleHandle == null) return;
+        AudioSource source = tackleHandle.GetSource();
+        source.loop = false;
+        tackleVolume = source.volume;
     }
 
     public void EnterTackleBrake(float duration)
@@ -256,7 +264,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
 
     public void ReportDashProgress(float movedDistance)
     {
-        dashDistanceMoved = Mathf.Max(0f, movedDistance);
+        wake?.Emit(owner, Mathf.Max(0f, movedDistance), lockedFacing, skillElapsed);
     }
 
     public void NotifyTackleGatherHit(Vector3 worldPos)
@@ -435,6 +443,8 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         if (phase != Phase.ExplosionTail)
             transform.position = owner.transform.position;
 
+        wake?.Update(skillElapsed);
+        UpdateTackleSound(paused || Time.timeScale <= 0f);
         EvaluateVisuals(dt);
 
         if (phase == Phase.Recover && phaseElapsed >= phaseDuration)
@@ -487,9 +497,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         bool orbVisible = false;
         float orbStage = 2f, orbAlpha = 0f, orbProgress = 0.5f, orbRadius = 0.48f, orbScale = 1.0f;
 
-        bool windVisible = false;
-        float windAlpha = 0f, windGrow = 0f;
-
         bool upperVisible = false;
         float upperHead = 148f, upperTail = 148f, upperAlpha = 0f;
 
@@ -506,7 +513,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
                 hLocalPos = new Vector3(Mathf.Cos(rad) * 0.12f, Mathf.Sin(rad) * 0.12f, 0f);
                 hAng = Gear2Angle; hScale = Gear2Scale;
                 orbVisible = true; orbStage = 2f; orbAlpha = 1f; orbProgress = 0.72f; orbRadius = 0.48f; orbScale = 1.0f;
-                windVisible = true; windAlpha = Mathf.Clamp01(u * 1.4f) * 0.75f; windGrow = 0.15f;
                 break;
             }
             case Phase.Tackle:
@@ -530,9 +536,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
                 orbRadius = Mathf.Lerp(0.50f, 0.62f, u);
                 orbScale = Mathf.Lerp(1.05f, 1.24f, u);
 
-                windVisible = true;
-                windAlpha = EaseOut(Mathf.Clamp01(phaseElapsed / 0.03f), 2f);
-                windGrow = u;
                 break;
             }
             case Phase.TackleBrake:
@@ -559,12 +562,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
                 orbRadius = Mathf.Lerp(0.62f, 0.52f, Mathf.Sin(u * Mathf.PI));
                 orbScale = Mathf.Lerp(1.24f, 1.38f, coil);
 
-                if (u < 0.55f)
-                {
-                    windVisible = true;
-                    windAlpha = Mathf.Clamp01(1f - u / 0.55f);
-                    windGrow = 1f;
-                }
                 break;
             }
             case Phase.Uppercut:
@@ -592,12 +589,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
                 orbRadius = Mathf.Lerp(0.64f, 0.78f, u);
                 orbScale = Mathf.Lerp(1.26f, 1.52f, u);
 
-                if (u < 0.25f)
-                {
-                    windVisible = true;
-                    windAlpha = Mathf.Clamp01(1f - u * 4.2f);
-                    windGrow = 1f;
-                }
 
                 upperVisible = true;
                 upperHead = hAng;
@@ -779,41 +770,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
             }
         }
 
-        // ★ 플레이어 코어 중심 차지 크래시 대형 바람 원뿔 (지상에서는 플랫폼 아래만 클리핑, 공중에서는 상하 대칭!)
-        if (windProwRenderer != null)
-        {
-            windProwRenderer.enabled = windVisible && windAlpha > 0.01f;
-            if (windProwRenderer.enabled)
-            {
-                Vector3 coreWorld = ownerPos; // Player root == Player Core (CapsuleCollider2D center!)
-                windProwRenderer.transform.position = coreWorld;
-                windProwRenderer.transform.rotation = Quaternion.identity;
-                windProwRenderer.transform.localScale = new Vector3(f * (9.2f / 6.2f), 6.4f / 6.2f, 1f);
-
-                float floorLocalY = -20f;
-                float floorProx = 0f;
-                if (owner != null && owner.Motor != null)
-                {
-                    RaycastHit2D hit = owner.Motor.RaycastFloorBelow(coreWorld, 0.25f, 3.6f);
-                    if (hit.collider != null)
-                    {
-                        floorLocalY = hit.point.y - coreWorld.y;
-                        float halfH = Mathf.Lerp(1.62f, 2.08f, windGrow);
-                        float dyFloor = coreWorld.y - hit.point.y;
-                        floorProx = Mathf.Clamp01(1f - (dyFloor - halfH * 0.82f) / 0.72f);
-                    }
-                }
-
-                windProwRenderer.GetPropertyBlock(block);
-                block.SetFloat(WindAlphaId, windAlpha);
-                block.SetFloat(WindGrowId, windGrow);
-                block.SetFloat(WindFlowClockId, dashDistanceMoved * 0.56f + skillElapsed * 2.6f);
-                block.SetFloat(WindFloorLocalYId, floorLocalY);
-                block.SetFloat(WindFloorProxId, floorProx);
-                windProwRenderer.SetPropertyBlock(block);
-            }
-        }
-
         // 2.5D 상향 쳐올리기 & 하강 내려찍기 궤적 리본 (Player/HammerOrbitArc)
         UpdateArcRenderer(upperArcRenderer, upperVisible, ownerPos + new Vector3(f * 0.42f, 0f, 0f), f, upperHead, upperTail, upperAlpha, false);
         UpdateArcRenderer(slamArcRenderer, slamVisible, ownerPos, f, slamHead, slamTail, slamAlpha, true);
@@ -869,6 +825,33 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     // =========================================================================
     // 사운드 제어 (상향 쳐올리기 → 정점 → 하강 구간 듀얼 보이스 무중단 기어 차지 상승 + 착탄 폭발 동시 0.05s 소멸)
     // =========================================================================
+    private void UpdateTackleSound(bool paused)
+    {
+        if (tackleHandle == null || !tackleHandle.IsValid) return;
+        AudioSource source = tackleHandle.GetSource();
+        if (paused != tacklePaused)
+        {
+            if (paused) source.Pause();
+            else source.UnPause();
+            tacklePaused = paused;
+        }
+        if (paused) return;
+        source.pitch = tackleSound.pitch * Mathf.Clamp(Time.timeScale, .01f, 3f);
+        if (phase == Phase.Tackle) return;
+
+        // 벽에 닿으면 남은 돌진음을 제동음 아래로 짧게 감쇠한다.
+        const float tail = .055f;
+        if (phase != Phase.TackleBrake || phaseElapsed >= tail) StopTackleSound();
+        else source.volume = Mathf.SmoothStep(tackleVolume, 0f, phaseElapsed / tail);
+    }
+
+    private void StopTackleSound()
+    {
+        tackleHandle?.Stop();
+        tackleHandle = null;
+        tacklePaused = false;
+    }
+
     private void StartRisingChargeLoop(float expectedSpan)
     {
         StopChargeLoopOnly();
@@ -1018,6 +1001,8 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
             for (int i = 0; i < ghostRenderers.Length; i++)
                 if (ghostRenderers[i] != null) ghostRenderers[i].enabled = false;
         if (chargeOrbRenderer != null) chargeOrbRenderer.enabled = false;
+        wake?.Clear();
+        StopTackleSound();
         if (windProwRenderer != null) windProwRenderer.enabled = false;
         if (upperArcRenderer != null) upperArcRenderer.enabled = false;
         if (slamArcRenderer != null) slamArcRenderer.enabled = false;

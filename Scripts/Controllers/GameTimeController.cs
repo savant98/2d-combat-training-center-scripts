@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class GameTimeController : MonoBehaviour
@@ -14,6 +15,7 @@ public class GameTimeController : MonoBehaviour
     private Coroutine hitStopCoroutine;
     private float hitStopScale = 1f;
     private bool hitStopActive;
+    private readonly Dictionary<Object, float> slowMotion = new();
 
     public bool IsPaused => pauseCount > 0;
     public bool IsHitStopActive => hitStopActive;
@@ -42,6 +44,21 @@ public class GameTimeController : MonoBehaviour
     {
         pauseCount = 0;
         RefreshTimeScale();
+    }
+
+    /// <summary>연출이 직접 수명을 관리하는 감속. 일시정지와 히트스톱이 끝나도 요청은 유지한다.</summary>
+    internal void SetSlowMotion(Object owner, float scale)
+    {
+        if (owner == null) return;
+        slowMotion[owner] = Mathf.Clamp(scale, 0.01f, 1f);
+        RefreshTimeScale();
+    }
+
+    /// <summary>해당 연출의 감속만 해제한다. 사망 전환 등 외부에서 정지한 시간은 재개하지 않는다.</summary>
+    internal void EndSlowMotion(Object owner)
+    {
+        if (slowMotion.Remove(owner) && (Time.timeScale > 0f || IsPaused))
+            RefreshTimeScale();
     }
 
     public void PlayHitStop(float scale, float duration)
@@ -82,13 +99,10 @@ public class GameTimeController : MonoBehaviour
             return;
         }
 
-        if (hitStopActive)
-        {
-            ApplyTimeScale(hitStopScale);
-            return;
-        }
-
-        ApplyTimeScale(defaultTimeScale);
+        float scale = hitStopActive ? hitStopScale : defaultTimeScale;
+        foreach (float requested in slowMotion.Values)
+            scale = Mathf.Min(scale, requested);
+        ApplyTimeScale(scale);
     }
 
     private void ApplyTimeScale(float scale)

@@ -237,7 +237,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     public bool IsGearQuickCharged => false;
     /// <summary>현재 기어 스킬(직접 발동 또는 저장 스킬 발동)을 실행 중인지(공통 노란 기어 오오라 표시용).</summary>
     public bool IsPerformingGearSkill => IsActive && !isStoringSkill && (isGearSkillExecution || executionSetIndex >= 0);
-    /// <summary>4단계 특수 메커니즘 발동 알림(실제 발동 기술 미정, 확장 훅).</summary>
+    /// <summary>4단계 특수 메커니즘 또는 완전 차지 기술이 발동했을 때 알린다.</summary>
     public event System.Action<int> GearStage4Activated;
     /// <summary>현재 스킬 게이지.</summary>
     public float SkillGaugeValue => skillGauge;
@@ -489,7 +489,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             {
                 normalWeaponBuffer.Reset();
                 suppressHeldPrimaryUntilRelease = true;
-                // 신규 규칙: 2단계(2→3 차지 중)·3단계(3→4 차지 중)만 저장 가능. 1단계는 저장 불가, 4단계는 미정.
+                // 2·3단계만 저장 가능하다. 완전 차지는 직접 발동한다.
                 if (gearStage == 2 || gearStage == 3)
                     TryStoreGearSkill();
                 else
@@ -1573,6 +1573,13 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         UpdateGearPresentation(stageReached);
     }
 
+    private WeaponBaseSO ResolveGearRelease(int stage)
+    {
+        var set = weaponData.weaponSets[currentSetIndex];
+        if (stage != MaxGearStage) return set.GetGearWeapon(stage);
+        return set.gearStage3 is IFullChargeGearSkill ? set.gearStage3 : null;
+    }
+
     private void TryReleaseGearSkill()
     {
         if (gearState != GearState.Charging || gearStage <= 0)
@@ -1582,8 +1589,10 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         }
 
         int fireStage = gearStage;
-        // 4단계: 특수 메커니즘만 존재(실제 발동 기술 미정) - 노란 기어 오오라 점화 및 확장 이벤트 발행
-        if (fireStage >= MaxGearStage)
+        var gearWeapon = ResolveGearRelease(fireStage);
+        bool fullCharge = fireStage == MaxGearStage;
+        // 전용 동작이 없는 무기는 종전의 오라와 알림만 유지한다.
+        if (fullCharge && gearWeapon == null)
         {
             CancelGear(PlayerGearVisual.EndReason.Fired);
             gearVisual?.TriggerGearAuraPulse(0.6f);
@@ -1591,11 +1600,10 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             return;
         }
 
-        WeaponBaseSO gearWeapon = weaponData
-            .weaponSets[currentSetIndex]
-            .GetGearWeapon(fireStage);
-
-        if (RejectAttack(GetAttackBlock(gearWeapon)))
+        var block = GetAttackBlock(gearWeapon);
+        if (fullCharge && block == RejectionReason.None && skillGauge < maxSkillGauge)
+            block = RejectionReason.Gauge;
+        if (RejectAttack(block))
         {
             CancelGear(PlayerGearVisual.EndReason.Disengaged);
             return;
@@ -1605,7 +1613,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         meleeComboIndex = 0;
         lastMeleeAttackTime = Time.time;
 
-        skillGauge -= selectedWeapon.skillGauge;
+        skillGauge -= fullCharge ? maxSkillGauge : selectedWeapon.skillGauge;
         MarkWeaponUsed(gearWeapon);
         PublishSkillGauge();
 
@@ -1615,7 +1623,10 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             ? PlayerGearVisual.EndReason.Silent : PlayerGearVisual.EndReason.Fired);
         isGearSkillExecution = true;
         gearVisual?.SetGearSkillAura(true);
+        if (fullCharge)
+            ((IFullChargeGearSkill)gearWeapon).PrepareFullCharge(controller);
         StartWindup();
+        if (fullCharge) GearStage4Activated?.Invoke(fireStage);
     }
 
     /// <summary>점프·대쉬·상호작용으로 기어 차징을 발동 없이 즉시 캔슬한다.</summary>
@@ -1764,9 +1775,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         int displayStage = gearStage;
 
-        WeaponBaseSO gearWeapon = displayStage >= 1 && displayStage <= 3
-            ? weaponData.weaponSets[currentSetIndex].GetGearWeapon(displayStage)
-            : null;
+        WeaponBaseSO gearWeapon = ResolveGearRelease(displayStage);
 
         if (gearWeapon == null)
         {
@@ -1775,7 +1784,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         }
 
 
-        bool gaugeReady = skillGauge >= gearWeapon.skillGauge;
+        bool gaugeReady = skillGauge >= (displayStage == MaxGearStage ? maxSkillGauge : gearWeapon.skillGauge);
         bool cooldownReady = IsWeaponCooldownReady(gearWeapon);
         bool ready = gaugeReady && cooldownReady;
 
@@ -1835,6 +1844,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     {
         rifleShotQueued = false;
         SwordFinisherCinematic.End(controller);
+        if (selectedWeapon is IFullChargeGearSkill fullCharge)
+            fullCharge.InterruptFullCharge(controller);
         FinishModelReturn();
         storedSkillBuffer.Reset();
         gearStage1Buffer.Reset();
