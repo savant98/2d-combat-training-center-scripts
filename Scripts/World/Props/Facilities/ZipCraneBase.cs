@@ -1,5 +1,4 @@
 using System;
-using DG.Tweening;
 using UnityEngine;
 
 /// <summary>
@@ -124,19 +123,11 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     protected Vector2 travelVelocity;
     protected float activeRadius = 8f;
     private bool focused;
-    private PlayerController incoming;
-    private float incomingTime;
-    private Vector2 zipStartBody;
-    private Vector2 lastIncomingBody;
     private Quaternion[] clawHome = Array.Empty<Quaternion>();
     private Vector3[] cageHome = Array.Empty<Vector3>();
-    private FacilityLights cageLamp, beaconLamp, powerLamp, wireLamp, aimLamp, bracketLamp, towBandLamp, towCoreLamp, towHeadLamp, flashLamp;
-    private Mesh wireBuilt, aimBuilt, towBandBuilt, towCoreBuilt, towHeadBuilt;
-    private string wireMeshName, aimMeshName, towBandName, towCoreName, towHeadName;   // Mesh 이름은 처음 그릴 때 한 번만 만든다(매 프레임 문자열 할당 방지, fix4zip)
-    private bool wireShown, aimShown, towShown;
-    private float aimOffset;
-    private float flashTime = -1f;
-    private float towFade = -1f;                 // 도착 뒤 꼬리가 머리를 따라잡는 시간(−1 = 진행 중 아님)
+    private FacilityLights cageLamp, beaconLamp, powerLamp;
+    // 2026-12-16: 붙기 표시(직선·괄호·키 안내·와이어·견인 띠·섬광·속도선)는 점프대와 같이 쓰는 ZipAnchorFx가 그린다(필드는 위 직렬화 값 그대로).
+    private ZipAnchorFx fx;
     private float kickTime = -1f, kickSign = 1f, kickScale = 1f;
     private static float lastGrabShake = -999f;
     private JumpAbility jumpSource;
@@ -165,26 +156,26 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     /// <summary>비컨 밝기(검사용).</summary>
     public float BeaconLevel { get; private set; }
     /// <summary>와이어가 보이는지(검사용).</summary>
-    public bool WireShown => wireShown;
+    public bool WireShown => fx != null && fx.WireShown;
     /// <summary>와이어 가닥 간격·밝기(검사용 — 장력 표현).</summary>
-    public float WireSpacingNow { get; private set; }
-    public float WireLevel { get; private set; }
+    public float WireSpacingNow => fx != null ? fx.WireSpacingNow : 0f;
+    public float WireLevel => fx != null ? fx.WireLevel : 0f;
     /// <summary>5차: 직선이 보이는지·밝기·시작/끝(월드, 검사용).</summary>
-    public bool AimShown => aimShown;
-    public float AimLevel { get; private set; }
-    public Vector2 AimStart { get; private set; }
-    public Vector2 AimEnd { get; private set; }
+    public bool AimShown => fx != null && fx.AimShown;
+    public float AimLevel => fx != null ? fx.AimLevel : 0f;
+    public Vector2 AimStart => fx != null ? fx.AimStart : Vector2.zero;
+    public Vector2 AimEnd => fx != null ? fx.AimEnd : Vector2.zero;
     /// <summary>5차: 표적 괄호 밝기·중심(월드, 검사용). 6차 T4: 중심 = 표시 기준점 G.</summary>
-    public float BracketLevel { get; private set; }
+    public float BracketLevel => fx != null ? fx.BracketLevel : 0f;
     public Vector2 BracketCenter => aimBrackets != null ? (Vector2)aimBrackets.position : Vector2.zero;
     /// <summary>6차 T4: 표적 괄호 상자 반폭·반높이(종류별 — 고정 ±1.2 × ±1.2(7차 V11 — 커진 고리), 경로·도크 ±1.25 × ±0.6).</summary>
     public Vector2 BracketHalfSize => AimFrameHalf;
     /// <summary>6차 T4: 이 크레인 자신의 표시 기준점 G(월드 — 잡는 부분, 검사용).</summary>
     public Vector2 AimPointNow => AimPoint;
     /// <summary>5차: 견인 띠가 보이는지·섬광 횟수·속도선 수(검사용).</summary>
-    public bool TowShown => towShown;
-    public int LaunchFlashes { get; private set; }
-    public int StreakEmits { get; private set; }
+    public bool TowShown => fx != null && fx.TowShown;
+    public int LaunchFlashes => fx != null ? fx.LaunchFlashes : 0;
+    public int StreakEmits => fx != null ? fx.StreakEmits : 0;
     /// <summary>5차: 도착 흔들림 임펄스 횟수·마지막 요청 세기(검사용).</summary>
     public int GrabImpulses { get; private set; }
     public float LastGrabImpulse { get; private set; }
@@ -215,7 +206,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     /// <summary>쓸 수 있는 시점인지(살아 있음·켜짐·전원·사용 시점 허락 — 단계와 무관). 경로 크레인의 도크 호출 지점이 쓴다.</summary>
     protected bool ReadyToServe => isLive && isActiveAndEnabled && Usable && FacilityAccess.Allows(use);
     /// <summary>6차 T5: Player가 이 크레인으로 붙어 오는 중인지(BeginZipIn ~ EndZipIn — 그동안 크레인을 다른 도크로 옮기지 않는다).</summary>
-    protected bool ZipIncoming => incoming != null;
+    protected bool ZipIncoming => fx != null && fx.Incoming != null;
 
     public void SetZipFocus(bool on)
     {
@@ -229,9 +220,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     {
         bool on = AnyFocus;
         if (highlight != null) highlight.SetFocus(on);
-        if (zipPrompt == null) return;
-        zipPrompt.DOKill();
-        zipPrompt.DOFade(on ? 1f : 0f, on ? .2f : .15f);
+        fx?.SetPrompt(on);
     }
 
     /// <summary>이 크레인(또는 그 도크 호출 지점)이 선택돼 있는지.</summary>
@@ -239,36 +228,19 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
 
     public void BeginZipIn(PlayerController player)
     {
-        incoming = player;
-        incomingTime = 0f;
-        towFade = -1f;
-        if (player == null) return;
-        zipStartBody = lastIncomingBody = ShownBodyCenter(player);
+        Cache();
         // 출발 연출: 몸 중심의 십자 섬광(크레인 쪽으로 향함)·청록 불꽃·출발음.
-        Vector2 toward = ZipHookPoint - zipStartBody;
-        if (launchFlash != null)
-        {
-            launchFlash.position = new Vector3(zipStartBody.x, zipStartBody.y, launchFlash.position.z);
-            launchFlash.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(toward.y, toward.x) * Mathf.Rad2Deg);
-        }
-        flashTime = 0f;
-        LaunchFlashes++;
-        if (zipFlare != null)
-        {
-            zipFlare.transform.position = new Vector3(zipStartBody.x, zipStartBody.y, zipFlare.transform.position.z);
-            FacilityFeedback.Burst(zipFlare, 6);
-        }
-        FacilityFeedback.Play(zipLaunchSound, zipStartBody);
+        fx.BeginZipIn(player, ZipHookPoint, zipLaunchSound);
     }
 
     public void EndZipIn(bool arrived)
     {
-        var player = incoming;
-        incoming = null;
-        HideWire();
-        if (!arrived) { HideTow(); return; }
-        // 견인 띠: 꼬리가 0.12초에 머리를 따라잡으며 사라진다.
-        towFade = towShown ? 0f : -1f;
+        Cache();
+        var player = fx.Incoming;
+        Vector2 start = fx.ZipStartBody;
+        // 와이어를 거두고, 도착했으면 견인 띠 꼬리가 0.12초에 머리를 따라잡으며 사라진다.
+        fx.EndZipIn(arrived);
+        if (!arrived) return;
         Vector2 at = ZipHookPoint;
         FacilityFeedback.Play(grabFeedback, at);
         FacilityFeedback.Play(grabLockSound, at);
@@ -279,7 +251,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         lastGrabShake = Time.time;
         if (DungeonObjectiveShake.Impulse(strength, 0f, at)) { GrabImpulses++; LastGrabImpulse = strength; }
         // 크레인 흔들림(회전만): 부호 = 붙기 진행 x 방향.
-        float dx = ZipFeet.x - (player != null ? zipStartBody.x : ZipFeet.x);
+        float dx = ZipFeet.x - (player != null ? start.x : ZipFeet.x);
         TriggerKick(Mathf.Abs(dx) > .05f ? Mathf.Sign(dx) : 1f, 1f);
         OnGrabbed();
     }
@@ -353,19 +325,14 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         cageLamp = new FacilityLights(cageLights);
         beaconLamp = new FacilityLights(beaconLights);
         powerLamp = new FacilityLights(powerLights);
-        wireLamp = new FacilityLights(zipWireLights);
-        aimLamp = new FacilityLights(aimLineLights);
-        bracketLamp = new FacilityLights(aimBracketLights);
-        towBandLamp = new FacilityLights(towBandLights);
-        towCoreLamp = new FacilityLights(towCoreLights);
-        towHeadLamp = new FacilityLights(towHeadLights);
-        flashLamp = new FacilityLights(launchFlashLights);
-        highlight = GetComponent<FacilityHighlight>();
-        if (zipPrompt != null)
+        fx = new ZipAnchorFx(this, new ZipAnchorFx.Parts
         {
-            WorldInteractionBindingHint.Bind(zipPrompt);
-            zipPrompt.alpha = 0f;
-        }
+            AimLine = aimLine, Wire = zipWire, TowBand = towBand, TowCore = towCore, TowHead = towHead,
+            AimLights = aimLineLights, BracketLights = aimBracketLights, WireLights = zipWireLights,
+            TowBandLights = towBandLights, TowCoreLights = towCoreLights, TowHeadLights = towHeadLights, FlashLights = launchFlashLights,
+            Brackets = aimBrackets, Flash = launchFlash, Streaks = zipStreaks, Flare = zipFlare, Prompt = zipPrompt,
+        });
+        highlight = GetComponent<FacilityHighlight>();
         OnCache();
         ReadSettings(WaveDeviceSettings.None);
     }
@@ -379,7 +346,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         EndRide(true);
         FacilityZip.Unregister(this);
         SetZipFocus(false);
-        incoming = null;
+        fx?.ClearIncoming();
     }
 
     // 6차: 대여 중(isLive)에 꺼졌다가 다시 켜지면(방 보류 등 — 풀 반환은 OnPropReturning이 먼저 isLive를 끈다) OnDisable이 내린 붙기 목록에 다시 올린다.
@@ -398,11 +365,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     {
         EndRide(true);
         FacilityZip.Unregister(this);
-        FacilityMesh.Release(ref wireBuilt);
-        FacilityMesh.Release(ref aimBuilt);
-        FacilityMesh.Release(ref towBandBuilt);
-        FacilityMesh.Release(ref towCoreBuilt);
-        FacilityMesh.Release(ref towHeadBuilt);
+        fx?.Release();
     }
 
     public virtual void OnPropSpawned(DungeonProp prop)
@@ -418,17 +381,12 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         cageClose = clawClose = 0f;
         travelVelocity = Vector2.zero;
         Dismounts = DashDismounts = AutoDrops = 0;
-        GrabImpulses = LaunchFlashes = StreakEmits = ClunksPlayed = 0;
+        GrabImpulses = ClunksPlayed = 0;
         LastGrabImpulse = KickAngle = KickPeak = 0f;
-        kickTime = flashTime = towFade = -1f;
+        kickTime = -1f;
         kickScale = 1f;
         focused = false;
-        incoming = null;
-        if (zipPrompt != null) { zipPrompt.DOKill(); zipPrompt.alpha = 0f; }
-        HideWire();
-        HideAim();
-        HideTow();
-        flashLamp?.Set(0f);
+        fx.ResetState();
         OnSpawned();
         ApplyPose(0f);
         FacilityZip.Register(this);
@@ -443,21 +401,10 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         FacilityZip.Unregister(this);
         SetZipFocus(false);
         isLive = false;
-        incoming = null;
-        HideWire();
-        HideAim();
-        HideTow();
+        fx?.Restore();
         cageLamp?.Restore();
         beaconLamp?.Restore();
         powerLamp?.Restore();
-        wireLamp?.Restore();
-        aimLamp?.Restore();
-        bracketLamp?.Restore();
-        towBandLamp?.Restore();
-        towCoreLamp?.Restore();
-        towHeadLamp?.Restore();
-        flashLamp?.Restore();
-        FacilityFeedback.Emit(zipStreaks, false);
         OnReturning();
     }
 
@@ -568,7 +515,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         }
         phaseTime += dt;
         clock += dt;
-        if (incoming != null) incomingTime += dt;
+        fx.Tick(dt);   // 붙어 오는 시간·십자 섬광 0.08초(밝기만)
         power = Mathf.MoveTowards(power, Usable ? 1f : 0f, dt / .4f);
         bool holding = IsRiding;
         clawClose = Mathf.MoveTowards(clawClose, holding ? 1f : 0f, dt / .16f);
@@ -609,14 +556,6 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         beaconLamp?.Set(beacon);
         powerLamp?.Set(Mathf.Lerp(.12f, 1f, power));
         cageLamp?.Set(CageLevel());
-        // 십자 섬광 0.08초(밝기만).
-        if (flashTime >= 0f)
-        {
-            flashTime += dt;
-            float t = flashTime / .08f;
-            flashLamp?.Set(t < 1f ? 2.2f * (1f - t) : 0f);
-            if (t >= 1f) flashTime = -1f;
-        }
     }
 
     /// <summary>케이지 표시등 밝기(파생: 경로 크레인은 체결 때 0.2초 번쩍임).</summary>
@@ -627,10 +566,16 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         if (!isLive) return;
         float dt = Time.deltaTime;
         ApplyPose(dt);
-        DrawWire();
-        DrawTow(dt);
+        fx.style = new ZipAnchorFx.Style
+        {
+            WireWidth = wireWidth, WireSpacing = wireSpacing, WireTightSpacing = wireTightSpacing, WireExtendTime = wireExtendTime,
+            AimWidth = aimWidth, AimDash = aimDash, AimGap = aimGap, AimFlow = aimFlow, AimStartGap = aimStartGap,
+        };
+        fx.DrawWire(ZipHookPoint);
+        fx.DrawTow(dt);
         DrawAim(dt);
-        PlacePrompt();
+        // 키 안내를 크레인 쪽(파생이 정한 자리)으로 옮긴다(선택된 동안만. 선택이 풀려 사라지는 동안은 그 자리에 둔다).
+        if (AnyFocus) fx.PlacePrompt(PromptPoint);
     }
 
     /// <summary>머리·집게·케이지 자세(파생 시설이 머리·수레 자리를 먼저 놓는다).</summary>
@@ -672,12 +617,7 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
     }
 
     /// <summary>Player 몸 중심의 화면 보간 위치(표시용).</summary>
-    protected static Vector2 ShownBodyCenter(PlayerController player)
-    {
-        FixedMotionBody.GetPresentationPose(player.transform, out var shown, out _);
-        Rect body = FacilityAccess.BodyRect(player);
-        return (Vector2)shown + body.center - (Vector2)player.transform.position;
-    }
+    protected static Vector2 ShownBodyCenter(PlayerController player) => ZipAnchorFx.ShownBodyCenter(player);
 
     // ── 직선·표적 괄호(5차 S6 · 6차 T4) ─────────────────────────────
 
@@ -702,26 +642,18 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         center = AimPoint;
         half = AimFrameHalf;
         level = 0f;
-        if (!focused || incoming != null || IsRiding) return false;
+        if (!focused || ZipIncoming || IsRiding) return false;
         var runner = FacilityZip.Runner;
         level = runner != null && ReferenceEquals(runner.Locked, this) ? lockedLevel : focusLevel;
         return true;
     }
 
-    // 여백을 줄인 뒤에도 남길 직선 최소 길이(칸). 괄호 상자 밖 길이가 이보다 짧으면 표적 괄호만 보인다.
-    private const float MinAimLength = .35f;
-
     /// <summary>
     /// 6차 T4: G에서 dir 반대쪽(몸 쪽)으로 가다 반크기 half 상자 가장자리를 만나는 거리 t = min(hx/|dx|, hy/|dy|). 몸 중심 → G 선의 끝을 G − dir × t에 둔다.
     /// </summary>
-    public static float FrameEdge(Vector2 dir, Vector2 half)
-    {
-        float tx = Mathf.Abs(dir.x) > 1e-5f ? half.x / Mathf.Abs(dir.x) : float.MaxValue;
-        float ty = Mathf.Abs(dir.y) > 1e-5f ? half.y / Mathf.Abs(dir.y) : float.MaxValue;
-        float t = Mathf.Min(tx, ty);
-        return t < float.MaxValue ? t : 0f;
-    }
+    public static float FrameEdge(Vector2 dir, Vector2 half) => ZipAnchorFx.FrameEdge(dir, half);
 
+    // 직선(흐르는 점선)·표적 괄호 그리기는 ZipAnchorFx가 한다. 크레인은 무엇을 그릴지만 정한다.
     private void DrawAim(float dt)
     {
         var runner = FacilityZip.Runner;
@@ -729,200 +661,27 @@ public abstract class ZipCraneBase : MonoBehaviour, IDungeonPropPart, IDungeonPr
         bool shown = runner != null && runner.CandidatesShown && player != null;
         if (shown && TryAimTarget(out var center, out var half, out float level))
         {
-            Vector2 body = ShownBodyCenter(player);
-            Vector2 delta = center - body;
-            float distance = delta.magnitude;
-            Vector2 dir = distance > 1e-4f ? delta / distance : Vector2.right;
-            // 6차 T4: 직선 끝 = 표적 괄호 상자 가장자리. 상자 밖 길이(reach)가 짧으면 시작 여백부터 줄여 최소 길이 MinAimLength를 남긴다.
-            float edge = FrameEdge(dir, half);
-            float reach = distance - edge;
-            float startGap = Mathf.Clamp(reach - MinAimLength, 0f, aimStartGap);
-            Vector2 from = body + dir * startGap, to = center - dir * edge;
+            // 6차 T4: 직선 끝 = 표적 괄호 상자 가장자리. 확정 대기(누른 순간 고정) 동안은 실선·괄호 정지.
             bool locked = level >= lockedLevel - 1e-3f;
-            aimOffset += aimFlow * dt;
-            if (aimLine != null && reach - startGap >= MinAimLength - 1e-4f)
-            {
-                var space = aimLine.transform;
-                if (aimMeshName == null) aimMeshName = name + "_AimLine";
-                // 확정 대기(누른 순간 고정) 동안은 실선 — 틈을 0으로.
-                aimLine.sharedMesh = aimBuilt = FacilityMesh.DashedSegment(aimBuilt, space.InverseTransformPoint(from), space.InverseTransformPoint(to),
-                    aimWidth, aimDash, locked ? 0f : aimGap, aimOffset, Color.white, aimMeshName);
-                aimShown = true;
-                AimLevel = level;
-                AimStart = from;
-                AimEnd = to;
-                aimLamp?.Set(level);
-            }
-            else HideAimLine();
-            PlaceBrackets(center, level, locked || !BracketSpins ? 0f : bracketSpin * dt);
+            fx.DrawAim(dt, ShownBodyCenter(player), center, half, level, locked, BracketSpins ? bracketSpin * dt : 0f);
             return;
         }
-        HideAimLine();
+        fx.HideAimLine();
         // 반경 안이지만 선택되지 않은 크레인: 흐린 표적 괄호만(회전 없음). 반경은 매달림 몸 중심 기준, 괄호 자리는 G(6차 T4).
-        if (shown && !AnyFocus && ZipAvailable && incoming == null && !IsRiding)
+        if (shown && !AnyFocus && ZipAvailable && !ZipIncoming && !IsRiding)
         {
             Vector2 own = ZipFeet + Vector2.up * BodyHalfHeight;
             if (Vector2.Distance(FacilityAccess.BodyRect(player).center, own) <= activeRadius)
             {
-                PlaceBrackets(AimPoint, candidateLevel, 0f);
+                fx.ShowCandidate(AimPoint, candidateLevel);
                 return;
             }
         }
-        HideBrackets();
-    }
-
-    private void PlaceBrackets(Vector2 center, float level, float spin)
-    {
-        BracketLevel = level;
-        bracketLamp?.Set(level);
-        if (aimBrackets == null) return;
-        aimBrackets.position = new Vector3(center.x, center.y, aimBrackets.position.z);
-        if (spin != 0f) aimBrackets.localRotation *= Quaternion.Euler(0f, 0f, spin);
-    }
-
-    private void HideAimLine()
-    {
-        if (!aimShown) return;
-        aimShown = false;
-        AimLevel = 0f;
-        aimLamp?.Set(0f);
-        if (aimBuilt != null) aimBuilt.Clear();
-    }
-
-    private void HideBrackets()
-    {
-        if (BracketLevel <= 0f) return;
-        BracketLevel = 0f;
-        bracketLamp?.Set(0f);
-    }
-
-    private void HideAim()
-    {
-        HideAimLine();
-        BracketLevel = .01f;
-        HideBrackets();
-    }
-
-    // 키 안내를 크레인 쪽(파생이 정한 자리)으로 옮긴다(표시 전용 — 선택된 동안만. 선택이 풀려 사라지는 동안은 그 자리에 둔다).
-    private void PlacePrompt()
-    {
-        if (zipPrompt == null || !AnyFocus) return;
-        Vector2 at = PromptPoint;
-        var t = zipPrompt.transform;
-        t.position = new Vector3(at.x, at.y, t.position.z);
+        fx.HideBrackets();
     }
 
     /// <summary>키 안내 자리(월드). 기본 = 매달린 발 + 0.1(6차: 경로 크레인은 머리 바로 아래·선택된 도크의 같은 자리, 고정 크레인은 고리 안).</summary>
     protected virtual Vector2 PromptPoint => ZipFeet + Vector2.up * .1f;
-
-    // ── 와이어·견인 띠(5차 S5) ─────────────────────────────
-
-    private void DrawWire()
-    {
-        if (zipWire == null) return;
-        if (incoming == null) { HideWire(); return; }
-        var space = zipWire.transform;
-        Vector2 from = ZipHookPoint;
-        Vector2 to = ShownBodyCenter(incoming);
-        float extend = Mathf.Clamp01(incomingTime / wireExtendTime);
-        Vector2 end = Vector2.Lerp(from, to, extend);
-        // 장력: 다 뻗은 뒤 0.12초 동안 가닥이 모이며 밝아진다.
-        float tension = Mathf.Clamp01((incomingTime - wireExtendTime) / .12f);
-        WireSpacingNow = Mathf.Lerp(wireSpacing, wireTightSpacing, tension);
-        WireLevel = Mathf.Lerp(1.2f, 2f, tension);
-        if (wireMeshName == null) wireMeshName = name + "_ZipWire";
-        zipWire.sharedMesh = wireBuilt = FacilityMesh.Strands(wireBuilt, space.InverseTransformPoint(from), space.InverseTransformPoint(end), wireWidth, WireSpacingNow, 2, Color.white, wireMeshName);
-        wireShown = true;
-        wireLamp?.Set(WireLevel);
-        EmitStreaks(to, from);
-    }
-
-    private void HideWire()
-    {
-        if (!wireShown) return;
-        wireShown = false;
-        wireLamp?.Set(0f);
-        if (wireBuilt != null) wireBuilt.Clear();
-    }
-
-    // 크레인 쪽으로 모이는 속도선: 몸 둘레·뒤쪽에서 크레인 방향 속도로 프레임마다 2개(월드 공간, Stretch 입자). 할당 없음(EmitParams는 구조체).
-    private void EmitStreaks(Vector2 body, Vector2 crane)
-    {
-        if (zipStreaks == null) return;
-        Vector2 delta = crane - body;
-        float distance = delta.magnitude;
-        if (distance < .3f) return;
-        Vector2 dir = delta / distance, side = new Vector2(-dir.y, dir.x);
-        var emit = new ParticleSystem.EmitParams();
-        for (int i = 0; i < 2; i++)
-        {
-            Vector2 at = body + side * UnityEngine.Random.Range(-.75f, .75f) - dir * UnityEngine.Random.Range(.2f, .9f);
-            emit.position = new Vector3(at.x, at.y, zipStreaks.transform.position.z);
-            emit.velocity = (Vector3)(dir * UnityEngine.Random.Range(16f, 24f));
-            emit.applyShapeToPosition = false;
-            zipStreaks.Emit(emit, 1);
-            StreakEmits++;
-        }
-    }
-
-    // 견인 띠: 출발점(꼬리) → 지금 몸 중심(머리). 파랑 넓은 꼬리 → 청록 가운데 → 흰 머리. 도착 뒤에는 꼬리가 0.12초에 머리를 따라잡는다.
-    private void DrawTow(float dt)
-    {
-        if (towBand == null && towCore == null && towHead == null) return;
-        Vector2 headAt, tailAt;
-        if (incoming != null)
-        {
-            headAt = lastIncomingBody = ShownBodyCenter(incoming);
-            tailAt = zipStartBody;
-        }
-        else if (towFade >= 0f)
-        {
-            towFade += dt;
-            float t = Mathf.Clamp01(towFade / .12f);
-            headAt = lastIncomingBody;
-            tailAt = Vector2.Lerp(zipStartBody, headAt, t * t * (3f - 2f * t));
-            if (t >= 1f) { towFade = -1f; HideTow(); return; }
-        }
-        else { HideTow(); return; }
-        Vector2 along = headAt - tailAt;
-        float length = along.magnitude;
-        if (length < .05f) { HideTow(); return; }
-        Vector2 dir = along / length;
-        Vector2 coreFrom = Vector2.Lerp(tailAt, headAt, .35f);
-        if (towBandName == null) { towBandName = name + "_TowBand"; towCoreName = name + "_TowCore"; towHeadName = name + "_TowHead"; }
-        if (towBand != null)
-        {
-            var s = towBand.transform;
-            towBand.sharedMesh = towBandBuilt = FacilityMesh.Taper(towBandBuilt, s.InverseTransformPoint(tailAt), s.InverseTransformPoint(headAt), .04f, .3f, Color.white, towBandName);
-        }
-        if (towCore != null)
-        {
-            var s = towCore.transform;
-            towCore.sharedMesh = towCoreBuilt = FacilityMesh.Taper(towCoreBuilt, s.InverseTransformPoint(coreFrom), s.InverseTransformPoint(headAt), .02f, .14f, Color.white, towCoreName);
-        }
-        if (towHead != null)
-        {
-            var s = towHead.transform;
-            towHead.sharedMesh = towHeadBuilt = FacilityMesh.Taper(towHeadBuilt, s.InverseTransformPoint(headAt - dir * Mathf.Min(.45f, length)), s.InverseTransformPoint(headAt + dir * .06f), .02f, .18f, Color.white, towHeadName);
-        }
-        towShown = true;
-        float fade = towFade >= 0f ? 1f - Mathf.Clamp01(towFade / .12f) : 1f;
-        towBandLamp?.Set(.9f * fade);
-        towCoreLamp?.Set(1.4f * fade);
-        towHeadLamp?.Set(2f * fade);
-    }
-
-    private void HideTow()
-    {
-        if (!towShown) return;
-        towShown = false;
-        towBandLamp?.Set(0f);
-        towCoreLamp?.Set(0f);
-        towHeadLamp?.Set(0f);
-        if (towBandBuilt != null) towBandBuilt.Clear();
-        if (towCoreBuilt != null) towCoreBuilt.Clear();
-        if (towHeadBuilt != null) towHeadBuilt.Clear();
-    }
 
     // ── 배치별 설정 ─────────────────────────────
 
