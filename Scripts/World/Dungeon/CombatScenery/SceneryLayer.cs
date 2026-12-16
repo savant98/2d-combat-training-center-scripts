@@ -18,7 +18,14 @@ internal sealed class SceneryLayer : IDisposable
     public Matrix4x4 Local = Matrix4x4.identity;
     public float Opacity = 1;
 
-    public SceneryLayer() => mesh.MarkDynamic();
+    readonly Vector2 solidPixel;
+
+    public SceneryLayer(Vector2? solidPixel = null)
+    {
+        // 단색 선을 그릴 때 각 부품 이미지의 흰 칸을 쓴다. 기본값은 전투훈련의 Mechanisms다.
+        this.solidPixel = solidPixel ?? new Vector2(16,2424);
+        mesh.MarkDynamic();
+    }
 
     public void Begin(float w, float h, int density, bool repeat, Material material)
     {
@@ -100,7 +107,7 @@ internal sealed class SceneryLayer : IDisposable
     }
 
     public void Fill(float x,float y,float w,float h,Color c)
-        => Quad(x,y,w,h,new Rect(16*partUnit.x,2424*partUnit.y,0,0),c,1);
+        => Quad(x,y,w,h,new Rect(solidPixel*partUnit,Vector2.zero),c,1);
 
     public void Glow(float x,float y,float w,float h,Color c)
         => Quad(x-w,y-h,w*2,h*2,new Rect(40*partUnit.x,2346*partUnit.y,168*partUnit.x,168*partUnit.y),c,2);
