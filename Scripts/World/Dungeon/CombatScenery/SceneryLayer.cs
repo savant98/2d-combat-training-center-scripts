@@ -61,6 +61,12 @@ internal sealed class SceneryLayer : IDisposable
         commands.ClearRenderTarget(false,true,repeating ? Color.clear : new Color(.039f,.055f,.086f,1));
         commands.DrawMesh(mesh,Matrix4x4.identity,material,0,1);
         material.SetTexture(tex,Target);
+        if (radius <= 0f)
+        {
+            // 시차형 방에서 쓰던 재질을 재사용해도 이웃 텍셀의 가중치가 남지 않게 한다.
+            material.SetVector(filter,new Vector4(0,0,1,0));
+            return;
+        }
         // 시안의 1536×864(60px/칸) 반경을 현재 층의 텍셀 단위로 바꾼다.
         float sigma = Mathf.Max(.1f,radius * Target.height / (60 * Size.y));
         float a = Mathf.Exp(-.5f/(sigma*sigma)), b = a*a*a*a;

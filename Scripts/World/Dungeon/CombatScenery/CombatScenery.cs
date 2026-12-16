@@ -11,7 +11,7 @@ public sealed class CombatScenery : MonoBehaviour
     internal const string Root = "Training/CombatScenery/";
     const float MotionB = 1f;
     internal const float GlowB = .66f;
-    const float WallC = 1.2f, DuctC = 1.75f, FarC = 6.4f;
+    const float FarC = 6.4f;
 
     // 원본 좌표계는 실내 왼쪽 위가 원점이며 한 칸이 한 단위다.
 #pragma warning disable CS0649
@@ -155,7 +155,8 @@ public sealed class CombatScenery : MonoBehaviour
             front ??= new SceneryLayer();
             front.Begin(size.x, size.y, 48, false, paint);
             wall.Draw(front, eye, interior.size, clock);
-            front.Submit(commands, paint, "_Near", "_NearFilter", layout.kit == "Duct" ? DuctC : WallC);
+            // 벽과 그 위의 패널·가동부는 한 깊이에 있으므로 함께 선명하게 둔다.
+            front.Submit(commands, paint, "_Near", "_NearFilter", 0f);
         }
         else
         {
