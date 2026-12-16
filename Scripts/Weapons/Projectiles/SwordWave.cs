@@ -343,16 +343,16 @@ public sealed class SwordWave : WorldEntityBase
     {
         if (motes == null || distance <= 0f) return;
         float spacing = moteSpacing / (empowered ? 1.5f : 1f);
-        Vector2 side = new Vector2(-direction.y, direction.x);
         for (; moteDue <= distance; moteDue += spacing)
         {
-            float theta = arcPhi * UnityEngine.Random.Range(-0.92f, 0.92f);
+            // 시안 A1 직선 코리더: ±arcH 범위 내부에서 100% 직선 평행하게 뒤로 흐르는 고속 파편
+            float theta = arcPhi * UnityEngine.Random.Range(-0.94f, 0.94f);
             float depth = UnityEngine.Random.Range(0f, Width(theta));
             var local = new Vector2(-arcR + (arcR - depth) * Mathf.Cos(theta), (arcR - depth) * Mathf.Sin(theta));
             var particle = new ParticleSystem.EmitParams
             {
                 position = World3(from + direction * moteDue + ToWorld(local)),
-                velocity = -direction * UnityEngine.Random.Range(2f, 6.5f) + side * UnityEngine.Random.Range(-1.6f, 1.6f),
+                velocity = -direction * UnityEngine.Random.Range(4.5f, 11.5f),
             };
             motes.Emit(particle, 1);
         }
