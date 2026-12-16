@@ -9,6 +9,10 @@ using UnityEngine;
 //   [DefaultExecutionOrder]로 CharacterController2D.FixedUpdate보다 먼저 실행된다.
 // - 벽: 넘어가기 전에 RaycastMotor2D.RaycastEnvironment로 진행 방향의 벽까지 거리를 잰다. 한 칸이 남지 않으면
 //   벽 쪽으로 기울었다 떨어져 돌아온 뒤 방향을 바꾼다. 예상하지 못한 벽에 막히면(OnWallHit) 그 자리에서 떨어져 돌아온다.
+// - 발판 끝: 넘어가기 전에 RaycastMotor2D.HasFloorAhead로 한 칸 넘어가 놓일 자리의 앞 끝 발밑에 바닥이 있는지 본다(TumblePatrolDataSO.turnAtLedges).
+//   바닥이 없으면 넘어가지 않고 돌아선다. 매번 플레이어 쪽으로 가는 순찰(Bulwark)은 플레이어가 발판 끝 너머에 있으면 반대쪽으로 한 칸 간 뒤
+//   다시 플레이어 쪽으로 돌아오므로, 플레이어가 계속 그 너머에 있으면 발판 끝에서 왔다 갔다 한다(2026-12-16 사용자).
+//   반대쪽도 막혔으면 돌아서지 않고 그 자리에서 기다린다(기다리는 동안에도 다른 패턴에 자리를 넘길 수 있다).
 // - 감지·전환: 플레이어 감지와 다음 패턴 선택은 AiPatternProfileSO의 규칙이 맡는다. 바닥에 놓여 쉬는 동안에만 자리를 넘기고,
 //   넘긴 패턴(점프)이 끝나면 순찰로 돌아와 플레이어 쪽으로 출발한다(방향 규칙은 Roller의 GroundPatrolAbility와 같다).
 // - 외형의 회전·들림은 EnemyTumbleVisual이 실제 이동 거리로 계산한다.
@@ -28,6 +32,8 @@ public class TumblePatrolAbility : AiAbility
     // 막혀서 기울 때 벽에 닿는 순간의 속도(곡선 끝 기울기). 1보다 크면 툭 부딪힌다.
     private const float BlockedTiltEndSlope = 1.2f;
     private const int GravitySubsteps = 4;
+    // 넘어가 놓일 자리의 앞 끝에서 안쪽으로 물린 바닥 확인 거리(칸). 발판 끝에 딱 맞게 놓이는 자리도 바닥으로 본다.
+    private const float LedgeProbeInset = 0.1f;
 
     [Tooltip("외형을 돌리고 들어 올리는 표시 컴포넌트입니다. 비워 두면 이동만 합니다.")]
     [SerializeField] private EnemyTumbleVisual tumbleVisual;
@@ -37,6 +43,8 @@ public class TumblePatrolAbility : AiAbility
     private int patrolDirection = 1;
     private bool wallHitSubscribed;
     private bool returningFromOtherPattern;
+    // 발판 끝에서 돌아서지 않고 기다리는 중(앞은 발판 끝이고 반대쪽도 막힘).
+    private bool waitingAtLedge;
 
     private Phase phase = Phase.Rest;
     private float phaseTime;
@@ -55,13 +63,15 @@ public class TumblePatrolAbility : AiAbility
     public int PatrolDirection => patrolDirection;
     public int StepsCompleted => stepsCompleted;
     public bool IsResting => phase == Phase.Rest;
+    public bool IsWaitingAtLedge => waitingAtLedge;
 
     /// <summary>새 면이 완전히 넘어간 단계와 목표 중심 X를 알린다. 실제 모터 이동은 이 알림 이후 적용된다.</summary>
     public event System.Action<float> OnFaceLanded;
 
     // 바닥에 놓여 쉬는 동안에만 다른 패턴으로 넘어간다. 넘어가는 도중에 멈춰 기울어진 채 점프하지 않는다.
+    // 발판 끝에서 기다리는 중이면 넘어간 횟수와 관계없이 넘긴다(움직일 수 없는 자리에서 공격까지 막히지 않게).
     public override bool CanYieldToPattern =>
-        State == AbilityState.Execute && phase == Phase.Rest && stepsCompleted >= patrolData.minStepsBeforeYield;
+        State == AbilityState.Execute && phase == Phase.Rest && (stepsCompleted >= patrolData.minStepsBeforeYield || waitingAtLedge);
 
     private void Awake()
     {
@@ -89,6 +99,7 @@ public class TumblePatrolAbility : AiAbility
         ResetStepState();
         restTime = patrolData.restDuration;
         stepsCompleted = 0;
+        waitingAtLedge = false;
         controller.Velocity.x = 0f;
 
         SetWallHitSubscription(true);
@@ -150,12 +161,24 @@ public class TumblePatrolAbility : AiAbility
     private bool TryBeginStep()
     {
         float size = patrolData.tumbleSize;
+        // 발판 끝에서 기다리던 플레이어 쪽 순찰은 플레이어가 반대쪽으로 가면 그쪽으로 출발한다(넘어가지 않아 면마다 방향을 다시 읽지 못한다).
+        if (waitingAtLedge && patrolData.facePlayerAfterEachStep)
+        {
+            int side = PlayerSide();
+            if (side != 0 && side != patrolDirection)
+            {
+                patrolDirection = side;
+                controller.FacingUpdate(patrolDirection);
+            }
+        }
+
         float gap = MeasureWallGap(patrolDirection, size);
-        // 벽 기울기·회귀를 우선하고, 이동 가능한 면에서만 Profile의 동종 회피를 적용한다.
-        if (gap >= size && patternDirector != null)
+        bool ledgeAhead = gap >= size && !HasStepFloor(patrolDirection, size);
+        // 벽 기울기·회귀·발판 끝을 우선하고, 이동 가능한 면에서만 Profile의 동종 회피를 적용한다.
+        if (gap >= size && !ledgeAhead && patternDirector != null)
         {
             int direction = patternDirector.ResolvePatrolDirection(this, patrolDirection);
-            if (direction != patrolDirection && MeasureWallGap(direction, size) >= size)
+            if (direction != patrolDirection && CanStep(direction, size))
             {
                 patrolDirection = direction;
                 controller.FacingUpdate(patrolDirection);
@@ -164,6 +187,16 @@ public class TumblePatrolAbility : AiAbility
         }
 
         ResetStepState();
+        if (ledgeAhead)
+        {
+            // 발판 끝: 넘어가면 떨어진다. 반대쪽으로 넘어갈 수 있으면 돌아서고(플레이어 쪽 순찰은 한 칸 뒤 다시 플레이어 쪽으로 온다), 반대쪽도 막혔으면 기다린다.
+            waitingAtLedge = !CanStep(-patrolDirection, size);
+            if (!waitingAtLedge)
+                TurnAround();
+            return false;
+        }
+        waitingAtLedge = false;
+
         stepStartX = transform.position.x;
         stepDirection = patrolDirection;
 
@@ -329,6 +362,28 @@ public class TumblePatrolAbility : AiAbility
     {
         float u2 = u * u;
         return u2 * (3f - 2f * u) + endSlope * u2 * (u - 1f);
+    }
+
+    // direction 쪽으로 한 번 넘어갈 수 있는지: 벽까지 한 칸이 남고 넘어가 놓일 자리에 바닥이 있다.
+    private bool CanStep(int direction, float size) => MeasureWallGap(direction, size) >= size && HasStepFloor(direction, size);
+
+    // 한 칸 넘어가 놓일 자리의 앞 끝 발밑(몸 앞 끝에서 한 칸 - LedgeProbeInset 앞)에 바닥이 있는지. 발판 끝 확인을 껐거나 모터가 없으면 true다.
+    private bool HasStepFloor(int direction, float size)
+    {
+        RaycastMotor2D motor = controller.Motor;
+        if (!patrolData.turnAtLedges || motor == null)
+            return true;
+        return motor.HasFloorAhead(direction, Mathf.Max(0f, size - LedgeProbeInset), patrolData.ledgeCheckDepth);
+    }
+
+    // 플레이어(적이 노리는 대상)가 있는 쪽(+1 오른쪽, -1 왼쪽). 없거나 바로 위·아래면 0이다.
+    private int PlayerSide()
+    {
+        var aim = EnemyTargeting.TargetOf(controller);
+        if (aim == null)
+            return 0;
+        float deltaX = aim.position.x - transform.position.x;
+        return Mathf.Abs(deltaX) > 0.01f ? (deltaX > 0f ? 1 : -1) : 0;
     }
 
     // 충돌 상자(루트 중심, 한 변 size) 앞면에서 진행 방향의 벽까지 남은 거리(칸). 벽이 없으면 매우 큰 값이다.

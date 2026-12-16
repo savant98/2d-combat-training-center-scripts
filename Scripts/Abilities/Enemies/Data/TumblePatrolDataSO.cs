@@ -27,6 +27,13 @@ public class TumblePatrolDataSO : EnemyAbilityDataSO
     [Tooltip("벽 쪽으로 기우는 시간(초)입니다. 기우는 각도가 작으면 비례해 짧아집니다.")]
     [Min(0.02f)] public float blockedTiltDuration = 0.22f;
 
+    [Header("Ledge")]
+    [Tooltip("다음으로 넘어가 놓일 자리(한 칸 앞) 발밑에 바닥이 없으면 넘어가지 않고 돌아섭니다(Roller 순찰의 발판 끝 돌아서기와 같습니다). " +
+             "매번 플레이어 쪽으로 가는 순찰(facePlayerAfterEachStep)은 플레이어가 발판 끝 너머에 있으면 반대쪽으로 한 칸 갔다가 돌아와 발판 끝에서 왔다 갔다 합니다. 반대쪽도 막혔으면 그 자리에서 기다립니다.")]
+    public bool turnAtLedges = true;
+    [Tooltip("발밑 바닥을 찾는 깊이(칸)입니다. 이보다 깊으면 낭떠러지로 봅니다(Roller 순찰과 같은 0.5).")]
+    [Min(0.05f)] public float ledgeCheckDepth = 0.5f;
+
     [Header("Direction")]
     [Tooltip("플레이어를 발견해 다른 패턴(Jumper는 점프)으로 넘어갔다가 순찰로 돌아올 때 플레이어 쪽으로 출발합니다. 끄면 마지막으로 바라본 방향으로 이어 갑니다.")]
     public bool facePlayerAfterOtherPattern = true;
