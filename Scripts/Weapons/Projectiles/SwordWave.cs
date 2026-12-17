@@ -1,12 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Unity.Cinemachine;
 using UnityEngine;
 
 // 도약 중에는 무적을, 회전 중에는 칼집 섬광과 소리를 관리한다.
 // 처음 맞은 적이 검기의 경로를 벗어나도 같은 생명주기라면 남은 타격을 적용한다.
 [DefaultExecutionOrder(110)]
-public sealed class SwordWave : WorldEntityBase
+public sealed class SwordWave : WorldEntityBase, ISignalSource6D
 {
     private enum Mode { Idle, Leap, Armed, Flying, Fading, Linger }
 
@@ -89,6 +90,9 @@ public sealed class SwordWave : WorldEntityBase
 
     private float spinAge, spinCharge, spinRemaining, spinMoteTimer;
     private SoundHandle spinHandle;
+    private const float RecoilTail = .085f;
+    private CinemachineImpulseManager.ImpulseEvent recoil;
+    private float recoilSustain, recoilStrength;
 
     public bool IsLeapInvulnerable => invulnerability.Active;
     internal override bool PreserveAfterBossDefeat => player != null;
@@ -225,8 +229,57 @@ public sealed class SwordWave : WorldEntityBase
         Render();
     }
 
+    // 발사 반동은 적중 진동을 모으는 창을 거치지 않고 발도음과 같은 프레임에 시작한다.
+    internal void BeginLaunchRecoil(FeedbackDataSO impact)
+    {
+        StopRecoil();
+        if (!IsFlying || impact.shakeIntensity <= 0f || impact.shakeDuration <= 0f
+            || FeedbackPlayer.Instance == null || SoundManager.IsWorldMuted(pos)) return;
+        recoil = FeedbackPlayer.Instance.BeginHeldShake(1f, pos);
+        if (recoil == null) return;
+
+        recoilSustain = impact.shakeDuration;
+        // V11 시안에서 진동 강도 1에 해당하는 5.054픽셀을 기준 화면의 월드 단위로 환산한다.
+        recoilStrength = impact.shakeIntensity * (5.054f / 40f);
+        recoil.PropagationSpeed = float.PositiveInfinity;
+        recoil.Envelope.DecayTime = 0f;
+        recoil.SignalSource = this;
+    }
+
+    float ISignalSource6D.SignalDuration => recoilSustain + RecoilTail;
+
+    void ISignalSource6D.GetSignal(float t, out Vector3 offset, out Quaternion rotation)
+    {
+        offset = Vector3.zero;
+        rotation = Quaternion.identity;
+        if (recoil == null || t < 0f || t >= recoilSustain + RecoilTail) return;
+
+        // 카메라는 검기의 반대 방향으로 밀렸다가 짧게 되돌아오며 잔진동이 사라진다.
+        float u = t / recoilSustain;
+        float kick = Mathf.Cos(2f * Mathf.PI * u) * Mathf.Exp(-2.55f * u);
+        float shake = (.55f + .45f * Mathf.Exp(-2f * u)) * Mathf.Sin(143f * t);
+        float along = 1.28f * kick + .87f * shake;
+        float across = .37f * Mathf.Sin(167f * t + .35f) + .18f * Mathf.Sin(73f * t);
+        float tail = 1f - Mathf.Clamp01((t - recoilSustain) / RecoilTail);
+        offset = (-direction * along + Vector2.Perpendicular(direction) * (across * facing))
+            * (recoilStrength * Mathf.Pow(tail, 1.35f));
+    }
+
+    private void StopRecoil()
+    {
+        if (recoil == null) return;
+        if (ReferenceEquals(recoil.SignalSource, this))
+        {
+            if (FeedbackPlayer.Instance != null) FeedbackPlayer.Instance.EndHeldShake(recoil);
+            else recoil.Cancel(CinemachineImpulseManager.Instance.CurrentTime, true);
+        }
+        recoil = null;
+    }
+
     private void Update()
     {
+        if (recoil != null && CinemachineImpulseManager.Instance.CurrentTime - recoil.StartTime >= recoilSustain + RecoilTail)
+            StopRecoil();
         float dt = Time.deltaTime;
         switch (mode)
         {
@@ -271,6 +324,7 @@ public sealed class SwordWave : WorldEntityBase
 
     private void OnDisable()
     {
+        StopRecoil();
         invulnerability.End();
         StopSpin();
     }

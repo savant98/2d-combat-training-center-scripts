@@ -127,7 +127,11 @@ public sealed class SwordWaveWeaponSO : WeaponBaseSO
 
         // 칼집 섬광은 검을 따라다니는 투사체가 그린다. 발도음과 사출음은 비행 시작과 같은 프레임에 낸다.
         if (drawFeedback != null) SoundManager.Instance?.PlaySound(drawFeedback.sound, center);
-        if (launchImpactFeedback != null) SoundManager.Instance?.PlaySound(launchImpactFeedback.sound, front);
+        if (launchImpactFeedback != null)
+        {
+            SoundManager.Instance?.PlaySound(launchImpactFeedback.sound, front);
+            wave.BeginLaunchRecoil(launchImpactFeedback);
+        }
         WeaponTraitFeedbackSO.Play(WeaponTraitCue.SwordWave, front, direction);
 
         while (Time.time - start < launchAt + afterLaunchHold)
