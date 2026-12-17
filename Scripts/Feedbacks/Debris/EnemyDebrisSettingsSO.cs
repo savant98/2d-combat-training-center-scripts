@@ -21,11 +21,12 @@ public sealed class EnemyDebrisSettingsSO : ScriptableObject
     public float rollFriction = 1.2f;
 
     [Header("식음")]
-    [Tooltip("발광이 식어 회색 잔해가 되는 시간(초). 코어는 더 늦게, 부스러기는 더 빨리 식는다.")]
-    public float coolTime = .8f;
+    [Tooltip("보통 조각이 처치 뒤 밝은 발광에서 다 식은 잔해 색이 될 때까지의 시간(초). 코어는 coreCoolScale배로 늦게, 부스러기는 crumbCoolScale배로 빨리 식는다. " +
+             "밝기는 처음에 빨리, 끝으로 갈수록 천천히 내려간다(2026-12-17 사용자: 8초. 그 전 값 0.8은 계수라 실제로는 약 1.7초에 다 식었다).")]
+    public float coolTime = 8f;
     public float coreCoolScale = 1.7f;
     public float crumbCoolScale = .6f;
-    [Tooltip("처음 과열 섬광 시간과 밝기 배율")]
+    [Tooltip("처음 과열 섬광 시간과 밝기 배율(이 시간 동안 1배까지 부드럽게 내려간다)")]
     public float flashTime = .08f;
     public float flashBoost = 1.6f;
 

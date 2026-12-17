@@ -10,8 +10,14 @@ using UnityEngine.U2D;
 /// - 조각마다 Collider·MonoBehaviour·FixedMotionBody를 붙이지 않는다. 한꺼번에 수백 개가 생겨도 물리 엔진 몸이 늘지 않게
 ///   이 관리자가 배열로 들고 FixedUpdate에서 속도 → RaycastMotor2D.CastDebrisBox(회전 없는 상자) → 위치 순서로 옮긴다.
 /// - 그림은 렌더 프레임마다 직전 두 고정 틱 사이를 보간한다. 멈춘 조각은 잠들어(질의 없음) 가끔 받침만 확인한다.
-/// - 뜨거운 동안만 MaterialPropertyBlock으로 색을 바꾸고, 식으면 '식은 색' 공유 재질로 바꿔 블록 없이 그린다(SRP 배치 유지).
-///   사라지기 직전(lifeTime − darkTime초부터)에만 다시 블록으로 어두워지고, lifeTime초에 투명해지며 사라진다.
+/// - 색(과열 섬광 → 식음 → 사라지기 전 어두워짐)은 셰이더가 나이로 칠한다(2026-12-17, EnemyDebrisTime.hlsl). 처치 한 번의 조각들이
+///   같은 '시간 색' 재질 사본(태어난 시각만 다름, 풀에서 재사용)을 함께 쓰고, 이 관리자는 프레임마다 전역 시계 하나만 넣는다.
+///   예전처럼 조각마다 MaterialPropertyBlock으로 칠하면 파편 단계마다 수천 번 CPU를 쓰고, 블록이 걸린 조각은 SRP 배치에서 빠져
+///   하나씩 그려졌다(50마리 동시 처치 측정에서 프레임 비용 대부분). 이제 CPU는 사라질 때 Sprite 색 알파만 바꾼다.
+///   열은 다 식는 나이(coolTime × 조각 배율)에 정확히 0이 되게 펴서 끊김 없이 식고, 과열 섬광도 서서히 꺼진다
+///   (2026-12-17 사용자: 밝은 상태에서 채도가 내려갈 때 뚝뚝 끊겨 보임 → 시안 비교 뒤 결정, 식는 시간 8초).
+///   사라지기 darkTime초 전부터 어두워지고, lifeTime초에 투명해지며 사라진다.
+///   불투명 잔해 원본 재질(solidMaterial)이 없는 옛 가산 표현만 예전처럼 블록으로 칠한다.
 /// - 조각 오브젝트는 부품 수별 풀에서 꺼내고, 적을 미리 만들 때(입장 로딩) 필요한 수만큼 나눠서 미리 만든다.
 /// - 잘게 나눈 판·고리는 처치마다 풀별로 일부 칸만 튀고, 나머지 칸은 물리 없이 그 자리에서 밝게 타며 사라진다.
 /// - 조각 테두리는 미리 구운 마스크(검은 대비 선은 부품 뒤, 잘린 면 발광선은 부품 위)를 조각마다 두 장 더 그린다.
@@ -30,10 +36,14 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     // 상자 질의는 연속 판정이라 간격이 커도 지형을 뚫지 않는다.
     private const float StepTime = .02f;
     private const float MaxStepTime = .05f;
-    // 뜨거운 색 블록은 열이 이만큼 바뀔 때만 다시 쓴다(식는 동안 약 30번).
-    private const float HeatStep = .03f;
-    // 열 = exp(-나이 / 시간 상수)가 0.01이 되는 나이 = 시간 상수 × ln 100(다 식음 → 식은 색 공유 재질)
+    // 사라지기 전 어두워지는 동안은 화면 배율이 이만큼 바뀔 때만 다시 칠한다(어두운 잔해라 한 번에 화면 값 약 1/255).
+    // 식는 동안에는 쓰지 않는다: 예전에는 열이 0.03 바뀔 때만 칠해, 열이 작은 끝부분(채도가 실제로 내려가는 구간)이 0.2초 넘게
+    // 같은 색으로 있다가 한 번에 바뀌어 끊겨 보였다.
+    private const float ShadeStep = .03f;
+    // 열 = exp(-나이 / 시간 상수)가 ColdEnd(0.01)가 되는 나이 = 시간 상수 × ln 100(다 식음 → 식은 색 공유 재질).
+    // 시간 상수 = 다 식는 시간(coolTime × 조각 배율) ÷ ln 100이라 다 식는 나이가 설정의 coolTime(초)과 같다.
     private const float ColdLog = 4.6051702f;
+    private const float ColdEnd = .01f;
     private const float Skin = RaycastMotor2D.DebrisSkin;
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
     private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
@@ -42,6 +52,14 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private static readonly int CoverageId = Shader.PropertyToID("_Coverage");
     private static readonly int FillTexId = Shader.PropertyToID("_FillTex");
     private static readonly int SaturationId = Shader.PropertyToID("_Saturation");
+    private static readonly int DebrisClockId = Shader.PropertyToID("_DebrisClock");
+    private static readonly int DebrisTimedId = Shader.PropertyToID("_DebrisTimed");
+    private static readonly int DebrisCoolId = Shader.PropertyToID("_DebrisCool");
+    private static readonly int DebrisDarkId = Shader.PropertyToID("_DebrisDark");
+    private static readonly int DebrisHotId = Shader.PropertyToID("_DebrisHot");
+    private static readonly int DebrisColdId = Shader.PropertyToID("_DebrisCold");
+    // 시간 색 재질 원본마다 입장 로딩 때 미리 만들어 둘 사본 수(동시에 죽는 같은 종류의 적 수만큼은 처치 순간에 새로 만들지 않게)
+    private const int PrewarmPerTemplate = 2;
     // 프로파일러·ProfilerRecorder로 파편 비용만 따로 읽는다(성능 측정용 이름).
     private static readonly ProfilerMarker FixedMarker = new("EnemyDebris.Fixed");
     private static readonly ProfilerMarker UpdateMarker = new("EnemyDebris.Update");
@@ -80,8 +98,17 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         public float yOff, prevYOff;
         public float sx, sy, half, restAng;
         public bool round, grounded, sleeping, presented, cold, forceFade, vanish;
-        public float age, restT, fade, coolScale, lastHeat, lastShade;
+        public float age, restT, fade, coolScale, lastHeat, lastShade, lastAlive;
         public int supportTick;
+        public Bucket bucket;
+    }
+
+    // 처치 한 번(같은 태어난 시각)의 시간 색 재질 묶음: (원본, 식는 배율)마다 사본 하나. 조각이 모두 거둬지면 사본을 풀에 돌려준다.
+    private sealed class Bucket
+    {
+        public float birth;
+        public int refs;
+        public readonly List<(Material template, float coolScale, Material material)> materials = new();
     }
 
     private struct SpawnRequest
@@ -99,6 +126,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         public float spin;
         public Vector2 bodyCenter;
         public LayerMask solid;
+        public Bucket bucket;
     }
 
     private readonly List<PieceObject>[] free = new List<PieceObject>[MaxParts + 1];
@@ -115,8 +143,10 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private readonly Dictionary<EnemyDebrisProfileSO.Piece, Vector2> borderUnits = new();
     private readonly Dictionary<(Material, Color), Material> lineDeadMaterials = new();
     private readonly Dictionary<EnemyDebrisProfileSO, int[][]> poolMembers = new();
-    private readonly Dictionary<(Material, EnemyDebrisSettingsSO, Color), Material> solidMaterials = new();
+    private readonly Dictionary<(Material, EnemyDebrisSettingsSO, bool, Color, Color), Material> solidMaterials = new();
     private readonly Dictionary<(Texture2D, EnemyDebrisSettingsSO), Material> plateMaterials = new();
+    private readonly Dictionary<(Material, EnemyDebrisSettingsSO, Color), Material> lineMaterials = new();
+    private readonly Dictionary<Material, Stack<Material>> timedPool = new();
     private bool[] picked = new bool[64];
     private int[] shuffle = new int[64];
     private readonly List<Object> owned = new();
@@ -124,6 +154,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private int maxActive = 600;
     private int spawnPerFrame = 160;
     private float stepAccum, stepAt, stepDt = StepTime;
+    // 파편 시계(초): 파편 단계마다 단계 시간만큼 간다(조각 나이와 같은 시계). 남은 조각·요청이 없으면 0으로 돌린다(부동소수 정밀도).
+    private float clock;
     private int stepFrame = -1;
 
     // 검증·측정용 읽기 전용 값
@@ -218,11 +250,12 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
                     SpriteFor(part);
                     if (solid)
                     {
-                        SolidMaterialFor(part, profile.settings);
-                        PlateMaterialFor(part.fill, profile.settings);
+                        Prewarm(SolidMaterialFor(part, profile.settings));
+                        Prewarm(PlateMaterialFor(part.fill, profile.settings));
                     }
                     else if (part.additive && profile.settings != null) DeadMaterialFor(part, part.dead);
                 }
+                if (solid && piece.borderLine) Prewarm(LineMaterialFor(profile.settings, piece.lineHot));
                 BorderSpriteFor(profile, piece);
             }
             // 풀 번호별 조각 목록(처치마다 이 안에서 튈 칸을 고른다)
@@ -364,17 +397,6 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         return new Color(c.r * s.deadLineGray, c.g * s.deadLineGray, c.b * s.deadLineGray, 1f);
     }
 
-    // 식음 색(선형): 뜨거운 색 → 다 식은 색(ColdOf)으로 보간한 뒤, 어두워지는 정도(dark 0 → 1)만큼 채도를 가장 어두운 채널 쪽으로 뺀다.
-    // 밝은 채널을 내리므로 채도가 낮을수록 검정에 가까워진다(밝기를 지키는 휘도 회색 쪽으로 빼면 분홍·흰빛으로 바랬다).
-    // 밝기는 부르는 쪽이 화면 배율(Shade, 끝 = darkMin)로 함께 낮춘다.
-    private static Color Cool(Color hot, Color cold, float heat, float dark)
-    {
-        var c = Color.Lerp(cold, hot, heat);
-        float m = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
-        float k = 1f - dark;
-        return new Color(Mathf.Lerp(m, c.r, k), Mathf.Lerp(m, c.g, k), Mathf.Lerp(m, c.b, k), c.a);
-    }
-
     // 불투명 부품(Sprite 색 = 화면 값)의 식은 색: 원래 식은 색이 식은 선보다 밝으면 그만큼 낮춘다(밝은 그림이 허연 회색으로 남지 않게).
     private static Color OpaqueCold(Color dead, float lineGray)
     {
@@ -383,13 +405,15 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         return max > limit ? Rgb(dead, limit / max) : dead;
     }
 
-    // 부품 재질·식은 색별 Enemy/DebrisSolid 사본. 기본 상태가 '다 식은 잔해'(ColdOf 색·남긴 채도)라 식은 뒤에는 블록 없이 이 재질만으로 그린다.
-    // 가산(GlowMultiply) 부품은 원래 마스크(_EmissionTex 알파 1)를 그대로 쓰고, 불투명 부품은 Sprite 알파·Sprite 색으로 그린다.
+    // 부품 재질·색별 Enemy/DebrisSolid 시간 색 원본(직접 그리지 않고 처치마다 TimedMaterial 사본으로 그린다).
+    // 가산(GlowMultiply) 부품은 원래 마스크(_EmissionTex 알파 1)를 그대로 쓰고 발광색이 뜨거운 색 → ColdOf(선형)로 식는다.
+    // 불투명 부품은 Sprite 알파로 덮고, 화면 값 색조가 뜨거운 색 → OpaqueCold로 식으며 그림 자체의 색은 셰이더가 남긴 채도까지 뺀다.
+    // 고정 값(_EmissionColor·_Saturation)은 다 식은 상태라 시간 색을 끄면(_DebrisTimed 0) 식은 잔해로 보인다.
     private Material SolidMaterialFor(EnemyDebrisProfileSO.Part part, EnemyDebrisSettingsSO set)
     {
         if (set == null || set.solidMaterial == null) return part.material;
-        Color cold = part.additive ? ColdOf(part.hot, set) : Color.white;
-        var key = (part.material, set, cold);
+        Color cold = part.additive ? ColdOf(part.hot, set) : OpaqueCold(part.dead, set.deadLineGray);
+        var key = (part.material, set, part.additive, part.hot, cold);
         if (!solidMaterials.TryGetValue(key, out var m) || m == null)
         {
             m = new Material(set.solidMaterial) { name = (part.material != null ? part.material.name : "Debris") + "_DebrisSolid" };
@@ -397,17 +421,22 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             if (mask != null) m.SetTexture(EmissionTexId, mask);
             m.SetFloat(CoverageId, mask != null ? 1f : 0f);
             // HDR 색은 선형 값을 SetVector로 그대로 넣는다(재질 SetColor는 감마 변환을 하지 않는다).
-            m.SetVector(EmissionColorId, cold);
+            // 불투명 부품은 색조를 Sprite 색(시간 색)으로 곱하므로 발광색은 흰색.
+            m.SetVector(EmissionColorId, part.additive ? cold : Color.white);
             m.SetFloat(IntensityId, 1f);
             // 가산 부품은 색(ColdOf)에 채도가 들어 있고, 불투명 부품은 그림 자체의 색을 셰이더가 남긴 채도만큼 뺀다.
             m.SetFloat(SaturationId, part.additive ? 1f : Mathf.Clamp01(set.deadSaturationKeep));
+            m.SetFloat(DebrisTimedId, 1f);
+            m.SetVector(DebrisHotId, part.hot);
+            m.SetVector(DebrisColdId, cold);
             owned.Add(m);
             solidMaterials[key] = m;
         }
         return m;
     }
 
-    // 뒤 판 재질(fill 텍스처·설정마다 하나): fill 알파만큼 검정에 가까운 단색. 조각마다 밝기·알파는 Sprite 색으로 바꿔 함께 배치된다.
+    // 뒤 판 시간 색 원본(fill 텍스처·설정마다 하나): fill 알파만큼 검정에 가까운 단색. 밝기는 셰이더가 나이로(사라지기 전 어두워짐),
+    // 사라질 때 알파는 Sprite 색으로 바꾼다.
     private Material PlateMaterialFor(Texture2D fill, EnemyDebrisSettingsSO set)
     {
         if (fill == null || set == null || set.solidMaterial == null) return null;
@@ -420,10 +449,78 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             m.SetVector(EmissionColorId, Gray(set.plateGray));
             m.SetFloat(IntensityId, 1f);
             m.SetFloat(SaturationId, 0f);
+            m.SetFloat(DebrisTimedId, 1f);
             owned.Add(m);
             plateMaterials[key] = m;
         }
         return m;
+    }
+
+    // 잘린 면 발광선 시간 색 원본(선 재질·설정·뜨거운 색마다 하나): 선 색이 뜨거운 색 → ColdOf로 식는다.
+    private Material LineMaterialFor(EnemyDebrisSettingsSO set, Color lineHot)
+    {
+        if (set == null || set.borderLineMaterial == null) return null;
+        var key = (set.borderLineMaterial, set, lineHot);
+        if (!lineMaterials.TryGetValue(key, out var m) || m == null)
+        {
+            m = new Material(set.borderLineMaterial) { name = set.borderLineMaterial.name + "_DebrisTime" };
+            var cold = ColdOf(lineHot, set);
+            m.SetVector(ColorId, new Vector4(cold.r, cold.g, cold.b, 1f));
+            m.SetFloat(DebrisTimedId, 1f);
+            m.SetVector(DebrisHotId, lineHot);
+            m.SetVector(DebrisColdId, cold);
+            owned.Add(m);
+            lineMaterials[key] = m;
+        }
+        return m;
+    }
+
+    private void Prewarm(Material template)
+    {
+        if (template == null) return;
+        var stack = PoolFor(template);
+        for (int i = stack.Count; i < PrewarmPerTemplate; i++) stack.Push(NewTimedMaterial(template));
+    }
+
+    private Stack<Material> PoolFor(Material template)
+    {
+        if (!timedPool.TryGetValue(template, out var stack)) timedPool[template] = stack = new Stack<Material>();
+        return stack;
+    }
+
+    private Material NewTimedMaterial(Material template)
+    {
+        var m = new Material(template) { name = template.name + "_Time" };
+        owned.Add(m);
+        return m;
+    }
+
+    // 이 조각의 처치 묶음에서 (원본, 식는 배율)의 시간 색 사본. 없으면 풀에서 꺼내(없으면 새로) 태어난 시각과 지금 설정의 시간 값을 적는다.
+    // 같은 처치·같은 원본·같은 배율의 조각은 한 재질을 같이 쓴다(뒤 판은 열을 쓰지 않아 배율 1 하나).
+    private Material TimedMaterial(Debris d, Material template, float coolScale)
+    {
+        var b = d.bucket;
+        if (template == null || b == null) return template;
+        var list = b.materials;
+        for (int i = 0; i < list.Count; i++)
+            if (list[i].template == template && list[i].coolScale == coolScale && list[i].material != null) return list[i].material;
+        var stack = PoolFor(template);
+        var m = stack.Count > 0 ? stack.Pop() : NewTimedMaterial(template);
+        var s = d.set;
+        m.SetVector(DebrisCoolId, new Vector4(b.birth, CoolConstant(s, coolScale), s.flashTime, s.flashBoost));
+        m.SetVector(DebrisDarkId, new Vector4(DarkStart(s), Mathf.Max(0f, s.darkTime), s.darkMin, Mathf.Clamp01(s.deadSaturationKeep)));
+        list.Add((template, coolScale, m));
+        return m;
+    }
+
+    // 조각 하나가 거둬질 때: 묶음의 마지막 조각이면 사본을 원본별 풀로 돌려준다.
+    private void ReleaseBucket(Debris d)
+    {
+        var b = d.bucket;
+        d.bucket = null;
+        if (b == null || --b.refs > 0) return;
+        foreach (var (template, _, m) in b.materials) if (m != null) PoolFor(template).Push(m);
+        b.materials.Clear();
     }
 
     private static Color Rgb(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
@@ -441,6 +538,25 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
 
     // 화면 밝기 배율: 1 → darkMin(Dark와 같은 곡선), 그 전에는 1
     private static float Shade(EnemyDebrisSettingsSO s, float age) => 1f - (1f - s.darkMin) * Dark(s, age);
+
+    // 열(1 → 0) = exp(-나이 / 시간 상수)에서 끝값(ColdEnd)을 빼고 다시 0~1로 편 값. 다 식는 나이(시간 상수 × ColdLog)에 정확히 0이 되어
+    // 식은 색 공유 재질로 바뀌는 순간 색이 튀지 않는다(예전에는 열 0.01에서 남은 빛이 한 번에 꺼졌다).
+    private static float Heat(float age, float coolT) => Mathf.Max(0f, (Mathf.Exp(-age / coolT) - ColdEnd) / (1f - ColdEnd));
+
+    // 열의 시간 상수(초): 보통 조각은 coolTime초에 다 식는다(코어·부스러기는 배율만큼 늦게·빨리, 2026-12-17 사용자: 식는 시간 8초).
+    private static float CoolConstant(EnemyDebrisSettingsSO s, float coolScale) => Mathf.Max(1e-3f, s.coolTime * coolScale) / ColdLog;
+
+    // 과열 섬광 배율: flashBoost에서 flashTime초 동안 1까지 부드럽게(시작·끝) 내려간다(예전에는 flashTime초에 한 번에 꺼졌다).
+    private static float FlashBoost(EnemyDebrisSettingsSO s, float age)
+    {
+        if (age >= s.flashTime) return 1f;
+        float k = age / Mathf.Max(s.flashTime, 1e-4f);
+        return Mathf.Lerp(s.flashBoost, 1f, k * k * (3f - 2f * k));
+    }
+
+    // 색을 다시 칠할지: 식는 동안은 열이 바뀌면(나이가 파편 단계마다 바뀐다) 매번, 어두워지는 동안은 화면 배율이 ShadeStep만큼 바뀔 때.
+    private static bool ColorChanged(Debris d, float heat, float shade) =>
+        heat != d.lastHeat || Mathf.Abs(shade - d.lastShade) >= ShadeStep;
 
     // ───────────────────────── 죽는 순간
 
@@ -479,6 +595,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
 
         PickPieces(profile);
         bool ignoreVisibility = emitter.IgnoreVisibility;
+        // 이번 처치에 튀는 조각들이 함께 쓸 시간 색 재질 묶음(나이 = 파편 시계 − 이 시각)
+        var bucket = new Bucket { birth = clock };
         for (int i = 0; i < pieces.Length; i++)
         {
             var piece = pieces[i];
@@ -531,7 +649,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             queue.Enqueue(new SpawnRequest
             {
                 profile = profile, piece = piece, set = set, world = world, z = anchor.position.z, mask = mask, layer = layer,
-                velocity = velocity, spin = spin, bodyCenter = bodyCenter, solid = emitter.SolidLayer,
+                velocity = velocity, spin = spin, bodyCenter = bodyCenter, solid = emitter.SolidLayer, bucket = bucket,
             });
         }
 
@@ -646,6 +764,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         d.burn = q.burn;
         d.set = q.set;
         d.solid = q.solid;
+        d.bucket = q.bucket;
+        if (d.bucket != null) d.bucket.refs++;
         d.partCount = 0;
         // 꺼낼 때는 원래 부품 재질(가산)로 건다. 물리 조각은 첫 그리기(ApplyColors)에서 설정의 표현으로 바꾼다.
         d.solidOn = false;
@@ -685,9 +805,11 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         d.vel = q.velocity;
         d.w = q.spin;
         d.yOff = d.prevYOff = 0f;
-        d.age = d.restT = d.fade = 0f;
+        // 나이는 처치 순간부터(한 프레임에 꺼내는 수를 넘겨 늦게 꺼낸 조각도 같은 처치의 셰이더 나이와 맞게)
+        d.age = d.bucket != null ? Mathf.Max(0f, clock - d.bucket.birth) : 0f;
+        d.restT = d.fade = 0f;
         d.grounded = d.sleeping = d.presented = d.cold = d.forceFade = false;
-        d.lastHeat = d.lastShade = -1f;
+        d.lastHeat = d.lastShade = d.lastAlive = -1f;
         d.supportTick = 0;
         d.obj.tr.localScale = new Vector3(scale.x, scale.y, 1f);
         SetupBorder(d, q);
@@ -797,7 +919,13 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         stepAccum += Time.fixedDeltaTime;
         if (stepAccum + 1e-5f < StepTime || stepFrame == Time.frameCount || active.Count == 0)
         {
-            if (active.Count == 0) stepAccum = Mathf.Min(stepAccum, StepTime);
+            if (active.Count == 0)
+            {
+                stepAccum = Mathf.Min(stepAccum, StepTime);
+                // 쉬는 동안은 그림 시계가 앞서 가지 않게(새 조각의 첫 그림 나이 ≈ 0) 단계 시각을 지금으로 둔다.
+                stepAt = Time.fixedTime;
+                if (queue.Count == 0) clock = 0f;
+            }
             return;
         }
         using var _ = FixedMarker.Auto();
@@ -806,6 +934,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         stepFrame = Time.frameCount;
         stepAt = Time.fixedTime;
         stepDt = dt;
+        clock += dt;
         bool removed = false;
         for (int i = 0; i < active.Count; i++)
         {
@@ -1010,6 +1139,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         obj.ring.enabled = obj.line.enabled = false;
         obj.tr.localScale = Vector3.one;
         free[obj.renderers.Length].Add(obj);
+        ReleaseBucket(d);
         d.obj = null;
         d.piece = null;
         d.vanishPart = null;
@@ -1024,6 +1154,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         UpdateBurning(Time.deltaTime);
         float sinceStep = Time.time - stepAt;
         float alpha = Mathf.Clamp01(sinceStep / Mathf.Max(stepDt, 1e-5f));
+        // 셰이더 나이: 위치 보간과 같이 마지막 단계 뒤 지난 시간만큼 앞서 간다(렌더 프레임마다 부드럽게).
+        Shader.SetGlobalFloat(DebrisClockId, clock + Mathf.Clamp(sinceStep, 0f, stepDt));
         for (int i = 0; i < active.Count; i++)
         {
             var d = active[i];
@@ -1112,8 +1244,9 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         else { var c = part.hot; c.a *= k; r.color = c; }
     }
 
-    // 식음: 처음 과열 섬광 → 뜨거운 색에서 식은 색으로(시간 상수 = 식는 시간 × 0.45) → 다 식으면 블록을 떼고 (원본 재질, 식은 색)별
-    // 공유 재질로 그린다(SRP 배치, 갱신 없음) → 사라지기 darkTime초 전부터 블록으로 다시 어두워짐 → lifeTime초에 투명해지며 사라짐.
+    // 식음: 처음 과열 섬광 → 뜨거운 색에서 식은 색으로(coolTime × 조각 배율 초에 다 식음) → 사라지기 darkTime초 전부터 어두워짐
+    // → lifeTime초에 투명해지며 사라짐. 불투명 잔해는 셰이더가 칠하고(ApplySolidColors), 옛 가산 표현만 아래에서 블록으로 칠한다
+    // (다 식으면 블록을 떼고 (원본 재질, 식은 색)별 공유 재질로).
     private void ApplyColors(Debris d, bool force)
     {
         var s = d.set;
@@ -1128,17 +1261,17 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         bool fading = d.fade > 0f;
         bool darkening = s.darkTime > 0f && d.age >= DarkStart(s);
         if (d.cold && !fading && !darkening && !force) return;
-        float coolT = s.coolTime * d.coolScale * .45f;
+        float coolT = CoolConstant(s, d.coolScale);
         bool cooled = d.cold || d.age >= coolT * ColdLog;
-        float heat = cooled ? 0f : Mathf.Exp(-d.age / coolT);
+        float heat = cooled ? 0f : Heat(d.age, coolT);
         float shade = Shade(s, d.age);
         // 식은 색 그대로인 구간(다 식음 ~ 어두워지기 전): 공유 재질. 공유 재질 위에 블록을 얹으면 블록 값이 이긴다.
         bool settled = cooled && !darkening && !fading;
         bool flash = d.age < s.flashTime;
-        if (!force && !fading && !settled && !flash && Mathf.Abs(heat - d.lastHeat) < HeatStep && Mathf.Abs(shade - d.lastShade) < HeatStep) return;
+        if (!force && !fading && !settled && !flash && !ColorChanged(d, heat, shade)) return;
         d.lastHeat = heat;
         d.lastShade = shade;
-        float boost = flash ? s.flashBoost : 1f;
+        float boost = FlashBoost(s, d.age);
         float alive = 1f - Mathf.Clamp01(d.fade);
         // 발광색·발광선 색은 선형이라 선형 배율, Sprite 색(불투명 부품)은 화면 밝기 배율을 그대로 곱한다.
         float shadeLin = Mathf.GammaToLinearSpace(shade);
@@ -1202,13 +1335,16 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             var part = parts[d.partIndex[k]];
             var r = d.obj.renderers[k];
             r.SetPropertyBlock(null);
-            r.sharedMaterial = solid ? SolidMaterialFor(part, d.set) : part.material;
-            r.color = part.additive ? Color.white : part.hot;
+            // 불투명 잔해의 색은 시간 색 재질이 칠하므로 Sprite 색은 사라질 때 알파만 쓴다.
+            r.sharedMaterial = solid ? TimedMaterial(d, SolidMaterialFor(part, d.set), d.coolScale) : part.material;
+            r.color = part.additive ? Color.white : solid ? new Color(1f, 1f, 1f, part.hot.a) : part.hot;
         }
         if (d.lineOn)
         {
-            d.obj.line.SetPropertyBlock(null);
-            d.obj.line.sharedMaterial = d.set.borderLineMaterial;
+            var line = d.obj.line;
+            line.SetPropertyBlock(null);
+            line.sharedMaterial = solid ? TimedMaterial(d, LineMaterialFor(d.set, d.piece.lineHot), d.coolScale) : d.set.borderLineMaterial;
+            line.color = Color.white;
         }
         // 뒤 판: 부품과 같은 잘린 Sprite, fill 텍스처로 닫힌 안쪽만. 검은 대비 선(조각 부품의 가장 낮은 정렬 − 1)보다 한 칸 뒤라
         // 대비 선이 판 위에서 선 둘레를 다시 그린다. 닫힌 안쪽이 없는 부품(막대·Y자 팔)은 판 없이 선만 남는다.
@@ -1216,7 +1352,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         {
             var part = parts[d.partIndex[k]];
             var plate = d.obj.plates[k];
-            var material = solid ? PlateMaterialFor(part.fill, d.set) : null;
+            var material = solid ? TimedMaterial(d, PlateMaterialFor(part.fill, d.set), 1f) : null;
             plate.enabled = material != null;
             if (!plate.enabled) continue;
             plate.gameObject.layer = d.obj.go.layer;
@@ -1224,86 +1360,30 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             plate.sharedMaterial = material;
             plate.sortingLayerID = d.piece.ringLayerId;
             plate.sortingOrder = d.piece.ringOrder - 1;
-            plate.color = new Color(1f, 1f, 1f, 0f);
+            plate.color = Color.white;
         }
     }
 
-    // 불투명 잔해: 열(heat) 1 → 0을 따라 뜨거운 색 → 다 식은 색(ColdOf: 같은 색조·채도 일부·낮은 밝기). 처음부터 끝까지 불투명하다.
-    // 다 식으면 블록 없이 부품별 사본 재질(기본 상태가 식은 잔해)로 그린다. 사라지기 darkTime초 전부터 채도와 밝기가 함께
-    // darkMin(0이면 검정)까지 내려가고, 사라질 때는 Sprite 색 알파(덮음과 색을 함께 줄임)로 투명해진다.
+    // 불투명 잔해: 색은 시간 색 재질의 셰이더가 나이로 칠한다(뜨거운 색 → 같은 색조에 채도 일부만 남은 어두운 색 → 사라지기
+    // darkTime초 전부터 darkMin(0이면 검정)까지, 처음부터 끝까지 불투명). 블록을 걸지 않아 SRP 배치에서 빠지지 않는다.
+    // CPU는 사라질 때(lifeTime 뒤·넘쳐서 빨리 사라짐)만 Sprite 색 알파(덮음과 색을 함께 줄임)를 파편 단계마다 바꾼다.
     private void ApplySolidColors(Debris d, bool force)
     {
-        var s = d.set;
-        bool fading = d.fade > 0f;
-        bool darkening = s.darkTime > 0f && d.age >= DarkStart(s);
-        if (d.cold && !fading && !darkening && !force) return;
-        float coolT = s.coolTime * d.coolScale * .45f;
-        bool cooled = d.cold || d.age >= coolT * ColdLog;
-        float heat = cooled ? 0f : Mathf.Exp(-d.age / coolT);
-        float shade = Shade(s, d.age);
-        bool settled = cooled && !darkening && !fading;
-        bool flash = d.age < s.flashTime;
-        if (!force && !fading && !settled && !flash && Mathf.Abs(heat - d.lastHeat) < HeatStep && Mathf.Abs(shade - d.lastShade) < HeatStep) return;
-        d.lastHeat = heat;
-        d.lastShade = shade;
-        float boost = flash ? s.flashBoost : 1f;
+        if (!force && d.fade <= 0f) return;
         float alive = 1f - Mathf.Clamp01(d.fade);
-        float shadeLin = Mathf.GammaToLinearSpace(shade);
-        float dark = Dark(s, d.age);
-        float keep = Mathf.Clamp01(s.deadSaturationKeep);
+        if (!force && alive == d.lastAlive) return;
+        d.lastAlive = alive;
+        var white = new Color(1f, 1f, 1f, alive);
         var parts = d.piece.parts;
+        var obj = d.obj;
         for (int k = 0; k < d.partCount; k++)
         {
             var part = parts[d.partIndex[k]];
-            var r = d.obj.renderers[k];
-            if (part.additive)
-            {
-                r.color = new Color(1f, 1f, 1f, alive);
-                if (settled) { r.SetPropertyBlock(null); continue; }
-                Color c = Rgb(Cool(part.hot, ColdOf(part.hot, s), heat, dark), boost * shadeLin);
-                block.Clear();
-                block.SetColor(EmissionColorId, c.gamma);   // 블록 SetColor는 감마 → 선형으로 바꿔 넣는다
-                // 채도는 Cool이 이미 뺐다(셰이더에서 한 번 더 빼지 않는다).
-                block.SetFloat(SaturationId, 1f);
-            }
-            else
-            {
-                Color c = Rgb(Color.Lerp(OpaqueCold(part.dead, s.deadLineGray), part.hot, heat), shade);
-                c.a = part.hot.a * alive;
-                r.color = c;
-                if (settled) { r.SetPropertyBlock(null); continue; }
-                block.Clear();
-                block.SetColor(EmissionColorId, Color.white);
-                // 그림 자체의 색은 셰이더가 뺀다: 식으면 남긴 채도까지, 어두워지면 0까지(Sprite 색이 이미 어두워 허옇게 바래지 않는다).
-                block.SetFloat(SaturationId, Mathf.Lerp(keep, 1f, heat) * (1f - dark));
-            }
-            block.SetFloat(IntensityId, 1f);
-            r.SetPropertyBlock(block);
+            obj.renderers[k].color = part.additive ? white : new Color(1f, 1f, 1f, part.hot.a * alive);
+            if (obj.plates[k].enabled) obj.plates[k].color = white;
         }
-        // 뒤 판: 처음부터 깔린다(선 사이로 배경이 비치지 않게). 밝기는 Sprite 색(화면 배율)으로 함께 어두워진다.
-        var plateColor = new Color(shade, shade, shade, alive);
-        for (int k = 0; k < d.partCount; k++) if (d.obj.plates[k].enabled) d.obj.plates[k].color = plateColor;
-        if (d.border)
-        {
-            d.obj.ring.color = new Color(1f, 1f, 1f, alive);
-            if (d.lineOn)
-            {
-                var lr = d.obj.line;
-                if (settled)
-                {
-                    lr.SetPropertyBlock(null);
-                    var dead = LineDeadMaterialFor(s.borderLineMaterial, ColdOf(d.piece.lineHot, s));
-                    if (dead != null) lr.sharedMaterial = dead;
-                }
-                else
-                {
-                    lr.sharedMaterial = s.borderLineMaterial;
-                    Color c = Rgb(Cool(d.piece.lineHot, ColdOf(d.piece.lineHot, s), heat, dark), boost * shadeLin);
-                    lineBlock.SetVector(ColorId, new Vector4(c.r, c.g, c.b, alive));
-                    lr.SetPropertyBlock(lineBlock);
-                }
-            }
-        }
-        if (settled) d.cold = true;
+        if (!d.border) return;
+        obj.ring.color = white;
+        if (d.lineOn) obj.line.color = white;
     }
 }
