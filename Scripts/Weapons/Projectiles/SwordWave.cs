@@ -3,8 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-// 도약 무적을 관리하고, 발사된 초승달을 직선으로 보낸다.
-// 첫 피해가 적용된 대상은 검기와 멀어져도 정해진 간격으로 후속 타격을 받는다.
+// 도약 중에는 무적을, 회전 중에는 칼집 섬광과 소리를 관리한다.
+// 처음 맞은 적이 검기의 경로를 벗어나도 같은 생명주기라면 남은 타격을 적용한다.
 [DefaultExecutionOrder(110)]
 public sealed class SwordWave : WorldEntityBase
 {
@@ -12,28 +12,41 @@ public sealed class SwordWave : WorldEntityBase
 
     private static readonly int RectId = Shader.PropertyToID("_Rect");
     private static readonly int ArcId = Shader.PropertyToID("_Arc");
+    private static readonly int ShapeId = Shader.PropertyToID("_Shape");
     private static readonly int AgeId = Shader.PropertyToID("_Age");
     private static readonly int FadeId = Shader.PropertyToID("_Fade");
     private static readonly int TrailId = Shader.PropertyToID("_Trail");
-    private static readonly int EmpoweredId = Shader.PropertyToID("_Empowered");
+    private static readonly int RibbonId = Shader.PropertyToID("_Ribbon");
+    private static readonly int ChargeId = Shader.PropertyToID("_Charge");
+    private static readonly int AlphaId = Shader.PropertyToID("_Alpha");
+    private static readonly int AuraGainId = Shader.PropertyToID("_AuraGain");
+
+    private const string SheathPath = "WeaponModel/SwordModel";
 
     [Header("Look")]
-    [Tooltip("초승달을 그리는 사각형(Player/SwordWave 셰이더).")]
+    [Tooltip("광폭 초승달 검기를 그리는 사각형(Player/SwordWave 셰이더).")]
     [SerializeField] private SpriteRenderer blade;
-    [Tooltip("지나간 길에 뒤로 흩어지는 빛 조각(월드 공간, Emit만).")]
+    [Tooltip("검집 입구를 따라가는 발도 섬광.")]
+    [SerializeField] private SpriteRenderer bladeAura;
+    [SerializeField] private TrailRenderer drawTrail;
+    [Tooltip("검집과 검기에서 흩어지는 빛 조각.")]
     [SerializeField] private ParticleSystem motes;
-    [Tooltip("초승달 반높이(칸).")]
+    [Tooltip("초승달 판정 반높이(칸).")]
     [SerializeField, Min(0.5f)] private float halfHeight = 3.1f;
-    [Tooltip("두 끝이 앞점보다 뒤로 처지는 거리(칸).")]
+    [Tooltip("판정 기준 두 끝 뒤 처짐 거리(칸).")]
     [SerializeField, Min(0.1f)] private float tipBack = 1.55f;
-    [Tooltip("가운데 두께(칸). 끝으로 갈수록 얇아진다.")]
+    [Tooltip("판정 기준 가운데 두께(칸).")]
     [SerializeField, Min(0.05f)] private float thickness = 1.08f;
+    [Tooltip("시각 광폭 초승달 두께 배율(판정 범위는 그대로 유지하고 검기 본체 두께만 확장).")]
+    [SerializeField, Min(1f)] private float visualThicknessMultiplier = 2.20f;
+    [Tooltip("광폭 초승달 뒤쪽 오목 패임(bite) 비율.")]
+    [SerializeField, Range(0.2f, 0.8f)] private float visualBackBiteRatio = 0.42f;
+    [Tooltip("발도 섬광과 검기 광원의 강도 배율.")]
+    [SerializeField, Range(0.4f, 1.8f)] private float auraGain = 1.05f;
     [Tooltip("초승달의 빛 번짐 여유(칸).")]
-    [SerializeField, Min(0f)] private float glowPad = 0.85f;
+    [SerializeField, Min(0f)] private float glowPad = 0.95f;
     [Tooltip("초승달 뒤로 끌리는 빛줄의 길이(칸).")]
     [SerializeField, Min(0f)] private float trailLength = 8.4f;
-    [Tooltip("강화 검기의 크기·판정 배율.")]
-    [SerializeField, Min(1f)] private float empoweredScale = 1.25f;
 
     [Header("Flight")]
     [Tooltip("비스듬히 날아가는 속도(칸/초).")]
@@ -46,14 +59,11 @@ public sealed class SwordWave : WorldEntityBase
     [Header("Hit")]
     [Tooltip("초승달 띠를 따라 적을 모으는 판정 점 수.")]
     [SerializeField, Min(2)] private int hitSamples = 5;
-    [SerializeField, Min(1)] private int hits = 3;
-    [SerializeField, Min(1)] private int empoweredHits = 6;
+    [SerializeField, Min(1)] private int hits = 6;
     [SerializeField, Min(0.01f)] private float hitInterval = 0.07f;
-    [Tooltip("강화 검기의 첫 적중에서 돌려받는 필살 스택.")]
-    [SerializeField, Min(0)] private int refundResolve = 2;
 
     [Header("Path Particles")]
-    [SerializeField, Min(0.05f)] private float moteSpacing = 0.3f;
+    [SerializeField, Min(0.05f)] private float moteSpacing = 0.24f;
     [Tooltip("날기를 마친 뒤 잔여 입자가 사라질 때까지 남는 시간(초).")]
     [SerializeField, Min(0f)] private float lingerTime = 0.7f;
 
@@ -61,29 +71,37 @@ public sealed class SwordWave : WorldEntityBase
     private readonly Dictionary<EnemyHealth, uint> targets = new();
     private readonly SwordSkillInvulnerability invulnerability = new();
     private MaterialPropertyBlock block;
+    private MaterialPropertyBlock auraBlock;
     private PlayerController player;
+    private FixedMotionBody playerBody;
+    private Transform sheath;
     private PlayerWeaponTraits traits;
     private uint generation;
     private Action<CharacterController2D, Vector2> onHit;
     private LayerMask damageMask;
     private Mode mode;
-    private bool empowered, refunded;
     private int facing = 1, activeSequences, heartbeat;
-    private float scale = 1f, alpha;
+    private float alpha;
     private float age, endStart, traveled, moteDue;
     private Vector2 pos, direction;
     private float arcR, arcPhi, arcW, arcH, arcBack;
+    private float visualBodyThick, visualBite, visualBack;
+
+    private float spinAge, spinCharge, spinRemaining, spinMoteTimer;
+    private SoundHandle spinHandle;
 
     public bool IsLeapInvulnerable => invulnerability.Active;
     internal override bool PreserveAfterBossDefeat => player != null;
     public bool IsFlying => mode == Mode.Flying;
     public bool IsDone => mode == Mode.Linger || mode == Mode.Idle;
-    public bool Empowered => empowered;
+    public bool IsBladeAuraVisible => bladeAura != null && bladeAura.enabled;
     public float Traveled => traveled;
     public float WaveHeight => arcH * 2f;
+    public float VisualThickness => visualBodyThick;
+    public float VisualThicknessMultiplier => visualThicknessMultiplier;
     public int TargetCount => targets.Count;
     public float HitInterval => hitInterval;
-    public int HitsPerTarget => empowered ? empoweredHits : hits;
+    public int HitsPerTarget => hits;
     public Vector2 Front => pos;
 
     private bool SameLife => player != null && player.Health != null && !player.Health.IsDead && traits != null && traits.Generation == generation;
@@ -92,7 +110,9 @@ public sealed class SwordWave : WorldEntityBase
     {
         base.Awake();
         block = new MaterialPropertyBlock();   // MonoBehaviour 필드 초기화 중에는 만들 수 없다
+        auraBlock = new MaterialPropertyBlock();
         if (blade != null) blade.enabled = false;
+        if (bladeAura != null) bladeAura.enabled = false;
     }
 
     public override void OnSpawnedFromPool()
@@ -101,14 +121,18 @@ public sealed class SwordWave : WorldEntityBase
         invulnerability.End();
         targets.Clear();
         player = null;
+        playerBody = null;
+        sheath = null;
         traits = null;
         onHit = null;
         mode = Mode.Idle;
-        empowered = refunded = false;
         activeSequences = 0;
         age = traveled = 0f;
         arcH = 0f;
+        visualBodyThick = visualBite = visualBack = 0f;
+        spinAge = spinCharge = spinRemaining = spinMoteTimer = 0f;
         if (blade != null) blade.enabled = false;
+        StopSpin();
         if (motes != null)
         {
             motes.Clear(true);
@@ -116,7 +140,6 @@ public sealed class SwordWave : WorldEntityBase
         }
     }
 
-    // ================================================================= 도약
     /// <summary>기술이 시작되는 순간 부른다. 숨긴 채 Player의 도약 무적을 쥔다.</summary>
     public void BeginLeap(PlayerController owner)
     {
@@ -134,46 +157,68 @@ public sealed class SwordWave : WorldEntityBase
         if (mode == Mode.Leap) invulnerability.Hold();
     }
 
-    /// <summary>도약이 끝났다(정점). 무적을 풀고 발사를 기다린다.</summary>
-    public void EndLeap()
+    // 방출 96ms 전 칼날이 검집을 빠져나올 때 섬광이 가장 밝아진다.
+    public void HoldSpin(float elapsed, float duration)
+    {
+        heartbeat = Time.frameCount;
+        spinAge = Mathf.Max(0f, elapsed);
+        spinRemaining = duration - spinAge;
+        float u = Mathf.Clamp01(spinAge / Mathf.Max(.001f, duration));
+        float charge = .12f + .48f * (.52f * u + .48f * Smooth01(u));
+        float flash = Smooth01((.125f - spinRemaining) / .029f);
+        spinCharge = Mathf.Lerp(charge, 1f, flash) * Smooth01((spinRemaining - .026f) / .058f);
+    }
+
+    public void EndLeap(SoundOptions spinSound)
     {
         if (mode != Mode.Leap) return;
         invulnerability.End();
         mode = Mode.Armed;
+        spinAge = 0f;
+        spinCharge = 0f;
+        spinMoteTimer = 0f;
         heartbeat = Time.frameCount;
+        // 한 번만 재생하되 풀 반환이나 피격으로 중단되면 즉시 소리를 회수한다.
+        spinHandle = SoundManager.Instance?.PlayLoop(spinSound, player.transform.position, player.transform);
+        if (spinHandle != null && spinHandle.IsValid) spinHandle.GetSource().loop = false;
     }
 
     private void SetOwner(PlayerController owner)
     {
         player = owner;
+        playerBody = owner.GetComponent<FixedMotionBody>();
+        sheath = owner.model != null ? owner.model.transform.Find(SheathPath) : null;
         traits = owner.AbilityManager != null && owner.AbilityManager.AttackAbility != null ? owner.AbilityManager.AttackAbility.Traits : null;
         generation = traits != null ? traits.Generation : 0;
     }
 
     /// <summary>검기 앞점을 기준으로 정해진 각도에서 지형을 통과해 날아간다.</summary>
-    public void Launch(Vector2 front, int facing, float downAngle, bool empowered, WeaponBaseSO.DamageInfo info,
+    public void Launch(Vector2 front, int facing, float downAngle, WeaponBaseSO.DamageInfo info,
         LayerMask damageMask, Action<CharacterController2D, Vector2> onHitEnemy)
     {
         if (player == null && info.sourceOwner is PlayerController owner) SetOwner(owner);
         invulnerability.End();
+        StopSpin();
         if (player == null) { mode = Mode.Idle; ForceReturnToPool(); return; }
         this.facing = facing >= 0 ? 1 : -1;
-        this.empowered = empowered;
         this.damageMask = damageMask;
         damageInfo = info;
         onHit = onHitEnemy;
-        scale = empowered ? empoweredScale : 1f;
-        arcH = halfHeight * scale;
-        arcBack = tipBack * scale;
-        arcW = thickness * scale;
+        arcH = halfHeight;
+        arcBack = tipBack;
+        arcW = thickness;
         arcR = (arcH * arcH + arcBack * arcBack) / (2f * arcBack);
         arcPhi = Mathf.Asin(Mathf.Clamp(arcH / arcR, 0f, 1f));
+        // 시각 두께만 넓히고 양 끝과 실제 판정은 유지한다.
+        visualBodyThick = arcW * Mathf.Max(1f, visualThicknessMultiplier);
+        visualBite = Mathf.Max(0.62f, visualBodyThick * visualBackBiteRatio);
+        visualBack = visualBodyThick + visualBite;
+
         alpha = -Mathf.Abs(downAngle);
         float radians = alpha * Mathf.Deg2Rad;
         direction = new Vector2(this.facing * Mathf.Cos(radians), Mathf.Sin(radians));
         pos = front;
         age = traveled = moteDue = 0f;
-        refunded = false;
         targets.Clear();
         mode = Mode.Flying;
         Collect(pos);
@@ -211,10 +256,11 @@ public sealed class SwordWave : WorldEntityBase
     private void LateUpdate()
     {
         if (isReturning) return;
-        // 도약·발사 대기 중에 기술 코루틴이 멈췄다(공격이 끊김) → 무적을 풀고 사라진다.
+        // 코루틴이 중단되면 무적과 소리, 발도 잔상을 함께 정리한다.
         if ((mode == Mode.Leap || mode == Mode.Armed) && heartbeat != Time.frameCount)
         {
             invulnerability.End();
+            StopSpin();
             mode = Mode.Idle;
             ForceReturnToPool();
             return;
@@ -226,6 +272,7 @@ public sealed class SwordWave : WorldEntityBase
     private void OnDisable()
     {
         invulnerability.End();
+        StopSpin();
     }
 
     private void Fly(float dt)
@@ -257,9 +304,10 @@ public sealed class SwordWave : WorldEntityBase
         mode = Mode.Linger;
         endStart = age;
         if (blade != null) blade.enabled = false;
+        if (bladeAura != null) bladeAura.enabled = false;
     }
 
-    // 초승달 띠를 따라 각 점의 이번 프레임 이동 경로를 덮는 상자로 판정한다.
+    // 초승달 띠를 따라 각 점의 이번 프레임 이동 경로를 덮는 상자로 판정한다(기존 판정 범위 100% 보존).
     private void Collect(Vector2 previous)
     {
         if (!SameLife || player.Motor == null) return;
@@ -274,7 +322,7 @@ public sealed class SwordWave : WorldEntityBase
             float w = Width(theta);
             float r = arcR - w * 0.5f;
             var local = new Vector2(-arcR + r * Mathf.Cos(theta), r * Mathf.Sin(theta));
-            var size = new Vector2(distance + w + 0.3f * scale, spacing * 1.2f);
+            var size = new Vector2(distance + w + 0.3f, spacing * 1.2f);
             Vector2 sliceCenter = center + ToWorld(local);
             int count = player.Motor.OverlapAttackBox(sliceCenter, size, angle, overlaps, damageMask);
             for (int c = 0; c < count; c++)
@@ -299,13 +347,8 @@ public sealed class SwordWave : WorldEntityBase
         if (!WeaponTraitEffects.ApplyEnemyHit(enemy, first, point) || !SameLife) yield break;
 
         targets[enemy] = targetLife;
-        if (empowered && !refunded && refundResolve > 0)
-        {
-            refunded = true;
-            traits.ChangeResolve(refundResolve);
-        }
         onHit?.Invoke(player, point);
-        var cue = empowered ? WeaponTraitCue.SwordWaveHeavyHit : WeaponTraitCue.SwordWaveHit;
+        const WeaponTraitCue cue = WeaponTraitCue.SwordWaveHit;
         PlayStackedHit(cue, popupContact, enemy, targetLife);
 
         // 거리·겹침을 다시 검사하지 않는다. 풀에서 재사용된 적은 이전 타격을 이어받지 않는다.
@@ -339,20 +382,27 @@ public sealed class SwordWave : WorldEntityBase
         return enemy != null ? (Vector2)enemy.transform.position : pos;
     }
 
+
     private void EmitPath(Vector2 from, float distance)
     {
         if (motes == null || distance <= 0f) return;
-        float spacing = moteSpacing / (empowered ? 1.5f : 1f);
+        float spacing = moteSpacing;
         for (; moteDue <= distance; moteDue += spacing)
         {
-            // 시안 A1 직선 코리더: ±arcH 범위 내부에서 100% 직선 평행하게 뒤로 흐르는 고속 파편
-            float theta = arcPhi * UnityEngine.Random.Range(-0.94f, 0.94f);
-            float depth = UnityEngine.Random.Range(0f, Width(theta));
-            var local = new Vector2(-arcR + (arcR - depth) * Mathf.Cos(theta), (arcR - depth) * Mathf.Sin(theta));
+            // 광폭 초승달 본체(±arcH 내부)에서 100% 직선 평행하게 뒤로 흐르는 고속 오오라 파편
+            float u = UnityEngine.Random.Range(-0.94f, 0.94f);
+            float baseU = Mathf.Clamp01(1f - u * u);
+            float ox = -visualBack * (1f - Mathf.Pow(baseU, 0.58f));
+            float ix = -visualBack + visualBite * Mathf.Pow(baseU, 0.74f);
+            var local = new Vector2(UnityEngine.Random.Range(ix, ox), u * arcH);
+            Color c = UnityEngine.Random.value < 0.34f
+                ? new Color(1f, 0.90f, 0.28f, 1f)
+                : (UnityEngine.Random.value < 0.5f ? new Color(1f, 0.32f, 0.88f, 1f) : new Color(0.24f, 0.92f, 1f, 1f));
             var particle = new ParticleSystem.EmitParams
             {
                 position = World3(from + direction * moteDue + ToWorld(local)),
-                velocity = -direction * UnityEngine.Random.Range(4.5f, 11.5f),
+                velocity = -direction * UnityEngine.Random.Range(4.8f, 12.0f),
+                startColor = c,
             };
             motes.Emit(particle, 1);
         }
@@ -362,7 +412,15 @@ public sealed class SwordWave : WorldEntityBase
     // ================================================================= 그리기
     private void Render()
     {
-        if (mode == Mode.Idle || mode == Mode.Leap || mode == Mode.Armed || mode == Mode.Linger)
+        if (mode == Mode.Armed)
+        {
+            if (blade != null && blade.enabled) blade.enabled = false;
+            RenderSpinBladeAura();
+            return;
+        }
+        if (bladeAura != null && bladeAura.enabled) bladeAura.enabled = false;
+
+        if (mode == Mode.Idle || mode == Mode.Leap || mode == Mode.Linger)
         {
             if (blade != null && blade.enabled) blade.enabled = false;
             return;
@@ -371,11 +429,11 @@ public sealed class SwordWave : WorldEntityBase
         transform.localScale = new Vector3(facing, 1f, 1f);
         if (blade == null) return;
         float fade = mode == Mode.Fading ? 1f - Smooth01((age - endStart) / fadeTime) : 1f;
-        // 초승달 둘레의 빛 번짐과 뒤쪽 잔상까지 사각형 안에 담는다.
-        float front = glowPad;
-        float wakeLength = trailLength * scale;
-        float back = arcBack + wakeLength + glowPad;
-        float half = arcH + glowPad;
+        // 광폭 초승달 둘레의 오오라·핑크/골드 성광·뒤쪽 직선 레일까지 넉넉히 사각형 안에 담는다.
+        float front = glowPad + 0.65f;
+        float wakeLength = trailLength;
+        float back = visualBack + wakeLength + glowPad;
+        float half = arcH + glowPad + 0.50f;
         var rect = new Vector4(-back, -half, back + front, half * 2f);
         if (blade.sprite != null)
         {
@@ -388,15 +446,76 @@ public sealed class SwordWave : WorldEntityBase
         blade.GetPropertyBlock(block);
         block.SetVector(RectId, rect);
         block.SetVector(ArcId, new Vector4(arcR, arcPhi, arcW, arcH));
+        block.SetVector(ShapeId, new Vector4(visualBodyThick, visualBack, visualBite, auraGain));
         block.SetFloat(AgeId, age);
         block.SetFloat(FadeId, fade);
         block.SetVector(TrailId, new Vector4(wakeLength, Mathf.Min(wakeLength, traveled), 0f, 0f));
-        block.SetFloat(EmpoweredId, empowered ? 1f : 0f);
         blade.SetPropertyBlock(block);
     }
 
+    private void StopSpin()
+    {
+        spinHandle?.Stop();
+        spinHandle = null;
+        if (bladeAura != null) bladeAura.enabled = false;
+        if (drawTrail != null) drawTrail.Clear();
+    }
+
+    private void RenderSpinBladeAura()
+    {
+        if (bladeAura == null || bladeAura.sprite == null || player == null || sheath == null) return;
+
+        // 검집 메시의 입구가 로컬 y = 0.405다. 흔들리는 모델과 좌우 반전, 물리 보간을 함께 반영한다.
+        Vector3 offset = playerBody != null && playerBody.isActiveAndEnabled
+            ? playerBody.PresentationPosition - player.transform.position : Vector3.zero;
+        Vector3 at = sheath.TransformPoint(new Vector3(0f, .405f, 0f)) + offset;
+        Vector3 axis = sheath.TransformVector(Vector3.up);
+        transform.SetPositionAndRotation(at, Quaternion.Euler(0f, 0f, Mathf.Atan2(axis.y, axis.x) * Mathf.Rad2Deg));
+        transform.localScale = Vector3.one;
+
+        float size = Mathf.Lerp(.90f, 3.90f, spinCharge);
+        Vector2 bounds = bladeAura.sprite.bounds.size;
+        bladeAura.transform.localPosition = Vector3.zero;
+        bladeAura.transform.localRotation = Quaternion.identity;
+        bladeAura.transform.localScale = new Vector3(size / bounds.x, size / bounds.y, 1f);
+        bladeAura.enabled = spinCharge > .001f;
+        auraBlock.SetFloat(AgeId, spinAge);
+        auraBlock.SetFloat(ChargeId, spinCharge);
+        auraBlock.SetFloat(AlphaId, spinCharge);
+        auraBlock.SetFloat(AuraGainId, auraGain);
+        bladeAura.SetPropertyBlock(auraBlock);
+
+        // 칼집을 떠난 뒤에는 섬광 궤적을 닫는다. 발사 위치로 순간이동하는 선을 남기지 않는다.
+        if (drawTrail != null)
+        {
+            if (spinRemaining > .082f && Time.deltaTime > 0f) drawTrail.AddPosition(at);
+            auraBlock.SetFloat(RibbonId, 1f);
+            auraBlock.SetFloat(AlphaId, Smooth01(spinAge / .055f) * Smooth01((spinRemaining - .025f) / .071f));
+            drawTrail.SetPropertyBlock(auraBlock);
+            auraBlock.Clear();
+        }
+
+        if (motes == null || spinCharge <= .01f) return;
+        spinMoteTimer += Time.deltaTime;
+        float interval = Mathf.Lerp(.04f, .005f, spinCharge);
+        if (spinMoteTimer < interval) return;
+        int count = Mathf.Min(8, Mathf.FloorToInt(spinMoteTimer / interval));
+        spinMoteTimer = Mathf.Repeat(spinMoteTimer, interval);
+        for (int i = 0; i < count; i++)
+        {
+            motes.Emit(new ParticleSystem.EmitParams
+            {
+                position = at,
+                velocity = UnityEngine.Random.insideUnitCircle * (1f + 4f * spinCharge),
+                startColor = i % 2 == 0 ? new Color(1f, .84f, .33f) : new Color(1f, .35f, .74f),
+                startLifetime = UnityEngine.Random.Range(.08f, .16f),
+                startSize = .04f + .055f * spinCharge
+            }, 1);
+        }
+    }
+
     // ================================================================= 모양 계산
-    // 초승달: 앞점에서 arcR 뒤의 중심을 도는 원호(바깥 가장자리). 각도 theta(0 = 앞, ±arcPhi = 두 끝)에서 두께 Width(theta).
+    // 초승달 판정 폭: 앞점에서 arcR 뒤의 중심을 도는 원호. 각도 theta(0 = 앞, ±arcPhi = 두 끝)에서 두께 Width(theta).
     private float Width(float theta)
     {
         float u = theta / Mathf.Max(arcPhi, 1e-3f);

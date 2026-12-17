@@ -18,15 +18,11 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private RejectionReason lastAttackRejection;
     private float nextRepeatedRejectionTime;
 
-    /// <summary>일격필살에 스택이 부족하면 현재 스택을, 요구 표시가 필요 없으면 -1을 반환합니다.</summary>
-    public int GetFinisherRequirementStacks(WeaponBaseSO weapon) =>
-        weapon is SwordFinisherWeaponSO && Traits != null && Traits.Resolve < PlayerWeaponTraits.ResolveCapacity
-            ? Traits.Resolve : -1;
+    /// <summary>기술에 필요한 필살 스택이 부족하면 현재 스택을, 요구 표시가 필요 없으면 -1을 반환합니다.</summary>
     public int GetResolveRequirementStacks(WeaponBaseSO weapon, out int required)
     {
-        required = weapon is SwordWaveWeaponSO wave ? wave.EmpowerCost : PlayerWeaponTraits.ResolveCapacity;
-        if (weapon is not SwordWaveWeaponSO) return GetFinisherRequirementStacks(weapon);
-        return Traits != null && Traits.Resolve < required ? Traits.Resolve : -1;
+        required = weapon != null ? weapon.ResolveCost : 0;
+        return required > 0 && Traits != null && Traits.Resolve < required ? Traits.Resolve : -1;
     }
     public string ActiveArmamentId => GetEquippedArmament(currentSetIndex)?.armamentId;
     public bool IsMachineGunAttacking => IsNormalAttackRunning && selectedWeapon is MachineGunWeaponSO;
@@ -1378,7 +1374,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private RejectionReason GetTraitBlock(WeaponBaseSO weapon)
     {
-        if (GetFinisherRequirementStacks(weapon) >= 0) return RejectionReason.Resolve;
+        if (GetResolveRequirementStacks(weapon, out _) >= 0) return RejectionReason.Resolve;
         if (Traits != null && Traits.OverheatRemaining > 0f
             && (weapon is RailgunWeaponSO || weapon is RailgunChargeWeaponSO
                 || weapon is StarSpearWeaponSO || weapon is LaserWeaponSO))
@@ -1904,7 +1900,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private void StartWindup()
     {
         TrainingChecklistEffects.For(controller)?.MarkAttack();
-        if (selectedWeapon is SwordFinisherWeaponSO) Traits.ChangeResolve(-PlayerWeaponTraits.ResolveCapacity);
+        if (selectedWeapon.ResolveCost > 0) Traits.ChangeResolve(-selectedWeapon.ResolveCost);
         FinishModelReturn();
         attackRun++;
         rifleShotQueued = false;

@@ -2,12 +2,22 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// 돌진 베기(SwordDashWeaponSO) B2 즉발 리메이크(2026-12-17).
-// - 기존 납도 지연(cutDelay=0.12s)을 제거해, 돌진이 적을 통과하는 바로 그 프레임에 즉시 1타를 적용한다.
-// - 타격 횟수(4타)와 타격 간격(1/15초)은 기존 규격을 그대로 유지한다.
-// - 판정은 CharacterController2D.Motor.OverlapAttackBox 단일 경로를 사용해 고속 돌진(135칸/초)에서도 누락 없이 실시간 포착한다.
-// - 돌진 경로 위 4겹 네온 잔상(afterImages)과 B2 셰이더(광폭 절단선 + 상하 평행 네온 레일 + 정제 3선 즉발 참격 + 번개)를 동기화한다.
-// - Begin ~ Finish 동안 Player 무적(SwordSkillInvulnerability)을 유지하고, 공격이 끊기면 스스로 마무리하며 해제한다.
+// 돌진 베기(SwordDashWeaponSO)가 지나간 길에 남기는 궤적·번개·칼자국과 그 길의 판정(2026-11-17).
+// 사용자 지시 "이동한 거리 사이의 공간에 다단히트(4타, 히트 판정은 한 번으로 그냥 연출로 4번 맞는 것) 데미지가 들어가",
+//   "지나간 궤적을 확실히 보여 주고(이펙트가 0.5초는 남아 있어야 함), 칼자국 효과가 여러 방향(아주 약간의 텀을 두고 순차적으로)으로 추가로 나오도록".
+//   2차: "데미지 틱 들어가는 속도를 빠르게, 이펙트도 더 빠르게 나타나게 해(1.5배)" — 타격 간격 0.1초 → 1/15초, 칼자국도 같은 비율로 빨라진다.
+//   3차(2026-11-18): Sephiria '도'의 '특수 공격: 일섬'을 참고한 업그레이드 — 도착한 뒤 바로 베지 않고 납도(cutDelay) 뒤 '베는 순간'에
+//   지나간 길의 적이 한꺼번에 베인다. 그 직전에 납도 소리(칼집에 칼이 들어가는 찰칵)를 내고, 마지막 타격은 마무리 적중 Feedback을 쓴다.
+// - 돌진이 시작될 때 꺼낸다(풀). 돌진하는 동안 궤적이 Player를 따라 자란다. Player의 위치를 읽기만 하고 옮기지 않는다.
+// - 돌진이 끝나면(Finish) 시작점부터 끝점까지의 상자를 물리 틱 두 번 동안만 켜서 그 안의 적을 한 번 모은다. 그 뒤로는 판정하지 않는다.
+//   모인 적은 베는 순간(돌진이 끝나고 cutDelay 뒤)에 첫 타격을 받고, 그때부터 hitInterval 간격으로 hitCount번까지 맞는다(나중에 길로 들어온 적은 맞지 않는다).
+//   피해·쉴드·넉백·게이지·적중 Feedback은 근접 판정(MeleeHitbox)과 같은 길을 쓴다.
+// - Player의 공격이 도중에 끊겨(피격·잡기) Finish를 받지 못하면, 그때까지 지나온 길로 스스로 마무리한다.
+// - 모양은 Player/SwordDashSlash 셰이더가 사각형 하나에 그리고, 이 스크립트는 값만 MaterialPropertyBlock으로 넘긴다.
+//   궤적의 머리는 화면에 보이는 Player(FixedMotionBody의 보간 자세)를 따라간다. 시간은 게임 시간(Time.time)이라 히트스톱 동안 멈춘다.
+//   셰이더의 _Age는 '베는 순간부터의 시간'(음수 = 돌진·납도 중)이고, _CutClock은 베는 순간의 _Clock이다.
+// - 2026-11-21 무장 특성 3차 사용자 지시 "돌진 베기의 돌진에는 이제 무적": 돌진이 시작되는 Begin부터 도착(Finish)까지 Player 무적을 쥔다
+//   (SwordSkillInvulnerability — 기존 IsInvincible을 쓰고 반격 성공 무적과 겹쳐도 안전). 공격이 끊겨 Track이 멈추면 스스로 Finish하며 풀고, 꺼질 때도 푼다.
 [DefaultExecutionOrder(110)]   // FixedMotionPresentation(99)이 이 프레임의 보간 자세를 계산한 뒤에 읽는다
 public class SwordDashSlash : WorldEntityBase
 {
@@ -16,43 +26,34 @@ public class SwordDashSlash : WorldEntityBase
     private static readonly int HeadId = Shader.PropertyToID("_Head");
     private static readonly int AgeId = Shader.PropertyToID("_Age");
     private static readonly int ClockId = Shader.PropertyToID("_Clock");
-    private static readonly int CutClockId = Shader.PropertyToID("_CutClock");
     private static readonly int MarkGapId = Shader.PropertyToID("_MarkGap");
-    private static readonly int DashDurationId = Shader.PropertyToID("_DashDuration");
-
-    private static readonly float[] GhostFractions = { 0.16f, 0.40f, 0.64f, 0.86f };
-    private static readonly Color GhostCyan = new(0.22f, 0.78f, 1.00f, 1f);
-    private static readonly Color GhostPink = new(1.00f, 0.36f, 0.78f, 1f);
+    private static readonly int CutClockId = Shader.PropertyToID("_CutClock");
 
     [Header("Trail")]
     [SerializeField] private SpriteRenderer trail;
-    [Tooltip("돌진 경로에 남는 4겹 네온 잔상(Prefab 자식, 풀 재사용).")]
-    [SerializeField] private SpriteRenderer[] afterImages;
-    [SerializeField, Min(0.05f)] private float afterImageLife = 0.16f;
-    [Tooltip("그리는 사각형이 시작점 뒤·끝점 앞으로 더 나가는 거리와 위아래 반높이(칸).")]
+    [Tooltip("그리는 사각형이 시작점 뒤·끝점 앞으로 더 나가는 거리와 위아래 반높이(칸). 비스듬한 칼자국이 잘리지 않을 만큼 둔다.")]
     [SerializeField, Min(0f)] private float padBack = 2f;
     [SerializeField, Min(0f)] private float padFront = 2.5f;
     [SerializeField, Min(0.1f)] private float halfHeight = 2.4f;
-    [Tooltip("돌진이 끝난 뒤 사라질 때까지(초). 4타(3/15=0.20s) 및 궤적 소멸(0.64s)보다 길어야 한다.")]
-    [SerializeField, Min(0.1f)] private float lifeAfterDash = 0.85f;
+    [Tooltip("돌진이 끝난 뒤 사라질 때까지(초). 납도 시간(cutDelay) + 셰이더의 궤적이 사라지는 시각·마지막 칼자국이 사라지는 시각보다 길어야 한다.")]
+    [SerializeField, Min(0.1f)] private float lifeAfterDash = 1.1f;
 
     [Header("Cut")]
-    [Tooltip("도착 후 베기 지연(초). B2 즉발 리메이크에서는 0초로 돌진 통과 즉시 타격한다.")]
-    [SerializeField, Min(0f)] private float cutDelay = 0f;
-    [Tooltip("납도 지연음 리드(초). cutDelay > 0일 때만 사용한다.")]
-    [SerializeField, Min(0f)] private float sheatheLead = 0f;
+    [Tooltip("도착한 뒤 베는 순간까지(초) — 칼을 집어넣는 납도 시간. 이 동안 번개만 지지직거리고, 베는 순간 직선이 번쩍이며 첫 타격이 들어간다. 판정 상자를 켜 두는 시간(물리 틱 두 번)보다 길어야 한다.")]
+    [SerializeField, Min(0.03f)] private float cutDelay = 0.12f;
+    [Tooltip("납도 소리(칼집에 칼이 들어가는 찰칵)를 베는 순간보다 이만큼 먼저 낸다(초).")]
+    [SerializeField, Min(0f)] private float sheatheLead = 0.03f;
 
     [Header("Hit")]
-    [Tooltip("모인 적이 맞는 횟수와 간격(초). 기존 4타 · 1/15초 간격을 그대로 유지한다.")]
+    [Tooltip("모인 적이 맞는 횟수와 간격(초). 판정은 한 번만 하고 같은 적들이 이 횟수만큼 맞는다.")]
     [SerializeField, Min(1)] private int hitCount = 4;
     [SerializeField, Min(0.01f)] private float hitInterval = 1f / 15f;
-    [Tooltip("호환용 칼자국 비율 필드.")]
-    [SerializeField, Min(1)] private int marksPerHit = 1;
+    [Tooltip("타격 한 번마다 그어지는 칼자국 수. 칼자국 간격 = 타격 간격 / 이 수.")]
+    [SerializeField, Min(1)] private int marksPerHit = 2;
     [Tooltip("판정 상자: 시작점 뒤·끝점 앞으로 닿는 거리와 위아래 반높이(칸).")]
     [SerializeField, Min(0f)] private float hitBack = 0.5f;
     [SerializeField, Min(0f)] private float hitFront = 1f;
     [SerializeField, Min(0.1f)] private float hitHalfHeight = 1.4f;
-    [SerializeField] private LayerMask enemyLayerMask;
     [Tooltip("돌진이 이 시간(초)을 넘도록 끝나지 않으면 지나온 길로 스스로 마무리한다.")]
     [SerializeField, Min(0.05f)] private float maxDashTime = 0.6f;
 
@@ -60,15 +61,13 @@ public class SwordDashSlash : WorldEntityBase
     {
         public EnemyHealth health;
         public Collider2D body;
-        public float hitStartTime;
-        public int hitsGiven;
     }
 
-    private readonly List<Target> targets = new(16);
+    private const int CollectTicks = 2;   // 판정 상자를 켜 두는 물리 틱 수
+
+    private readonly List<Target> targets = new();
     private readonly HashSet<HealthBase> seen = new();
-    private readonly Collider2D[] overlapBuffer = new Collider2D[32];
-    private readonly float[] ghostSpawnTimes = new float[4];
-    private readonly SwordSkillInvulnerability invulnerability = new();
+    private readonly SwordSkillInvulnerability invulnerability = new();   // 돌진하는 동안의 Player 무적
     private MaterialPropertyBlock block;
     private BoxCollider2D box;
     private FeedbackDataSO hitFeedback, finalHitFeedback, sheatheFeedback, cutFeedback;
@@ -76,41 +75,40 @@ public class SwordDashSlash : WorldEntityBase
     private bool resolveAwarded;
     private Vector4 rect;
     private int facing = 1;
-    private float plannedLength, dashDuration = 1f / 15f, length, head, dashAge;
-    private float beginTime;
-    private float finishTime;
-    private float firstHitTime = -1f;
-    private int hitsGiven, lastTrackFrame;
+    private float plannedLength, length, head, dashAge;
+    private float beginTime;               // 돌진을 시작한 시각(번개가 깜빡이는 시각의 기준)
+    private float finishTime;              // 돌진이 끝난 시각
+    private float firstHitTime = -1f;      // 첫 타격을 준 시각(-1 = 아직 모인 적이 없다). 뒤의 타격은 여기서부터 hitInterval 간격이다
+    private int hitsGiven, collectTicks, lastTrackFrame;
     private bool running, finished, sheathed, cutPlayed;
 
     public bool IsRunning => running && !isReturning;
     public bool IsFinished => finished;
     public int Facing => facing;
-    public float Length => length;
-    public float Head => head;
-    public float Age => finished ? Time.time - finishTime : -1f;
-    public float CutDelay => cutDelay;
+    public float Length => length;                 // 지나온 길의 길이(칸). 돌진이 끝나면 고정된다
+    public float Head => head;                     // 궤적이 그려진 곳까지의 거리(칸)
+    public float Age => finished ? Time.time - finishTime : -1f;   // 돌진이 끝난 뒤 흐른 시간(초)
+    public float CutDelay => cutDelay;                             // 도착 → 베는 순간(초)
     public float SheatheLead => sheatheLead;
-    public bool Sheathed => sheathed;
+    public bool Sheathed => sheathed;                              // 납도 소리를 냈는지
     public float FirstHitTime => firstHitTime;
-    public int HitsGiven => hitsGiven;
+    public int HitsGiven => hitsGiven;             // 지금까지 준 타격 수(모을 때의 첫 타격 포함)
     public int TargetCount => targets.Count;
     public int HitCount => hitCount;
     public float HitInterval => hitInterval;
     public float MarkGap => hitInterval / Mathf.Max(1, marksPerHit);
     public float LifeAfterDash => lifeAfterDash;
-    public bool IsCollecting => running && !finished;
-    public bool IsInvulnerable => invulnerability.Active;
+    public bool IsCollecting => box != null && box.enabled;
+    public bool IsInvulnerable => invulnerability.Active;   // 돌진 무적을 쥐고 있는지(돌진 중 = true, 도착·끊김 뒤 = false)
     public Bounds HitBounds => box != null ? box.bounds : default;
 
     protected override void Awake()
     {
         base.Awake();
         box = col as BoxCollider2D;
-        block = new MaterialPropertyBlock();
+        block = new MaterialPropertyBlock();   // MonoBehaviour 필드 초기화 중에는 만들 수 없다
         if (trail == null) trail = GetComponentInChildren<SpriteRenderer>(true);
         if (box != null) box.enabled = false;
-        HideAfterImages();
     }
 
     public override void OnSpawnedFromPool()
@@ -124,13 +122,13 @@ public class SwordDashSlash : WorldEntityBase
         running = finished = sheathed = cutPlayed = false;
         length = head = dashAge = 0f;
         firstHitTime = -1f;
-        hitsGiven = 0;
+        hitsGiven = collectTicks = 0;
         invulnerability.End();
         if (box != null) box.enabled = false;
         if (trail != null) trail.enabled = false;
-        HideAfterImages();
     }
 
+    // hitFeedback = 마지막이 아닌 타격, finalHitFeedback = 마지막(hitCount번째) 타격(없으면 hitFeedback), sheatheFeedback = 베기 직전의 납도 소리
     public void SetHit(FeedbackDataSO hitFeedback, FeedbackDataSO finalHitFeedback, FeedbackDataSO sheatheFeedback,
         FeedbackDataSO cutFeedback, Action<CharacterController2D, Vector2> onHitEnemy)
     {
@@ -141,12 +139,11 @@ public class SwordDashSlash : WorldEntityBase
         this.onHitEnemy = onHitEnemy;
     }
 
-    // 돌진 시작 순간. 시작점 즉시 판정으로 근접한 적도 0ms에 타격한다.
-    public void Begin(int facing, float plannedLength, float dashSpeed = 135f)
+    // 돌진이 시작되는 순간. 이 개체는 시작점에 놓여 있다. plannedLength = 막히지 않았을 때 나아갈 거리.
+    public void Begin(int facing, float plannedLength)
     {
         this.facing = facing >= 0 ? 1 : -1;
         this.plannedLength = Mathf.Max(0.1f, plannedLength);
-        this.dashDuration = this.plannedLength / Mathf.Max(dashSpeed, 1f);
         running = true;
         finished = sheathed = cutPlayed = false;
         length = head = dashAge = 0f;
@@ -154,8 +151,8 @@ public class SwordDashSlash : WorldEntityBase
         hitsGiven = 0;
         beginTime = Time.time;
         lastTrackFrame = Time.frameCount;
-        if (owner is PlayerController player) invulnerability.Begin(player);
-        transform.localScale = new Vector3(this.facing, 1f, 1f);
+        if (owner is PlayerController player) invulnerability.Begin(player);   // 돌진하는 동안 무적(도착·끊김에 푼다)
+        transform.localScale = new Vector3(this.facing, 1f, 1f);   // 왼쪽으로 돌진하면 그림과 판정을 함께 뒤집는다
 
         float width = this.plannedLength + padBack + padFront;
         rect = new Vector4(-padBack, -halfHeight, width, halfHeight * 2f);
@@ -166,42 +163,35 @@ public class SwordDashSlash : WorldEntityBase
             trail.transform.localScale = new Vector3(width / size.x, halfHeight * 2f / size.y, 1f);
             trail.enabled = true;
         }
-        HideAfterImages();
-
-        if (cutDelay <= 0f)
-        {
-            cutPlayed = true;
-            if (cutFeedback != null && FeedbackPlayer.Instance != null)
-                FeedbackPlayer.Instance.Play(cutFeedback, transform.position);
-        }
-
-        UpdateBoxShape();
-        CollectSwept();
         Apply();
     }
 
-    // 돌진 중 매 프레임 및 물리 틱마다 호출되어 지나친 적에게 즉시 1타를 적용한다.
+    // 돌진하는 동안 프레임마다 불린다. 호출이 끊기면(공격이 끊김) 다음 LateUpdate에서 스스로 마무리한다.
     public void Track(Vector3 ownerPosition)
     {
         if (!running || finished) return;
         lastTrackFrame = Time.frameCount;
         invulnerability.Hold();
         Advance(ownerPosition);
-        UpdateBoxShape();
-        CollectSwept();
     }
 
-    // 돌진 완료(또는 벽/끊김). 최종 구간을 한 번 더 포착한 뒤 수집을 종료하고 무적을 해제한다.
+    // 돌진이 끝난 순간(도착). 지나온 길의 상자를 잠깐 켜서 그 안의 적을 한 번 모은다. 베는 것은 납도(cutDelay) 뒤다.
     public void Finish(Vector3 ownerPosition)
     {
         if (!running || finished) return;
-        invulnerability.End();
+        invulnerability.End();   // 도착(또는 끊김) = 돌진 끝. 납도·베기 동안은 무적이 아니다
         Advance(ownerPosition);
-        UpdateBoxShape();
-        CollectSwept();
         finished = true;
         finishTime = Time.time;
-        if (box != null) box.enabled = false;
+        firstHitTime = -1f;
+        hitsGiven = 0;
+        if (box != null)
+        {
+            box.size = new Vector2(length + hitBack + hitFront, hitHalfHeight * 2f);
+            box.offset = new Vector2((length + hitFront - hitBack) * 0.5f, 0f);
+            collectTicks = 0;
+            box.enabled = true;
+        }
         Apply();
     }
 
@@ -211,60 +201,18 @@ public class SwordDashSlash : WorldEntityBase
         length = Mathf.Clamp(Mathf.Max(length, moved), 0f, plannedLength);
     }
 
-    private void UpdateBoxShape()
-    {
-        if (box == null) return;
-        box.size = new Vector2(length + hitBack + hitFront, hitHalfHeight * 2f);
-        box.offset = new Vector2((length + hitFront - hitBack) * 0.5f, 0f);
-    }
-
-    private LayerMask ResolveEnemyMask()
-    {
-        if (enemyLayerMask.value != 0) return enemyLayerMask;
-        int enemy = LayerMask.GetMask("Enemy");
-        return enemy != 0 ? enemy : ~0;
-    }
-
-    // RaycastMotor2D 단일 공격 질의 경로로 현재까지 지나온 구간의 적을 실시간 포착하고 즉시 1타를 넣는다.
-    private void CollectSwept()
-    {
-        if (owner == null || owner.Motor == null) return;
-        float spanW = length + hitBack + hitFront;
-        float centerLocalX = (length + hitFront - hitBack) * 0.5f;
-        Vector2 worldCenter = (Vector2)transform.position + new Vector2(centerLocalX * facing, 0f);
-        Vector2 worldSize = new Vector2(spanW, hitHalfHeight * 2f);
-
-        int count = owner.Motor.OverlapAttackBox(worldCenter, worldSize, 0f, overlapBuffer, ResolveEnemyMask());
-        float now = Time.time;
-        for (int i = 0; i < count; i++)
-        {
-            Collider2D other = overlapBuffer[i];
-            if (other == null) continue;
-            if (other.GetComponentInParent<HealthBase>() is not EnemyHealth enemy || !seen.Add(enemy)) continue;
-
-            var target = new Target
-            {
-                health = enemy,
-                body = other,
-                hitStartTime = cutDelay <= 0f ? now : -1f,
-                hitsGiven = 0,
-            };
-
-            if (cutDelay <= 0f)
-            {
-                if (firstHitTime < 0f) firstHitTime = now;
-                var firstFb = hitCount <= 1 ? finalHitFeedback : hitFeedback;
-                Strike(target, firstFb);
-                target.hitsGiven = 1;
-                if (hitsGiven < 1) hitsGiven = 1;
-            }
-            targets.Add(target);
-        }
-    }
-
     private void FixedUpdate()
     {
-        if (running && !finished) invulnerability.Hold();
+        // FixedUpdate는 그 틱의 물리 계산보다 먼저 온다. 켠 뒤 물리 계산을 CollectTicks번 지나면 끈다.
+        if (box != null && box.enabled && ++collectTicks > CollectTicks) box.enabled = false;
+        if (running && !finished) invulnerability.Hold();   // 물리 틱 사이에 반격 무적이 끝났어도 판정 전에 다시 켠다
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (!finished || box == null || !box.enabled) return;
+        if (other.GetComponentInParent<HealthBase>() is not EnemyHealth enemy || !seen.Add(enemy)) return;
+        targets.Add(new Target { health = enemy, body = other });   // 모으기만 한다. 첫 타격은 베는 순간에 준다
     }
 
     private void LateUpdate()
@@ -278,66 +226,46 @@ public class SwordDashSlash : WorldEntityBase
             if (ownerGone || Time.frameCount != lastTrackFrame || dashAge > maxDashTime)
                 Finish(ownerGone ? transform.position + Vector3.right * (facing * length) : owner.transform.position);
         }
-        else if (cutDelay > 0f)
+        else
         {
+            // 납도: 베는 순간보다 sheatheLead 먼저 칼집에 칼이 들어가는 소리를 한 번 낸다(모인 적이 없어도).
             float cutTime = finishTime + cutDelay;
-            if (!sheathed && sheatheLead > 0f && Time.time >= cutTime - sheatheLead)
+            if (!sheathed && Time.time >= cutTime - sheatheLead)
             {
                 sheathed = true;
                 if (sheatheFeedback != null && FeedbackPlayer.Instance != null)
                     FeedbackPlayer.Instance.Play(sheatheFeedback, owner != null ? owner.transform.position : transform.position + Vector3.right * (facing * length));
             }
+            // 첫 참격음은 히트 대상 유무와 무관하게 판정과 같은 프레임에 한 번 난다.
             if (!cutPlayed && Time.time >= cutTime)
             {
                 cutPlayed = true;
                 if (cutFeedback != null && FeedbackPlayer.Instance != null)
                     FeedbackPlayer.Instance.Play(cutFeedback, owner != null ? owner.transform.position : transform.position);
             }
-        }
-
-        // 각 적의 첫 적중 시각(hitStartTime)부터 기존 간격(1/15초)으로 4타까지 전달한다.
-        float now = Time.time;
-        for (int i = 0; i < targets.Count; i++)
-        {
-            Target target = targets[i];
-            float baseTime = target.hitStartTime >= 0f ? target.hitStartTime : (finished ? finishTime + cutDelay : float.PositiveInfinity);
-            if (now < baseTime) continue;
-
-            while (target.hitsGiven < hitCount && now >= baseTime + target.hitsGiven * hitInterval)
+            // n번째 타격(첫 타격 = 1)은 베는 순간으로부터 (n - 1) × hitInterval 뒤에 준다. 마지막 타격은 마무리 Feedback을 쓴다. 모인 적이 없으면 타격도 없다.
+            while (targets.Count > 0 && hitsGiven < hitCount && Time.time >= cutTime + hitsGiven * hitInterval)
             {
-                if (target.hitStartTime < 0f) target.hitStartTime = baseTime;
-                if (firstHitTime < 0f) firstHitTime = baseTime;
-                var feedback = target.hitsGiven == hitCount - 1 ? finalHitFeedback : hitFeedback;
-                Strike(target, feedback);
-                target.hitsGiven++;
-                if (target.hitsGiven > hitsGiven) hitsGiven = target.hitsGiven;
+                if (firstHitTime < 0f) firstHitTime = cutTime;
+                var feedback = hitsGiven == hitCount - 1 ? finalHitFeedback : hitFeedback;
+                for (int i = 0; i < targets.Count; i++) Strike(targets[i], feedback);
+                hitsGiven++;
             }
-            targets[i] = target;
+            if (Age >= lifeAfterDash)
+            {
+                running = false;
+                ForceReturnToPool();
+                return;
+            }
         }
-
-        if (finished && Age >= lifeAfterDash && AllHitsCompleted())
-        {
-            running = false;
-            ForceReturnToPool();
-            return;
-        }
-
         UpdateHead();
-        UpdateAfterImages();
         Apply();
-    }
-
-    private bool AllHitsCompleted()
-    {
-        for (int i = 0; i < targets.Count; i++)
-            if (targets[i].hitsGiven < hitCount) return false;
-        return true;
     }
 
     private void Strike(Target target, FeedbackDataSO feedback)
     {
         EnemyHealth enemy = target.health;
-        if (enemy == null || !enemy.isActiveAndEnabled || enemy.currentHP <= 0f) return;
+        if (enemy == null || !enemy.isActiveAndEnabled || enemy.currentHP <= 0f) return;   // 그사이 쓰러졌다
         Vector2 point = HitPoint(target);
         var playerAttack = WeaponTraitEffects.Attack(owner);
         uint generation = playerAttack?.Traits.Generation ?? 0;
@@ -349,9 +277,10 @@ public class SwordDashSlash : WorldEntityBase
             player.AbilityManager.AttackAbility.Traits.ChangeResolve(1);
         }
         onHitEnemy?.Invoke(owner, point);
-        if (feedback != null && FeedbackPlayer.Instance != null) FeedbackPlayer.Instance.Play(feedback, point);
+        if (feedback != null) FeedbackPlayer.Instance.Play(feedback, point);
     }
 
+    // 맞은 자리: 적의 몸 가운데를 지나온 길의 상자 안으로 당긴 점(큰 적도 길 위에서 이펙트가 난다)
     private Vector2 HitPoint(Target target)
     {
         Vector2 center = target.body != null && target.body.gameObject.activeInHierarchy
@@ -362,61 +291,17 @@ public class SwordDashSlash : WorldEntityBase
             Mathf.Clamp(center.y, origin.y - hitHalfHeight, origin.y + hitHalfHeight));
     }
 
+    // 궤적의 머리는 화면에 보이는 Player를 따라간다. 지나온 것보다 줄어들지 않고, 끝난 뒤에는 길 끝에 머문다.
     private void UpdateHead()
     {
         float limit = finished ? length : plannedLength;
-        if (owner != null && owner.gameObject.activeInHierarchy && !(finished && Age > 0.04f))
+        if (owner != null && owner.gameObject.activeInHierarchy && !(finished && Age > 0.05f))
         {
             FixedMotionBody.GetPresentationPose(owner.transform, out Vector3 shown, out _);
             head = Mathf.Max(head, (shown.x - transform.position.x) * facing);
         }
         else head = limit;
         head = Mathf.Clamp(head, 0f, limit);
-    }
-
-    private void HideAfterImages()
-    {
-        for (int i = 0; i < ghostSpawnTimes.Length; i++) ghostSpawnTimes[i] = -1f;
-        if (afterImages == null) return;
-        for (int i = 0; i < afterImages.Length; i++)
-            if (afterImages[i] != null) afterImages[i].enabled = false;
-    }
-
-    private void UpdateAfterImages()
-    {
-        if (afterImages == null || afterImages.Length == 0) return;
-        float now = Time.time;
-        int count = Mathf.Min(afterImages.Length, GhostFractions.Length);
-        float maxReach = finished ? length : head;
-        for (int i = 0; i < count; i++)
-        {
-            SpriteRenderer sr = afterImages[i];
-            if (sr == null) continue;
-            float gx = plannedLength * GhostFractions[i];
-            if (ghostSpawnTimes[i] < 0f && maxReach >= gx && (!finished || gx <= length + 0.05f))
-            {
-                ghostSpawnTimes[i] = now;
-                sr.transform.localPosition = new Vector3(gx, 0f, 0f);
-                sr.transform.localRotation = Quaternion.Euler(0f, 0f, -270f * GhostFractions[i]);
-                sr.transform.localScale = new Vector3(1.56f, 1.06f, 1f);
-            }
-            if (ghostSpawnTimes[i] >= 0f)
-            {
-                float age = now - ghostSpawnTimes[i];
-                if (age >= afterImageLife)
-                {
-                    sr.enabled = false;
-                }
-                else
-                {
-                    float u = age / afterImageLife;
-                    Color baseCol = (i & 1) == 0 ? GhostCyan : GhostPink;
-                    baseCol.a = (1f - u) * (1f - u * 0.35f) * 0.56f;
-                    sr.color = baseCol;
-                    sr.enabled = true;
-                }
-            }
-        }
     }
 
     private void Apply()
@@ -426,12 +311,10 @@ public class SwordDashSlash : WorldEntityBase
         block.SetVector(RectId, rect);
         block.SetFloat(SpanId, finished ? Mathf.Max(length, 0.01f) : plannedLength);
         block.SetFloat(HeadId, head);
-        float elapsed = Time.time - beginTime;
-        block.SetFloat(AgeId, cutDelay <= 0f ? elapsed : (finished ? Age - cutDelay : -1f));
-        block.SetFloat(ClockId, elapsed);
-        block.SetFloat(CutClockId, cutDelay <= 0f ? 0f : (finished ? finishTime - beginTime + cutDelay : 0f));
+        block.SetFloat(AgeId, finished ? Age - cutDelay : -1f);                             // 베는 순간부터의 시간(음수 = 돌진·납도 중)
+        block.SetFloat(ClockId, Time.time - beginTime);
+        block.SetFloat(CutClockId, finished ? finishTime - beginTime + cutDelay : 0f);      // 베는 순간의 _Clock
         block.SetFloat(MarkGapId, MarkGap);
-        block.SetFloat(DashDurationId, dashDuration);
         trail.SetPropertyBlock(block);
     }
 
@@ -440,7 +323,6 @@ public class SwordDashSlash : WorldEntityBase
         running = false;
         invulnerability.End();
         if (box != null) box.enabled = false;
-        HideAfterImages();
         targets.Clear();
         seen.Clear();
     }

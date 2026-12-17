@@ -69,6 +69,9 @@ public abstract class WeaponBaseSO : ScriptableObject
     // Execute 단계 동안 기술이 직접 이동 속도(controller.Velocity)를 제어하는지. true면 MoveAbility가 가로 속도를 0으로 덮어쓰지 않는다.
     public virtual bool ControlsSkillMovement => false;
 
+    // 발동 가능 여부, HUD 표시와 준비 시작 시 실제 소모량을 같은 값으로 판정한다.
+    public virtual int ResolveCost => 0;
+
     [Serializable]
     public struct DamageInfo
     {

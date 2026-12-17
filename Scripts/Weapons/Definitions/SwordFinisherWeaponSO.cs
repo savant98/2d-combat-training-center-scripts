@@ -35,6 +35,7 @@ public class SwordFinisherWeaponSO : WeaponBaseSO
     // 한 번 쓸 때 게이지 보상을 받는 적의 수(적중당 보상이 0이면 제한 없음)
     public int RewardedHitLimit => skillGainPerHit <= 0f ? int.MaxValue : Mathf.FloorToInt(maxGaugeRewardPerUse / skillGainPerHit + 1e-4f);
 
+    public override int ResolveCost => PlayerWeaponTraits.ResolveCapacity;
     public override string PresentationWeaponName => "Sword";
     public override bool RecoverEndsAtIdle => true;
 

@@ -2,48 +2,37 @@ using System;
 using System.Collections;
 using UnityEngine;
 
-// 검기방출(칼 Gear 2단계, 2026-12-17 리메이크).
-// 순간이동형 고속 도약(무적) → 공중 0.30초 360° 발도 준비 회전 → 마지막 회전 발도(D1) → 초기 검격 + 검기 방출(I1 + SwordWaveWind).
-// 필살을 2스택 소비한 강화 검기는 타격 수와 틱당 피해가 증가한다.
+// 검 기어 2단계. 필살은 다른 기술과 같이 준비 시작 시 지불한다.
+// 투사체가 도약 무적과 발도 연출을 관리하므로 도중에 중단돼도 풀 반환 시 함께 정리된다.
 public sealed class SwordWaveWeaponSO : WeaponBaseSO
 {
     [Header("Wave")]
-    [Tooltip("초승달 검기(풀 개체). 도약이 시작될 때 꺼내 무적을 쥐고, 발사 순간 날아간다.")]
+    [Tooltip("도약부터 발사 후 다단 타격까지 사용하는 풀 개체.")]
     [SerializeField] private SwordWave wavePrefab;
     [SerializeField] private LayerMask damageMask;
 
-    [Header("Leap & 360° Draw")]
+    [Header("도약과 공중 회전")]
     [Tooltip("도약 높이(칸). 일반 점프 최고 높이(약 3.3칸)보다 높다.")]
     [SerializeField, Min(0.5f)] private float leapHeight = 4f;
     [Tooltip("순간이동형 고속 도약 시간(초) — 이 동안 무적.")]
     [SerializeField, Min(0.04f)] private float leapTime = 0.06f;
-    [Tooltip("도약 정점 도착 후 360° 회전하며 발도(74%)에 도달하기까지의 준비 시간(초).")]
-    [SerializeField, Min(0f)] private float apexHang = 0.222f;
-    [Tooltip("마지막 회전 발도 순간부터 -22° 초기 검격을 거쳐 검기가 방출되기까지(초). apexHang + slashLead = 0.30초.")]
-    [SerializeField, Min(0f)] private float slashLead = 0.078f;
-    [Tooltip("검기를 낸 뒤 잔심 자세로 공중에 멈춰 있는 시간(초). 그 뒤 회수로 넘어가 떨어진다.")]
-    [SerializeField, Min(0f)] private float afterLaunchHold = 0.105f;
+    [Tooltip("도약 정점부터 검을 뽑기 시작하기까지의 시간(초).")]
+    [SerializeField, Min(0f)] private float apexHang = .336f;
+    [Tooltip("발도 시작부터 방출까지의 시간(초).")]
+    [SerializeField, Min(0f)] private float slashLead = .124f;
+    [Tooltip("방출 뒤 낙하하기까지의 시간(초). 낙하 중에도 회전이 이어진다.")]
+    [SerializeField, Min(0f)] private float afterLaunchHold = .11f;
 
-    [Header("Remake Feedbacks")]
-    [Tooltip("마지막 회전 발도 시점(DrawTime)에 재생하는 발도음(D1) + 검집 입구 발도 성광 피드백.")]
+    [Header("발도와 방출")]
+    [SerializeField] private SoundOptions spinSound;
     [SerializeField] private FeedbackDataSO drawFeedback;
-    [Tooltip("검기 방출 시점(LaunchTime)에 기존 비행음(SwordWaveWind)과 동시에 재생하는 첫 사출 임팩트음(I1).")]
     [SerializeField] private FeedbackDataSO launchImpactFeedback;
-    [Tooltip("강화 검기 발사 시 첫 사출 임팩트음 피치 배율.")]
-    [SerializeField, Range(0.5f, 1.5f)] private float empoweredImpactPitch = 0.90f;
-    [Tooltip("강화 검기 발사 시 첫 사출 임팩트음 음량 배율.")]
-    [SerializeField, Range(0.5f, 2f)] private float empoweredImpactVolumeMultiplier = 1.22f;
-
-    [Header("Launch")]
-    [Tooltip("몸 중심에서 초승달 앞점까지(칸, 보는 방향 앞·위).")]
     [SerializeField] private float launchForward = 1.05f;
-    [SerializeField] private float launchUp = 0.1f;
-    [Tooltip("수평에서 아래로 기운 발사 각도(도).")]
+    [SerializeField] private float launchUp = .1f;
     [SerializeField, Range(0f, 80f)] private float launchAngle = 22f;
-    [Tooltip("강화 검기에 쓰는 필살 스택(옛 규칙 2).")]
-    [SerializeField, Min(1)] private int empowerCost = 2;
-    [Tooltip("필살을 소비한 강화 검기의 틱당 피해 배율.")]
-    [SerializeField, Min(1f)] private float empoweredDamageMultiplier = 1.5f;
+
+    public override int ResolveCost => 2;
+    public SoundOptions SpinSound => spinSound;
 
     public SwordWave WavePrefab => wavePrefab;
     public FeedbackDataSO DrawFeedback => drawFeedback;
@@ -54,8 +43,6 @@ public sealed class SwordWaveWeaponSO : WeaponBaseSO
     public float SlashLead => slashLead;
     public float AfterLaunchHold => afterLaunchHold;
     public float LaunchAngle => launchAngle;
-    public int EmpowerCost => empowerCost;
-    public float EmpoweredDamageMultiplier => empoweredDamageMultiplier;
     /// <summary>실행 단계 시작부터 마지막 회전 발도 순간까지(초).</summary>
     public float DrawTime => leapTime + apexHang;
     /// <summary>실행 단계 시작부터 검기가 나가는 순간까지(초).</summary>
@@ -64,23 +51,27 @@ public sealed class SwordWaveWeaponSO : WeaponBaseSO
     public override string PresentationWeaponName => "Sword";
     public override bool RecoverEndsAtIdle => true;
 
-    // 처음 쓰는 순간 풀에 검기 개체를 미리 채워 둔다(준비 단계 동안).
+    // 준비 시작 프레임에 검기 풀을 채우고 Animator를 지연 없이 WeaponWindup 첫 프레임으로 동기화한다.
     public override void OnWindupStarted(CharacterController2D controller)
     {
         if (wavePrefab != null && WorldEntityPool.Instance != null) WorldEntityPool.Instance.Prewarm(wavePrefab);
+        if (controller != null && controller.animator != null && controller.animator.isActiveAndEnabled)
+        {
+            controller.animator.SetInteger(weaponAnim, 1);
+            controller.animator.Play("WeaponWindup", 0, 0f);
+            controller.animator.Update(0f);
+        }
     }
 
     public override IEnumerator WeaponUseSequence(CharacterController2D controller, Action forceRecover = null)
     {
         if (controller is not PlayerController player || player.Motor == null) yield break;
         var attack = player.AbilityManager.AttackAbility;
-        var traits = attack.Traits;
         int facing = player.Facing >= 0 ? 1 : -1;
         float start = Time.time;
 
         // ---- 도약(무적)
-        // 무적과 판정은 검기 개체가 쥔다. 개체를 만들 수 없으면(생성 도구 전 wavePrefab 미연결·풀 없음) 무적 없는 도약이나
-        // 검기 없이 필살만 소비하는 일이 없도록 기술을 바로 끝낸다.
+        // 검기 개체가 무적과 타격 판정, 회전 중 발도 섬광을 관리한다. 개체를 만들 수 없으면 기술을 바로 끝낸다.
         SwordWave wave = wavePrefab != null && WorldEntityPool.Instance != null
             ? WorldEntityPool.Instance.Spawn(wavePrefab, player.transform.position, Quaternion.identity)
             : null;
@@ -92,6 +83,14 @@ public sealed class SwordWaveWeaponSO : WeaponBaseSO
             forceRecover?.Invoke();
             yield break;
         }
+        // 도약과 동시에 Execute 클립의 첫 프레임을 재생한다.
+        if (player.animator != null && player.animator.isActiveAndEnabled)
+        {
+            player.animator.SetInteger(weaponAnim, 2);
+            player.animator.Play("WeaponExecute", 0, 0f);
+            player.animator.Update(0f);
+        }
+
         wave.Initialize(player, WithSource(damageInfo, player));
         wave.BeginLeap(player);
         WeaponTraitFeedbackSO.Play(WeaponTraitCue.SwordWaveLeap, Feet(player));
@@ -106,47 +105,31 @@ public sealed class SwordWaveWeaponSO : WeaponBaseSO
         }
         attack.StopCoroutine(steps);
         player.Velocity = Vector2.zero;
-        if (wave != null) wave.EndLeap();   // 무적은 도약하는 동안만
-
-        // ---- 정점 360° 발도 준비 회전 → 마지막 회전 발도(D1) → -22° 초기 검격
-        float drawAt = DrawTime;
-        while (Time.time - start < drawAt)
-        {
-            player.Velocity = Vector2.zero;
-            if (wave != null) wave.Hold();
-            yield return null;
-        }
-        PlayAirDrawFeedback(player, facing, traits.Resolve >= empowerCost);
-
+        wave.EndLeap(spinSound);
         float launchAt = LaunchTime;
         while (Time.time - start < launchAt)
         {
             player.Velocity = Vector2.zero;
-            if (wave != null) wave.Hold();
+            wave.HoldSpin(Time.time - start - leapTime, launchAt - leapTime);
             yield return null;
         }
 
-        // ---- 발사 (기존 SwordWaveWind 비행음 + 첫 사출 임팩트 I1 동시 재생)
-        bool empowered = traits.Resolve >= empowerCost;
-        if (empowered) traits.ChangeResolve(-empowerCost);
         Vector2 center = player.transform.position;
         Vector2 front = center + new Vector2(facing * launchForward, launchUp);
         float radians = launchAngle * Mathf.Deg2Rad;
         Vector2 direction = new Vector2(facing * Mathf.Cos(radians), -Mathf.Sin(radians));
-        WeaponTraitFeedbackSO.Play(empowered ? WeaponTraitCue.SwordWaveEmpowered : WeaponTraitCue.SwordWave, front, direction);
-        PlayLaunchImpactFeedback(front, empowered);
-        if (wave != null)
-        {
-            var info = WithSource(damageInfo, player);
-            info.popupGroup = NewPopupGroup();
-            if (empowered) info.damage *= empoweredDamageMultiplier;
-            info.knockbackOrigin = center;
-            info.knockbackFacing = facing;
-            wave.Launch(front, facing, launchAngle, empowered, info, damageMask,
-                (owner, point) => OnHitEnemy?.Invoke(owner, point));
-        }
+        var info = WithSource(damageInfo, player);
+        info.popupGroup = NewPopupGroup();
+        info.knockbackOrigin = center;
+        info.knockbackFacing = facing;
+        wave.Launch(front, facing, launchAngle, info, damageMask,
+            (owner, point) => OnHitEnemy?.Invoke(owner, point));
 
-        // ---- 잠깐 멈춘 뒤 회수(중력)
+        // 칼집 섬광은 검을 따라다니는 투사체가 그린다. 발도음과 사출음은 비행 시작과 같은 프레임에 낸다.
+        if (drawFeedback != null) SoundManager.Instance?.PlaySound(drawFeedback.sound, center);
+        if (launchImpactFeedback != null) SoundManager.Instance?.PlaySound(launchImpactFeedback.sound, front);
+        WeaponTraitFeedbackSO.Play(WeaponTraitCue.SwordWave, front, direction);
+
         while (Time.time - start < launchAt + afterLaunchHold)
         {
             player.Velocity = Vector2.zero;
@@ -154,31 +137,6 @@ public sealed class SwordWaveWeaponSO : WeaponBaseSO
         }
         player.IgnoreExternalForces = false;
         forceRecover?.Invoke();
-    }
-
-    private void PlayAirDrawFeedback(PlayerController player, int facing, bool willEmpower)
-    {
-        if (drawFeedback == null) return;
-        Vector3 drawPos = player.transform.position + new Vector3(facing * 0.24f, 0.22f, 0f);
-        SoundOptions soundOverride = willEmpower && drawFeedback.sound != null
-            ? drawFeedback.sound.WithPitchMultiplier(0.94f)
-            : null;
-        if (FeedbackPlayer.Instance != null)
-            FeedbackPlayer.Instance.PlayExact(drawFeedback, drawPos, Quaternion.identity, player, soundOverride);
-        else
-            SoundManager.Instance?.PlaySound(soundOverride ?? drawFeedback.sound, drawPos);
-    }
-
-    private void PlayLaunchImpactFeedback(Vector2 front, bool empowered)
-    {
-        if (launchImpactFeedback == null || launchImpactFeedback.sound == null || launchImpactFeedback.sound.clip == null) return;
-        SoundOptions sound = launchImpactFeedback.sound;
-        if (empowered)
-        {
-            sound = sound.WithPitchMultiplier(empoweredImpactPitch);
-            sound.volume = Mathf.Clamp01(sound.volume * empoweredImpactVolumeMultiplier);
-        }
-        SoundManager.Instance?.PlaySound(sound, front);
     }
 
     private static Vector2 Feet(PlayerController player)
