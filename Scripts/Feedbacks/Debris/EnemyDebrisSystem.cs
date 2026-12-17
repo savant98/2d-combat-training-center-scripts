@@ -15,6 +15,10 @@ using UnityEngine.U2D;
 /// - 조각 오브젝트는 부품 수별 풀에서 꺼내고, 적을 미리 만들 때(입장 로딩) 필요한 수만큼 나눠서 미리 만든다.
 /// - 잘게 나눈 판·고리는 처치마다 풀별로 일부 칸만 튀고, 나머지 칸은 물리 없이 그 자리에서 밝게 타며 사라진다.
 /// - 조각 테두리는 미리 구운 마스크(검은 대비 선은 부품 뒤, 잘린 면 발광선은 부품 위)를 조각마다 두 장 더 그린다.
+/// - 불투명 잔해(2026-12-17): 가산 재질은 어두울수록 배경이 비쳐 투명해 보이므로, 설정에 solidMaterial이 있으면 부품을
+///   Enemy/DebrisSolid 사본(불투명)으로 그린다. 식으면 같은 색조에 채도 일부만 남은 어두운 색이 되고, 사라지기 전 검정이 된다. 부품마다
+///   그림의 선으로 닫힌 안쪽(미리 구운 fill 텍스처)을 같은 잘린 모양으로 조각 뒤에 검정에 가까운 판으로 한 장 더 깐다.
+/// - 방을 옮기면(던전 방 교체·일반 방 전환) ClearAll로 남은 조각을 모두 거둔다(같은 원점에 다음 방이 서므로 따라온 것처럼 보였다).
 /// </summary>
 [DefaultExecutionOrder(90)]
 public sealed class EnemyDebrisSystem : MonoBehaviour
@@ -34,6 +38,10 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
     private static readonly int IntensityId = Shader.PropertyToID("_Intensity");
     private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private static readonly int EmissionTexId = Shader.PropertyToID("_EmissionTex");
+    private static readonly int CoverageId = Shader.PropertyToID("_Coverage");
+    private static readonly int FillTexId = Shader.PropertyToID("_FillTex");
+    private static readonly int SaturationId = Shader.PropertyToID("_Saturation");
     // 프로파일러·ProfilerRecorder로 파편 비용만 따로 읽는다(성능 측정용 이름).
     private static readonly ProfilerMarker FixedMarker = new("EnemyDebris.Fixed");
     private static readonly ProfilerMarker UpdateMarker = new("EnemyDebris.Update");
@@ -49,6 +57,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         public GameObject go;
         public Transform tr;
         public SpriteRenderer[] renderers;
+        // 부품마다 뒤 판(SolidPlate) — 부품 Transform의 자식이라 같은 자리·같은 잘린 모양으로 그린다.
+        public SpriteRenderer[] plates;
         public Transform[] partTr;
         public SpriteRenderer ring, line;
     }
@@ -60,6 +70,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         public EnemyDebrisProfileSO.Part vanishPart;
         public EnemyDebrisSettingsSO set;
         public bool burn, border, lineOn;
+        // 지금 부품에 불투명 잔해 재질이 걸려 있는지(설정이 바뀌면 다음 그리기에서 재질·판을 다시 건다)
+        public bool solidOn;
         public readonly int[] partIndex = new int[MaxParts];
         public int partCount;
         public LayerMask solid;
@@ -103,6 +115,8 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private readonly Dictionary<EnemyDebrisProfileSO.Piece, Vector2> borderUnits = new();
     private readonly Dictionary<(Material, Color), Material> lineDeadMaterials = new();
     private readonly Dictionary<EnemyDebrisProfileSO, int[][]> poolMembers = new();
+    private readonly Dictionary<(Material, EnemyDebrisSettingsSO, Color), Material> solidMaterials = new();
+    private readonly Dictionary<(Texture2D, EnemyDebrisSettingsSO), Material> plateMaterials = new();
     private bool[] picked = new bool[64];
     private int[] shuffle = new int[64];
     private readonly List<Object> owned = new();
@@ -160,6 +174,25 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         if (instance == this) instance = null;
     }
 
+    /// <summary>
+    /// 남은 파편(튀는 조각·타는 칸·깜빡이며 꺼지는 칼날·아직 꺼내지 않은 요청)을 모두 바로 거둔다.
+    /// 방을 옮길 때 부른다 — 던전 방은 같은 원점에 다음 방을 세워 잔해가 새 방까지 따라온 것처럼 보였다(2026-12-17 사용자).
+    /// </summary>
+    public static void ClearAll()
+    {
+        if (instance != null) instance.Clear();
+    }
+
+    private void Clear()
+    {
+        queue.Clear();
+        foreach (var d in active) if (d != null) Release(d);
+        active.Clear();
+        foreach (var d in burning) if (d != null) Release(d);
+        burning.Clear();
+        stepAccum = 0f;
+    }
+
     // ───────────────────────── 준비(입장 로딩)
 
     public static void Prepare(EnemyDebrisProfileSO profile)
@@ -177,12 +210,18 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         }
         if (profiles.Add(profile))
         {
+            bool solid = UsesSolid(profile.settings);
             foreach (var piece in profile.pieces)
             {
                 foreach (var part in piece.parts)
                 {
                     SpriteFor(part);
-                    if (part.additive && profile.settings != null) DeadMaterialFor(part, part.dead);
+                    if (solid)
+                    {
+                        SolidMaterialFor(part, profile.settings);
+                        PlateMaterialFor(part.fill, profile.settings);
+                    }
+                    else if (part.additive && profile.settings != null) DeadMaterialFor(part, part.dead);
                 }
                 BorderSpriteFor(profile, piece);
             }
@@ -309,18 +348,99 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         return m;
     }
 
+    // 불투명 잔해 재질 원본이 없으면 원래 부품 재질(가산)로 그린다.
+    private static bool UsesSolid(EnemyDebrisSettingsSO s) => s != null && s.solidMaterial != null;
+
+    private static Color Gray(float g) => new Color(g, g, g, 1f);
+
+    // 다 식은 색(선형): 뜨거운 색의 색조에 채도는 deadSaturationKeep만큼만 남기고(화면 값 HSV), 가장 밝은 채널 = deadLineGray.
+    // 2026-12-17 사용자: 다 식어도 채도는 반쯤만 내려간 어두운 색으로 있다가, 사라지기 darkTime초 전부터 완전히 검정이 되며 사라진다.
+    private static Color ColdOf(Color hot, EnemyDebrisSettingsSO s)
+    {
+        float max = Mathf.Max(hot.r, Mathf.Max(hot.g, hot.b));
+        if (max <= 1e-5f) return Gray(s.deadLineGray);
+        Color.RGBToHSV(new Color(hot.r / max, hot.g / max, hot.b / max).gamma, out float h, out float sat, out _);
+        var c = Color.HSVToRGB(h, sat * Mathf.Clamp01(s.deadSaturationKeep), 1f).linear;
+        return new Color(c.r * s.deadLineGray, c.g * s.deadLineGray, c.b * s.deadLineGray, 1f);
+    }
+
+    // 식음 색(선형): 뜨거운 색 → 다 식은 색(ColdOf)으로 보간한 뒤, 어두워지는 정도(dark 0 → 1)만큼 채도를 가장 어두운 채널 쪽으로 뺀다.
+    // 밝은 채널을 내리므로 채도가 낮을수록 검정에 가까워진다(밝기를 지키는 휘도 회색 쪽으로 빼면 분홍·흰빛으로 바랬다).
+    // 밝기는 부르는 쪽이 화면 배율(Shade, 끝 = darkMin)로 함께 낮춘다.
+    private static Color Cool(Color hot, Color cold, float heat, float dark)
+    {
+        var c = Color.Lerp(cold, hot, heat);
+        float m = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
+        float k = 1f - dark;
+        return new Color(Mathf.Lerp(m, c.r, k), Mathf.Lerp(m, c.g, k), Mathf.Lerp(m, c.b, k), c.a);
+    }
+
+    // 불투명 부품(Sprite 색 = 화면 값)의 식은 색: 원래 식은 색이 식은 선보다 밝으면 그만큼 낮춘다(밝은 그림이 허연 회색으로 남지 않게).
+    private static Color OpaqueCold(Color dead, float lineGray)
+    {
+        float limit = Mathf.LinearToGammaSpace(lineGray);
+        float max = Mathf.Max(dead.r, Mathf.Max(dead.g, dead.b));
+        return max > limit ? Rgb(dead, limit / max) : dead;
+    }
+
+    // 부품 재질·식은 색별 Enemy/DebrisSolid 사본. 기본 상태가 '다 식은 잔해'(ColdOf 색·남긴 채도)라 식은 뒤에는 블록 없이 이 재질만으로 그린다.
+    // 가산(GlowMultiply) 부품은 원래 마스크(_EmissionTex 알파 1)를 그대로 쓰고, 불투명 부품은 Sprite 알파·Sprite 색으로 그린다.
+    private Material SolidMaterialFor(EnemyDebrisProfileSO.Part part, EnemyDebrisSettingsSO set)
+    {
+        if (set == null || set.solidMaterial == null) return part.material;
+        Color cold = part.additive ? ColdOf(part.hot, set) : Color.white;
+        var key = (part.material, set, cold);
+        if (!solidMaterials.TryGetValue(key, out var m) || m == null)
+        {
+            m = new Material(set.solidMaterial) { name = (part.material != null ? part.material.name : "Debris") + "_DebrisSolid" };
+            var mask = part.additive && part.material != null && part.material.HasProperty(EmissionTexId) ? part.material.GetTexture(EmissionTexId) : null;
+            if (mask != null) m.SetTexture(EmissionTexId, mask);
+            m.SetFloat(CoverageId, mask != null ? 1f : 0f);
+            // HDR 색은 선형 값을 SetVector로 그대로 넣는다(재질 SetColor는 감마 변환을 하지 않는다).
+            m.SetVector(EmissionColorId, cold);
+            m.SetFloat(IntensityId, 1f);
+            // 가산 부품은 색(ColdOf)에 채도가 들어 있고, 불투명 부품은 그림 자체의 색을 셰이더가 남긴 채도만큼 뺀다.
+            m.SetFloat(SaturationId, part.additive ? 1f : Mathf.Clamp01(set.deadSaturationKeep));
+            owned.Add(m);
+            solidMaterials[key] = m;
+        }
+        return m;
+    }
+
+    // 뒤 판 재질(fill 텍스처·설정마다 하나): fill 알파만큼 검정에 가까운 단색. 조각마다 밝기·알파는 Sprite 색으로 바꿔 함께 배치된다.
+    private Material PlateMaterialFor(Texture2D fill, EnemyDebrisSettingsSO set)
+    {
+        if (fill == null || set == null || set.solidMaterial == null) return null;
+        var key = (fill, set);
+        if (!plateMaterials.TryGetValue(key, out var m) || m == null)
+        {
+            m = new Material(set.solidMaterial) { name = fill.name + "_DebrisPlate" };
+            m.SetTexture(FillTexId, fill);
+            m.SetFloat(CoverageId, 2f);
+            m.SetVector(EmissionColorId, Gray(set.plateGray));
+            m.SetFloat(IntensityId, 1f);
+            m.SetFloat(SaturationId, 0f);
+            owned.Add(m);
+            plateMaterials[key] = m;
+        }
+        return m;
+    }
+
     private static Color Rgb(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
 
     // 어두워지기 시작하는 나이 = 사라지기 시작하는 나이 − darkTime(2026-12-16 사용자: 사라지기 5초 전)
     private static float DarkStart(EnemyDebrisSettingsSO s) => s.lifeTime - Mathf.Max(0f, s.darkTime);
 
-    // 화면 밝기 배율: 어두워지기 시작할 때부터 darkTime초에 걸쳐 1 → darkMin(부드럽게 시작·끝, 색은 유지), 그 전에는 1
-    private static float Shade(EnemyDebrisSettingsSO s, float age)
+    // 어두워지는 정도: 어두워지기 시작할 때부터 darkTime초에 걸쳐 0 → 1(부드럽게 시작·끝), 그 전에는 0
+    private static float Dark(EnemyDebrisSettingsSO s, float age)
     {
-        if (s.darkTime <= 0f) return 1f;
+        if (s.darkTime <= 0f) return 0f;
         float k = Mathf.Clamp01((age - DarkStart(s)) / s.darkTime);
-        return 1f - (1f - s.darkMin) * k * k * (3f - 2f * k);
+        return k * k * (3f - 2f * k);
     }
+
+    // 화면 밝기 배율: 1 → darkMin(Dark와 같은 곡선), 그 전에는 1
+    private static float Shade(EnemyDebrisSettingsSO s, float age) => 1f - (1f - s.darkMin) * Dark(s, age);
 
     // ───────────────────────── 죽는 순간
 
@@ -478,7 +598,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     {
         var go = new GameObject("DebrisPiece");
         go.transform.SetParent(transform, false);
-        var obj = new PieceObject { go = go, tr = go.transform, renderers = new SpriteRenderer[count], partTr = new Transform[count] };
+        var obj = new PieceObject { go = go, tr = go.transform, renderers = new SpriteRenderer[count], plates = new SpriteRenderer[count], partTr = new Transform[count] };
         for (int i = 0; i < count; i++)
         {
             var child = new GameObject("Part");
@@ -487,6 +607,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
             sr.enabled = false;
             obj.renderers[i] = sr;
             obj.partTr[i] = child.transform;
+            obj.plates[i] = CreateBorder(child.transform, "Plate");
         }
         obj.ring = CreateBorder(obj.tr, "BorderRing");
         obj.line = CreateBorder(obj.tr, "BorderLine");
@@ -526,6 +647,9 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
         d.set = q.set;
         d.solid = q.solid;
         d.partCount = 0;
+        // 꺼낼 때는 원래 부품 재질(가산)로 건다. 물리 조각은 첫 그리기(ApplyColors)에서 설정의 표현으로 바꾼다.
+        d.solidOn = false;
+        for (int k = 0; k < d.obj.plates.Length; k++) d.obj.plates[k].enabled = false;
         d.obj.go.layer = q.layer;
 
         for (int j = 0, k = 0; j < MaxParts; j++)
@@ -882,7 +1006,7 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private void Release(Debris d)
     {
         var obj = d.obj;
-        for (int k = 0; k < obj.renderers.Length; k++) obj.renderers[k].enabled = false;
+        for (int k = 0; k < obj.renderers.Length; k++) obj.renderers[k].enabled = obj.plates[k].enabled = false;
         obj.ring.enabled = obj.line.enabled = false;
         obj.tr.localScale = Vector3.one;
         free[obj.renderers.Length].Add(obj);
@@ -993,6 +1117,14 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
     private void ApplyColors(Debris d, bool force)
     {
         var s = d.set;
+        bool solid = UsesSolid(s);
+        if (solid != d.solidOn)
+        {
+            ApplyLook(d, solid);
+            d.cold = false;
+            force = true;
+        }
+        if (solid) { ApplySolidColors(d, force); return; }
         bool fading = d.fade > 0f;
         bool darkening = s.darkTime > 0f && d.age >= DarkStart(s);
         if (d.cold && !fading && !darkening && !force) return;
@@ -1052,6 +1184,121 @@ public sealed class EnemyDebrisSystem : MonoBehaviour
                 {
                     // 알파 혼합이라 사라질 때는 어두워지지 않고 투명해진다.
                     Color c = Rgb(Color.Lerp(d.piece.lineDead, d.piece.lineHot, heat), boost * shadeLin);
+                    lineBlock.SetVector(ColorId, new Vector4(c.r, c.g, c.b, alive));
+                    lr.SetPropertyBlock(lineBlock);
+                }
+            }
+        }
+        if (settled) d.cold = true;
+    }
+
+    // 재질을 바꿀 때(첫 그리기·설정 변경) 부품 재질과 조각 뒤 판을 다시 건다. 색은 바로 뒤 ApplyColors가 칠한다.
+    private void ApplyLook(Debris d, bool solid)
+    {
+        d.solidOn = solid;
+        var parts = d.piece.parts;
+        for (int k = 0; k < d.partCount; k++)
+        {
+            var part = parts[d.partIndex[k]];
+            var r = d.obj.renderers[k];
+            r.SetPropertyBlock(null);
+            r.sharedMaterial = solid ? SolidMaterialFor(part, d.set) : part.material;
+            r.color = part.additive ? Color.white : part.hot;
+        }
+        if (d.lineOn)
+        {
+            d.obj.line.SetPropertyBlock(null);
+            d.obj.line.sharedMaterial = d.set.borderLineMaterial;
+        }
+        // 뒤 판: 부품과 같은 잘린 Sprite, fill 텍스처로 닫힌 안쪽만. 검은 대비 선(조각 부품의 가장 낮은 정렬 − 1)보다 한 칸 뒤라
+        // 대비 선이 판 위에서 선 둘레를 다시 그린다. 닫힌 안쪽이 없는 부품(막대·Y자 팔)은 판 없이 선만 남는다.
+        for (int k = 0; k < d.partCount; k++)
+        {
+            var part = parts[d.partIndex[k]];
+            var plate = d.obj.plates[k];
+            var material = solid ? PlateMaterialFor(part.fill, d.set) : null;
+            plate.enabled = material != null;
+            if (!plate.enabled) continue;
+            plate.gameObject.layer = d.obj.go.layer;
+            plate.sprite = d.obj.renderers[k].sprite;
+            plate.sharedMaterial = material;
+            plate.sortingLayerID = d.piece.ringLayerId;
+            plate.sortingOrder = d.piece.ringOrder - 1;
+            plate.color = new Color(1f, 1f, 1f, 0f);
+        }
+    }
+
+    // 불투명 잔해: 열(heat) 1 → 0을 따라 뜨거운 색 → 다 식은 색(ColdOf: 같은 색조·채도 일부·낮은 밝기). 처음부터 끝까지 불투명하다.
+    // 다 식으면 블록 없이 부품별 사본 재질(기본 상태가 식은 잔해)로 그린다. 사라지기 darkTime초 전부터 채도와 밝기가 함께
+    // darkMin(0이면 검정)까지 내려가고, 사라질 때는 Sprite 색 알파(덮음과 색을 함께 줄임)로 투명해진다.
+    private void ApplySolidColors(Debris d, bool force)
+    {
+        var s = d.set;
+        bool fading = d.fade > 0f;
+        bool darkening = s.darkTime > 0f && d.age >= DarkStart(s);
+        if (d.cold && !fading && !darkening && !force) return;
+        float coolT = s.coolTime * d.coolScale * .45f;
+        bool cooled = d.cold || d.age >= coolT * ColdLog;
+        float heat = cooled ? 0f : Mathf.Exp(-d.age / coolT);
+        float shade = Shade(s, d.age);
+        bool settled = cooled && !darkening && !fading;
+        bool flash = d.age < s.flashTime;
+        if (!force && !fading && !settled && !flash && Mathf.Abs(heat - d.lastHeat) < HeatStep && Mathf.Abs(shade - d.lastShade) < HeatStep) return;
+        d.lastHeat = heat;
+        d.lastShade = shade;
+        float boost = flash ? s.flashBoost : 1f;
+        float alive = 1f - Mathf.Clamp01(d.fade);
+        float shadeLin = Mathf.GammaToLinearSpace(shade);
+        float dark = Dark(s, d.age);
+        float keep = Mathf.Clamp01(s.deadSaturationKeep);
+        var parts = d.piece.parts;
+        for (int k = 0; k < d.partCount; k++)
+        {
+            var part = parts[d.partIndex[k]];
+            var r = d.obj.renderers[k];
+            if (part.additive)
+            {
+                r.color = new Color(1f, 1f, 1f, alive);
+                if (settled) { r.SetPropertyBlock(null); continue; }
+                Color c = Rgb(Cool(part.hot, ColdOf(part.hot, s), heat, dark), boost * shadeLin);
+                block.Clear();
+                block.SetColor(EmissionColorId, c.gamma);   // 블록 SetColor는 감마 → 선형으로 바꿔 넣는다
+                // 채도는 Cool이 이미 뺐다(셰이더에서 한 번 더 빼지 않는다).
+                block.SetFloat(SaturationId, 1f);
+            }
+            else
+            {
+                Color c = Rgb(Color.Lerp(OpaqueCold(part.dead, s.deadLineGray), part.hot, heat), shade);
+                c.a = part.hot.a * alive;
+                r.color = c;
+                if (settled) { r.SetPropertyBlock(null); continue; }
+                block.Clear();
+                block.SetColor(EmissionColorId, Color.white);
+                // 그림 자체의 색은 셰이더가 뺀다: 식으면 남긴 채도까지, 어두워지면 0까지(Sprite 색이 이미 어두워 허옇게 바래지 않는다).
+                block.SetFloat(SaturationId, Mathf.Lerp(keep, 1f, heat) * (1f - dark));
+            }
+            block.SetFloat(IntensityId, 1f);
+            r.SetPropertyBlock(block);
+        }
+        // 뒤 판: 처음부터 깔린다(선 사이로 배경이 비치지 않게). 밝기는 Sprite 색(화면 배율)으로 함께 어두워진다.
+        var plateColor = new Color(shade, shade, shade, alive);
+        for (int k = 0; k < d.partCount; k++) if (d.obj.plates[k].enabled) d.obj.plates[k].color = plateColor;
+        if (d.border)
+        {
+            d.obj.ring.color = new Color(1f, 1f, 1f, alive);
+            if (d.lineOn)
+            {
+                var lr = d.obj.line;
+                if (settled)
+                {
+                    lr.SetPropertyBlock(null);
+                    var dead = LineDeadMaterialFor(s.borderLineMaterial, ColdOf(d.piece.lineHot, s));
+                    if (dead != null) lr.sharedMaterial = dead;
+                }
+                else
+                {
+                    lr.sharedMaterial = s.borderLineMaterial;
+                    Color c = Rgb(Cool(d.piece.lineHot, ColdOf(d.piece.lineHot, s), heat, dark), boost * shadeLin);
                     lineBlock.SetVector(ColorId, new Vector4(c.r, c.g, c.b, alive));
                     lr.SetPropertyBlock(lineBlock);
                 }

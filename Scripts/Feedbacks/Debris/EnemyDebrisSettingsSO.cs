@@ -41,9 +41,9 @@ public sealed class EnemyDebrisSettingsSO : ScriptableObject
     public int spawnPerFrame = 160;
 
     [Header("잔해 어두워짐")]
-    [Tooltip("사라지기 시작하기 전 이 시간(초) 동안 화면 밝기를 식은 색에서 darkMin 배까지 낮춘다(색은 유지, 2026-12-16 사용자: 사라지기 5초 전부터). 그 전에는 식은 색 그대로다. 0이면 어두워지지 않는다.")]
+    [Tooltip("사라지기 시작하기 전 이 시간(초) 동안 화면 밝기를 식은 색에서 darkMin 배까지 낮춘다(2026-12-16 사용자: 사라지기 5초 전부터). 불투명 잔해는 채도도 함께 0까지 뺀다. 그 전에는 식은 색 그대로다. 0이면 어두워지지 않는다.")]
     public float darkTime = 5f;
-    [Tooltip("다 어두워졌을 때 화면 밝기 배율(식은 색 기준)")]
+    [Tooltip("다 어두워졌을 때 화면 밝기 배율(식은 색 기준). 불투명 잔해는 0이면 완전히 검정이 된 뒤 사라진다")]
     [Range(0f, 1f)] public float darkMin = .45f;
 
     [Header("식은 색(Editor 도구가 굽는 값)")]
@@ -61,4 +61,15 @@ public sealed class EnemyDebrisSettingsSO : ScriptableObject
     public Material borderRingMaterial;
     [Tooltip("잘린 면 발광선(마스크 G 채널). 색은 조각과 함께 뜨거운 색 → 식은 색")]
     public Material borderLineMaterial;
+
+    // 불투명 잔해(2026-12-17 사용자: 가산 재질이라 잔해가 투명해 보임 → 채도가 낮을수록 검정에 가깝고 투명하지 않게)
+    [Header("불투명 잔해(Enemy/DebrisSolid)")]
+    [Tooltip("잔해 재질 원본(Enemy/DebrisSolid). 부품 재질마다 실행 중 사본을 만든다. 비면 원래 부품 재질(가산)로 그린다.")]
+    public Material solidMaterial;
+    [Tooltip("다 식은 선(부품 그림·잘린 면 발광선)의 밝기(선형, 가장 밝은 채널). 식는 동안 이 값까지 어두워진다")]
+    public float deadLineGray = .025f;
+    [Tooltip("다 식은 잔해에 남기는 채도(뜨거운 색 채도에 곱함, 화면 값 HSV). 사라지기 darkTime초 전부터 darkMin까지 어두워지며 채도도 0이 된다(2026-12-17 사용자: 반쯤 남겼다가 사라지기 전 완전히 검정)")]
+    [Range(0f, 1f)] public float deadSaturationKeep = .5f;
+    [Tooltip("조각 뒤 판(부품 그림의 선으로 닫힌 안쪽)의 밝기(선형). 처음부터 깔려 선 사이로 배경이 비치지 않게 한다")]
+    public float plateGray = .005f;
 }

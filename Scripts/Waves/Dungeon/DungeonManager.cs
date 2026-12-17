@@ -376,6 +376,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     {
         floorSerial++;
         floor = next;
+        // 새 층의 시작 방도 같은 원점에 선다 — 앞 층(재도전 전 시도 포함)의 적 잔해를 거둔다.
+        EnemyDebrisSystem.ClearAll();
         if (next.waveIndex == 0)
         {
             ResetSecretGate();
@@ -698,6 +700,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (room == null) return;
         if (encounter != null) { encounter.Stop(true, true); encounter = null; }
         LeaveChaseRoom(); // 최종훈련: 같은 원점이라 추적자 실물을 거둔다(떠나는 방 기준)
+        EnemyDebrisSystem.ClearAll(); // 같은 원점이라 떠나는 방의 적 잔해가 새 방에 남지 않게 거둔다
         phase = DungeonRoomPhase.None;
         roomVisitSerial++;
         var door = !teleport && arrival >= 0 && arrival < room.doors.Length ? room.doors[arrival] : null;
@@ -1743,6 +1746,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (start == null || start.Id == currentRoom || start.Id < 0 || start.Id >= states.Length) return false;
         roomVisitSerial++;
         HideChaser(); // 최종훈련: 미리보기 방이 같은 원점에 서므로 추적자 실물을 거둔다
+        EnemyDebrisSystem.ClearAll(); // 미리보기 방에 레버 방 잔해가 남지 않게 거둔다
         if (encounter != null)
         {
             int total = encounter.RequiredTotal;

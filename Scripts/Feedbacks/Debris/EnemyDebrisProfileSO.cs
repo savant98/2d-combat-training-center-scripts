@@ -114,6 +114,8 @@ public sealed class EnemyDebrisProfileSO : ScriptableObject
         [Tooltip("회전 뒤 비균일 크기처럼 회전·크기로 나타낼 수 없는(기울어진) 변환이면 참 — 2×2 행렬(a, b, c, d)을 자른 그림 정점에 굽고 회전·크기는 쓰지 않는다")]
         public bool bakeLinear;
         public Vector4 linear = new Vector4(1f, 0f, 0f, 1f);
+        [Tooltip("잔해 뒤 판: 이 부품 그림의 선으로 닫힌 안쪽(알파, Sprite 텍스처와 같은 UV). 닫힌 안쪽이 없으면 비어 있다(EnemyDebrisSetup.BuildFills)")]
+        public Texture2D fill;
     }
 
     [Serializable]

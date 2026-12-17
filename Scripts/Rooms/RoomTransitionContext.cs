@@ -9,6 +9,8 @@ public class RoomTransitionContext
 
     public void SwitchRoom()
     {
+        // 떠나는 방의 적 잔해는 새 방으로 가져가지 않는다(전환 연출이 화면을 가린 동안 바로 거둔다).
+        EnemyDebrisSystem.ClearAll();
         RoomManager.Instance.ChangeRoomInternal(this);
     }
 
