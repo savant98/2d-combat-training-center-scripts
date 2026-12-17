@@ -122,7 +122,7 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         ShowLock(locked);
 
         for (int i = 0; previews != null && i < previews.Length; i++)
-            ShowWeapon(previews[i], i == 0 ? armament.normal : armament.GetGearWeapon(i), i, locked);
+            ShowWeapon(previews[i], i == 0 ? armament.normal : armament.GetGearSlot(i), i, locked, armament.GearStageForSlot(i));
     }
 
     public void BindSecondary(WeaponBaseSO weapon, bool equipped) => BindSecondary(weapon, equipped, false, null);
@@ -190,7 +190,7 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         {
             int stage = lit + 1;
             var preview = previews != null && stage < previews.Length ? previews[stage] : null;
-            if (preview != null && preview.node != null && UpgradeMenuPage.IsUnlocked(armament.GetGearWeapon(stage)))
+            if (preview != null && preview.node != null && UpgradeMenuPage.IsUnlocked(armament.GetGearSlot(stage)))
             {
                 preview.ShowAvailability(true, true);
                 Material material = Pick(stageMaterials, stage);
@@ -234,7 +234,7 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         rect.DOPunchScale(Vector3.one * .2f, .35f, 6, .6f).SetUpdate(true);
     }
 
-    private void ShowWeapon(WeaponPreview preview, WeaponBaseSO weapon, int stage, bool armamentLocked)
+    private void ShowWeapon(WeaponPreview preview, WeaponBaseSO weapon, int stage, bool armamentLocked, int chargeStage)
     {
         if (preview == null) return;
         bool available = stage == 0 ? weapon != null && !armamentLocked : UpgradeMenuPage.IsUnlocked(weapon);
@@ -242,7 +242,7 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         if (preview.stageText != null)
         {
             // 글꼴(esamanru)에 공백 글자가 없어 간격은 <space> 태그로 둔다.
-            preview.stageText.text = stage == 0 ? "기본" : "GEAR<space=.25em>" + stage;
+            preview.stageText.text = stage == 0 ? "기본" : "GEAR<space=.25em>" + chargeStage;
             preview.stageText.color = stage == 0 ? baseStageColor : weapon != null ? StageColor(stage) : emptyNameColor;
         }
         if (preview.node != null)

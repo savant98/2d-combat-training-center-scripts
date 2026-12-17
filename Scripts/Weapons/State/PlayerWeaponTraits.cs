@@ -8,7 +8,7 @@ public sealed class PlayerWeaponTraits
     // 2026-11-21 사용자 지시 3차: 작열탄 10발
     public const int IncendiaryCapacity = 10;
     public const int MachineGunHitsPerBurn = 3;
-    public const int ResolveCapacity = 3;
+    public const int ResolveCapacity = 5;
     public const float BarrierCapacity = 30f;
     public const float BarrierRebuildDelay = 7f;
     public const float ReloadDuration = 3f;

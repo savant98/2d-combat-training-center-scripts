@@ -128,6 +128,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 두 키가 거의 동시에 들어오면 기어를 먼저 눌러도 같은 조합으로 받는다.
     private const float SimultaneousInputWindow = 0.1f;
     private bool gearChordPending;
+    private bool contextPressPending;
+    private float gearChordStartedAt;
     private bool primaryPressRawDown;
     private readonly Dictionary<WeaponAttackKitSO, IWeaponAttackRunner> attackRunners = new();
     private IWeaponAttackRunner activeAttackRunner;
@@ -253,8 +255,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             var set = GetWeaponSet(i);
             if (set == null) continue;
             if (weapon == set.normal) return TrainingChecklistAttackKind.Normal;
-            if (weapon == set.gearStage1 || weapon == set.gearStage2 || weapon == set.gearStage3
-                || weapon == GetEquippedArmament(i)?.gearStage3)
+            if (weapon == set.gearStage1 || weapon == set.gearStage2 || weapon == set.GetGearSlot(3)
+                || weapon == GetEquippedArmament(i)?.GetGearSlot(3))
                 return TrainingChecklistAttackKind.Gear;
         }
         return TrainingChecklistAttackKind.None;
@@ -375,7 +377,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         secondaryWeaponBuffer.Reset();
         gearStage1Buffer.Reset();
         gearTapPressPending = false;
-        gearChordPending = false;
+        gearChordPending = contextPressPending = false;
         storedSkillBuffer.Reset();
     }
 
@@ -398,12 +400,14 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     internal void StoreTrainingStartGearSkills()
     {
-        const int stage = 3;
-        Color color = gearUI != null ? gearUI.GetStageColor(stage) : Color.cyan;
         for (int i = 0; i < WeaponSetCount && storedSkills.Count < StoredSkillCapacity; i++)
         {
             // 점검표의 사전 장전은 장착 무장의 기술을 이번 훈련의 저장 슬롯에 1회 넣는다.
-            var weapon = GetEquippedArmament(i)?.gearStage3 ?? GetWeaponSet(i)?.GetGearWeapon(stage);
+            var armament = GetEquippedArmament(i);
+            var set = GetWeaponSet(i);
+            int stage = armament?.GearStageForSlot(3) ?? set?.GearStageForSlot(3) ?? 3;
+            Color color = gearUI != null ? gearUI.GetStageColor(stage) : Color.cyan;
+            var weapon = armament?.GetGearWeapon(stage) ?? set?.GetGearWeapon(stage);
             if (weapon != null) storedSkills.Add(new StoredGearSkill(weapon, i, stage, color));
         }
         StoredSkillsChanged?.Invoke();
@@ -995,8 +999,19 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (!controller.CanReceiveInput) { storedSkillBuffer.Reset(); return false; }
         if (!IsNormalAttackRunning || !storedSkillBuffer.IsValid || storedSkills.Count == 0)
             return false;
-        if (RejectAttack(GetWeaponReadinessBlock(storedSkills[0].Weapon))) { storedSkillBuffer.Reset(); return false; }
+        if (RejectAttack(CheckStoredSkill(storedSkills[0].Weapon, false))) { storedSkillBuffer.Reset(); return false; }
         storedSkillBuffer.Reset();
+        StopNormalForSkill();
+        if (!StartStoredSkillNow())
+        {
+            EndAttack();
+            return true;
+        }
+        return true;
+    }
+
+    private void StopNormalForSkill()
+    {
         // 끊는 기본 공격의 모습·판정·남은 연사를 정리한다(selectedWeapon을 바꾸기 전에 해야 기본 근접 공격으로 알아본다)
         if (activeAttackRunner != null)
         {
@@ -1011,12 +1026,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         comboQueuedThisStep = comboQueuedByHold = false;
         restartAfterHit = false;
         normalWeaponBuffer.Reset();
-        if (!StartStoredSkillNow())
-        {
-            EndAttack();
-            return true;
-        }
-        return true;
     }
 
     // 기본 공격 회수 중 예약한 기어 탭은 1단계로 이어 쓴다.
@@ -1199,7 +1208,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         BindWeaponEvent(normalWeapon);
         BindWeaponEvent(set.gearStage1);
         BindWeaponEvent(set.gearStage2);
-        BindWeaponEvent(set.gearStage3);
+        BindWeaponEvent(set.GetGearSlot(3));
         BindWeaponEvent(set.secondary);
     }
 
@@ -1213,6 +1222,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     }
     private void OnDisable()
     {
+        HideContextTarget();
         if (controller == null || controller.animator == null || selectedWeapon == null) return;
         Interrupt();
     }
@@ -1356,21 +1366,87 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     #endregion
 
     #region Gear
+    private ContextGearWeaponSO targetingSkill;
+
+    private ContextGearWeaponSO AvailableContextSkill()
+    {
+        if ((IsActive && !IsNormalAttackRunning) || gearState != GearState.Inactive || isStoringSkill || !controller.CanReceiveInput
+            || controller.Health == null || controller.Health.IsDead || controller.Health.IsDeathPending
+            || (manager.DashAbility != null && manager.DashAbility.IsActive)
+            || (manager.Grab != null && manager.Grab.IsActive)) return null;
+        var skill = GetEquippedArmament(currentSetIndex)?.contextSkill;
+        if (skill == null || GetAttackBlock(skill) != RejectionReason.None) return null;
+        bool canChain = IsNormalAttackRunning && manager.StateMachine.CurrentState == PlayerState.Attack;
+        return canChain || CanDo() ? skill : null;
+    }
+
+    private void HideContextTarget()
+    {
+        if (targetingSkill != null) targetingSkill.HideTarget(controller);
+        targetingSkill = null;
+    }
+
+    // 이번 프레임의 일반 공격이 쉴드를 깨거나 게이지를 채운 결과까지 표식에 반영한다.
+    private void LateUpdate()
+    {
+        if (manager == null || controller == null || weaponData == null) return;
+        var skill = AvailableContextSkill();
+        if (skill != targetingSkill) HideContextTarget();
+        targetingSkill = skill;
+        if (skill != null) skill.FindTarget(controller, false);
+    }
+
+    private bool TryStartContextSkill()
+    {
+        // 입력 프레임에 거리와 브레이크 여부를 다시 검사한 뒤에만 비용을 확정한다.
+        var skill = AvailableContextSkill();
+        if (skill == null || !skill.FindTarget(controller, !gearChordPending))
+        {
+            HideContextTarget();
+            return false;
+        }
+        // 저장 기술 조합이 가능한 동안에는 표식만 확인하고 대상과 비용을 확정하지 않는다.
+        if (gearChordPending)
+        {
+            contextPressPending = true;
+            return true;
+        }
+        if (IsNormalAttackRunning)
+        {
+            StopNormalForSkill();
+            suppressHeldPrimaryUntilRelease = true;
+        }
+        HideContextTarget();
+        gearPressQueued = gearTapPressPending = gearKeyDown = false;
+        normalWeaponBuffer.Reset();
+        secondaryWeaponBuffer.Reset();
+        gearStage1Buffer.Reset();
+        selectedWeapon = skill;
+        meleeComboIndex = 0;
+        lastMeleeAttackTime = Time.time;
+        skillGauge -= skill.skillGauge;
+        isGearSkillExecution = true;
+        StartWindup();
+        PublishSkillGauge();
+        GearSkillStarted?.Invoke(skill, 0, false);
+        return true;
+    }
+
     private bool TryBufferStoredGearChord(bool releasing = false)
     {
         if (!gearChordPending) return false;
         if (!controller.CanReceiveInput || isStoringSkill || storedSkills.Count == 0 || !UseStorageChord
             || (manager.Grab != null && manager.Grab.IsActive))
         {
-            gearChordPending = false;
+            gearChordPending = contextPressPending = false;
             return false;
         }
 
-        bool withinWindow = Time.time - gearPressTime <= SimultaneousInputWindow;
+        bool withinWindow = Time.unscaledTime - gearChordStartedAt <= SimultaneousInputWindow;
         if (withinWindow && IsDownHeld())
         {
             // 한 번 누른 기어가 충전이나 키를 뗄 때의 1단계로 중복 처리되지 않도록 한다.
-            gearChordPending = gearKeyDown = gearPressQueued = gearTapPressPending = false;
+            gearChordPending = contextPressPending = gearKeyDown = gearPressQueued = gearTapPressPending = false;
             if (gearState == GearState.Charging) CancelGear(PlayerGearVisual.EndReason.Silent);
             gearStage1Buffer.Reset();
             storedSkillBuffer.RegisterInput();
@@ -1379,6 +1455,12 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (releasing || !withinWindow)
         {
             gearChordPending = false;
+            if (contextPressPending)
+            {
+                contextPressPending = gearKeyDown = false;
+                TryStartContextSkill();
+                return true;
+            }
             // 게이지가 없어도 저장 기술은 쓸 수 있으므로 조합 판정이 끝난 뒤에만 부족을 알린다.
             if (!gearPressQueued && gearState == GearState.Inactive && GetAvailableGearStageCap() == 0)
                 RejectAttack(RejectionReason.Gauge);
@@ -1390,8 +1472,11 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     {
         gearKeyDown = true;
         gearPressTime = Time.time;
+        gearChordStartedAt = Time.unscaledTime;
+        contextPressPending = false;
         gearChordPending = gearState == GearState.Inactive && storedSkills.Count > 0 && UseStorageChord;
         if (TryBufferStoredGearChord()) return;
+        if (gearState == GearState.Inactive && TryStartContextSkill()) return;
 
         // 공격·대시·피격 등 즉시 차징 불가 상태에서 누른 Gear 키:
         // 끝날 때까지 누르고 있으면 차징 시작(StartQueuedGearCharge), 짧게 눌렀다 떼면 1단계 선입력(gearStage1Buffer)으로 처리한다.
@@ -1558,7 +1643,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private WeaponBaseSO ResolveGearRelease(int stage)
     {
         var set = weaponData.weaponSets[currentSetIndex];
-        if (stage != MaxGearStage) return set.GetGearWeapon(stage);
+        if (stage != MaxGearStage || set.gearStage4 != null) return set.GetGearWeapon(stage);
         return set.gearStage3 is IFullChargeGearSkill ? set.gearStage3 : null;
     }
 
@@ -1585,6 +1670,9 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         var block = GetAttackBlock(gearWeapon);
         if (fullCharge && block == RejectionReason.None && skillGauge < maxSkillGauge)
             block = RejectionReason.Gauge;
+        // 대상 지정 기술은 비용과 재사용 대기를 확정하기 직전에 실제 대상을 확보한다.
+        if (block == RejectionReason.None && gearWeapon is ContextGearWeaponSO targeted && !targeted.FindTarget(controller, true))
+            block = RejectionReason.Unavailable;
         if (RejectAttack(block))
         {
             CancelGear(PlayerGearVisual.EndReason.Disengaged);
@@ -1605,8 +1693,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             ? PlayerGearVisual.EndReason.Silent : PlayerGearVisual.EndReason.Fired);
         isGearSkillExecution = true;
         gearVisual?.SetGearSkillAura(true);
-        if (fullCharge)
-            ((IFullChargeGearSkill)gearWeapon).PrepareFullCharge(controller);
+        if (fullCharge && gearWeapon is IFullChargeGearSkill charged)
+            charged.PrepareFullCharge(controller);
         StartWindup();
         if (fullCharge) GearStage4Activated?.Invoke(fireStage);
     }
@@ -1620,7 +1708,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private void CancelGear(PlayerGearVisual.EndReason reason = PlayerGearVisual.EndReason.Silent)
     {
-        gearChordPending = false;
+        gearChordPending = contextPressPending = false;
         gearState = GearState.Inactive;
         gearStage = 0;
         chargingTargetStage = 0;
@@ -1725,7 +1813,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         WeaponBaseSO normal = set.normal;
         WeaponBaseSO gear1 = set.gearStage1;
         WeaponBaseSO gear2 = set.gearStage2;
-        WeaponBaseSO gear3 = set.gearStage3;
+        WeaponBaseSO gear3 = set.GetGearSlot(3);
         WeaponBaseSO secondary = set.secondary;
 
         UIManager.Instance.UpdateWeaponCooldowns(
@@ -1825,6 +1913,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             || (FacilityZip.Runner != null && FacilityZip.Runner.HasBufferedInput);
     public override void Interrupt()
     {
+        HideContextTarget();
+        if (selectedWeapon is ContextGearWeaponSO context) context.Cancel(controller);
         rifleShotQueued = false;
         SwordFinisherCinematic.End(controller);
         if (selectedWeapon is IFullChargeGearSkill fullCharge)
@@ -1832,7 +1922,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         FinishModelReturn();
         storedSkillBuffer.Reset();
         gearStage1Buffer.Reset();
-        gearChordPending = false;
+        gearChordPending = contextPressPending = false;
         gearPressQueued = false;
         gearTapPressPending = false;
         isGearSkillExecution = false;
@@ -2048,6 +2138,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private void StartRecover()
     {
+        if (selectedWeapon is ContextGearWeaponSO context) context.Cancel(controller);
         abilityState = AbilityState.Recover;
 
         if (selectedWeapon is MeleeWeaponSO melee)
@@ -2121,12 +2212,20 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     {
         if (restoreStorageIdle && controller != null) RestoreStorageAnimation();
     }
+    private RejectionReason CheckStoredSkill(WeaponBaseSO weapon, bool commit)
+    {
+        var block = GetWeaponReadinessBlock(weapon);
+        if (block == RejectionReason.None && weapon is ContextGearWeaponSO targeted && !targeted.FindTarget(controller, commit))
+            return RejectionReason.Unavailable;
+        return block;
+    }
+
     private void TryUseStoredSkill()
     {
         while (storedSkills.Count > 0 && storedSkills[0].Weapon == null) storedSkills.RemoveAt(0);   // 무기가 사라진 항목이 맨 앞을 막지 않게
         if (storedSkills.Count == 0) { StoredSkillsChanged?.Invoke(); return; }
         var skill = storedSkills[0];
-        if (RejectAttack(GetWeaponReadinessBlock(skill.Weapon))) return;
+        if (RejectAttack(CheckStoredSkill(skill.Weapon, true))) return;
         if (currentSetIndex != skill.SetIndex) ApplyWeaponSet(skill.SetIndex, true);
         MarkWeaponUsed(skill.Weapon);
         storedSkills.RemoveAt(0);
@@ -2355,6 +2454,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         set.gearStage1 = armament.gearStage1;
         set.gearStage2 = armament.gearStage2;
         set.gearStage3 = armament.gearStage3;
+        set.gearStage4 = armament.gearStage4;
     }
 
     // 해금하지 않은 Gear 기술 칸을 비우고 잠금 표시를 남긴다(HUD가 자물쇠를 띄운다). 기본 공격 칸(normal)은 건드리지 않는다.
@@ -2364,13 +2464,17 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     {
         WeaponSet set = GetWeaponSet(setIndex);
         if (set == null) return;
-        for (int stage = 1; stage <= 3; stage++)
+        bool lastSlotLocked = false;
+        for (int stage = 1; stage <= MaxGearStage; stage++)
         {
             WeaponBaseSO weapon = set.GetGearWeapon(stage);
             bool locked = weapon != null && !ArmamentUnlocks.IsWeaponUnlocked(weapon);
             if (locked) set.SetGearWeapon(stage, null);
-            set.SetSlotLocked(stage, locked);
+            if (stage < 3) set.SetSlotLocked(stage, locked);
+            else lastSlotLocked |= locked;
         }
+        // 4단계가 잠겨 있어도 3단계를 쓸 수 있다면 마지막 칸은 해당 기술을 보여 준다.
+        set.SetSlotLocked(3, lastSlotLocked && set.GetGearSlot(3) == null);
     }
 
     // 무장을 정하지 않은 자리: Gear 칸을 에셋 값으로 되돌린다(잠금으로 비웠던 칸을 다시 거르기 전에 채운다).
@@ -2380,7 +2484,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         WeaponSet set = GetWeaponSet(setIndex);
         WeaponSet from = source != null && source.weaponSets != null && setIndex < source.weaponSets.Length ? source.weaponSets[setIndex] : null;
         if (set == null || from == null) return;
-        for (int stage = 1; stage <= 3; stage++) set.SetGearWeapon(stage, from.GetGearWeapon(stage));
+        for (int stage = 1; stage <= MaxGearStage; stage++) set.SetGearWeapon(stage, from.GetGearWeapon(stage));
     }
 
     // 에셋의 자리 기본 보조 무기를 기억한다(Initialize에서 실행용 사본을 만든 직후, 아직 바꾸기 전에 부른다).

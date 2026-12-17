@@ -2,7 +2,7 @@ using System;
 using System.Collections;
 using UnityEngine;
 
-// 칼 무장 Gear 3단계. 준비 단계부터 암전과 세계 정지를 소유하며 Player 시전만 실제 시간으로 진행한다.
+// 칼 무장 Gear 4단계. 준비 단계부터 암전과 세계 정지를 소유하며 Player 시전만 실제 시간으로 진행한다.
 // 실행 개체가 화면 중앙의 15도 선·균열·화면 분할·피해를 처리한 뒤 정지를 반환한다.
 // 중단된 개체는 자기 시전 세대만 정리한다. 적중 게이지 보상에는 한 번 사용당 상한이 있다.
 [CreateAssetMenu(menuName = "Weapon/SwordFinisher")]
@@ -35,7 +35,7 @@ public class SwordFinisherWeaponSO : WeaponBaseSO
     // 한 번 쓸 때 게이지 보상을 받는 적의 수(적중당 보상이 0이면 제한 없음)
     public int RewardedHitLimit => skillGainPerHit <= 0f ? int.MaxValue : Mathf.FloorToInt(maxGaugeRewardPerUse / skillGainPerHit + 1e-4f);
 
-    public override int ResolveCost => PlayerWeaponTraits.ResolveCapacity;
+    public override int ResolveCost => 3;
     public override string PresentationWeaponName => "Sword";
     public override bool RecoverEndsAtIdle => true;
 

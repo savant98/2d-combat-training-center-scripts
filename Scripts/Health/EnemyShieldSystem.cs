@@ -46,6 +46,8 @@ public class EnemyShieldSystem : MonoBehaviour
     public float MaximumShield => InitialMaximumShield * CapacityRatio;
 
     // 화면 표시(보스 체력바 등)가 읽기만 하는 상태. 쉴드가 0이 된 뒤 Skill 피해를 기다리는 '브레이크 가능'과, 행동이 멈춘 '브레이크'.
+    // 쉴드가 새로 소진될 때만 갱신한다. 브레이크 가능 상태와 이어지는 브레이크는 같은 기회다.
+    public uint BreakWindowVersion { get; private set; }
     public bool IsBreakable => breakable;
     public bool IsBreaking => isBreaking;
     // 남은 시간 비율(1 → 0). 그 상태가 아니면 0이다.
@@ -264,6 +266,7 @@ public class EnemyShieldSystem : MonoBehaviour
 
         // 쉴드 완전 파괴
         CurrentShield = 0;
+        BreakWindowVersion++;
         breakable = true;
 
         // 일정 시간 동안만 Break 가능

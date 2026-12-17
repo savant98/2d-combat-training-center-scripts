@@ -587,10 +587,10 @@ public sealed class WeaponDetailPage : UpgradeMenuPage, ILobbyStationActivity, I
         return 0;
     }
 
-    private Color StageColor() => stage >= 1 && stage <= stageColors.Length ? stageColors[stage - 1] : readyColor;
+    private Color StageColor() => stage >= 1 && stageColors.Length > 0 ? stageColors[Mathf.Min(stage, stageColors.Length) - 1] : readyColor;
 
     private Material StageMaterial(Material[] materials) =>
-        materials != null && stage >= 1 && stage <= materials.Length ? materials[stage - 1] : null;
+        materials != null && stage >= 1 && materials.Length > 0 ? materials[Mathf.Min(stage, materials.Length) - 1] : null;
 
     private WeaponBaseSO.UpgradeNodeInfo Node(int nodeType) =>
         nodeType == UnlockNode ? weapon.unlockInfo : nodeType == LeftNode ? weapon.leftNodeInfo : weapon.rightNodeInfo;

@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 무장 개요 페이지의 열 하나(2026-11-18). 무기 자리(Player_Weapon_Data.weaponSets[setIndex], 0 = 근접, 1 = 원거리)에 장착한 무장을
-/// 중심 노드에 표시하고, 그 무장의 Gear 1~3과 보조 무기를 각자의 가지에 표시한다.
+/// 중심 노드에 표시하고, 그 무장의 기어 기술 3개와 보조 무기를 각자의 가지에 표시한다.
 /// 무장 정보는 PlayerWeaponAbility의 장착 무장(GetEquippedArmament)에서 읽고, 무장이 없으면 그 자리의 무기 칸을 그대로 보여 준다.
 /// Gear 원은 그 무기를 해금했으면 단계 색으로 밝게, 해금 전이면 어둡게 보인다(해금 기록 키는 weaponName, 2026-11-18 2차).
 /// 2026-11-20 훈련 개편: 해금 판정은 훈련 필증 해금(ArmamentUnlocks)이고, 잠긴 Gear 원에는 잠금 부품과 '잠김 · 필증 n'을 보인다.
@@ -22,7 +22,7 @@ public sealed class ArmamentTreeColumn : MonoBehaviour
 
     [Header("Nodes")]
     [SerializeField] private ArmamentTreeNode armamentNode;
-    [Tooltip("[0] Gear 1, [1] Gear 2, [2] Gear 3 (왼쪽·위·오른쪽)")]
+    [Tooltip("[0] Gear 1, [1] Gear 2, [2] Gear 3 또는 4 (왼쪽·위·오른쪽)")]
     [SerializeField] private ArmamentTreeNode[] gearNodes = new ArmamentTreeNode[StageCount];
     [Tooltip("주무기에서 Gear 1~3으로 각각 이어지는 연결선")]
     [SerializeField] private Image[] connectors = new Image[StageCount];
@@ -47,6 +47,7 @@ public sealed class ArmamentTreeColumn : MonoBehaviour
         return gearNodes != null && i >= 0 && i < gearNodes.Length ? gearNodes[i] : null;
     }
 
+    public int GearStageForSlot(int slot) => Armament != null ? Armament.GearStageForSlot(slot) : slot;
     public WeaponBaseSO GetGearWeapon(int stage) => stage >= 1 && stage <= StageCount ? gearWeapons[stage - 1] : null;
 
     public void HighlightBranch(int stage)
@@ -82,7 +83,7 @@ public sealed class ArmamentTreeColumn : MonoBehaviour
 
         for (int stage = 1; stage <= StageCount; stage++)
         {
-            WeaponBaseSO weapon = Armament != null ? Armament.GetGearWeapon(stage) : set != null ? set.GetGearWeapon(stage) : null;
+            WeaponBaseSO weapon = Armament != null ? Armament.GetGearSlot(stage) : set != null ? set.GetGearSlot(stage) : null;
             gearWeapons[stage - 1] = weapon;
             var node = GetNode(stage);
             if (node != null)

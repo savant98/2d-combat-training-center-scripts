@@ -13,7 +13,7 @@ public static class ArmamentMenuGuide
     {
         "Hammer" => $"평타 {PlayerWeaponTraits.BarrierHitsToFull}번으로 최대 {PlayerWeaponTraits.BarrierCapacity:0} 방어막 충전\n받는 피해를 먼저 막으며 파괴 후 {PlayerWeaponTraits.BarrierRebuildDelay:0}초 뒤 충전 가능",
         "Rifle" => $"{PlayerWeaponTraits.MagazineCapacity}발 탄창 · 단발 연사 · 다 쓰거나 {PlayerWeaponTraits.IdleReloadDelay:0.#}초 쉬면 장전\n화상 최대 {EnemyBurn.Capacity}중첩 · 기관총 피해 증가",
-        "Sword" => $"돌진 베기 적중으로 필살 최대 {PlayerWeaponTraits.ResolveCapacity}스택\n검기방출과 일격필살에 사용",
+        "Sword" => $"돌진 베기 적중 시 필살 +1 · 최대 {PlayerWeaponTraits.ResolveCapacity}스택\n표식에 추적섬멸 · 기어 2칸 소모 · 성공 시 필살 +3",
         "Railgun" => $"연속 {PlayerWeaponTraits.RailShotsToOverheat}발에 과열 · 사격 중지 시 냉각\n폭발 후 {PlayerWeaponTraits.OverheatDuration:0}초 동안 무장 복구",
         _ => armament != null ? armament.description : string.Empty
     };
@@ -51,8 +51,8 @@ public static class ArmamentMenuGuide
             "한 번의 돌진 베기가 한 명 이상에게 적중하면 필살 1스택을 얻습니다."),
         SwordWaveWeaponSO wave => ("빠르게 뛰어올라 회전하며 대각선 아래로 검기를 날립니다. 검기는 지형을 통과합니다.",
             $"필살 {wave.ResolveCost}스택을 소모합니다. 적중한 대상마다 {wave.WavePrefab.HitsPerTarget}회 피해를 줍니다."),
-        SwordFinisherWeaponSO => ("화면을 가르는 참격으로 범위 안의 적을 공격합니다.",
-            $"필살 {PlayerWeaponTraits.ResolveCapacity}스택이 필요하며 발동할 때 모두 소비합니다. HP 피해를 받을 때마다 필살이 1스택 감소합니다."),
+        SwordFinisherWeaponSO finisher => ("화면을 가르는 참격으로 범위 안의 적을 공격합니다.",
+            $"기어 4단계에서 필살 {finisher.ResolveCost}스택을 소모합니다. HP 피해를 받으면 필살이 1스택 감소합니다."),
         RailgunChargeWeaponSO => ($"총열을 바로 식혀 과열을 0%로 되돌리고 {PlayerWeaponTraits.ChargeDuration:0}초 동안 레일건 계열 공격을 강화합니다.",
             "기본 사격과 별창 뒤 약 0.067초 간격으로 추가타 2발이 이어집니다. 파괴 광선은 본체 피해 2틱마다 미니 레이저 2발을 발사합니다."),
         StarSpearWeaponSO => ("별창을 소환합니다. 별창은 주변의 적을 찾아 날아가 폭발합니다.",

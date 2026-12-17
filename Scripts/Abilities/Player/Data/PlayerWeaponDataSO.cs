@@ -149,6 +149,11 @@ public class WeaponSet
     public WeaponBaseSO gearStage1;
     public WeaponBaseSO gearStage2;
     public WeaponBaseSO gearStage3;
+    public WeaponBaseSO gearStage4;
+
+    // 장착 화면의 마지막 기술 칸과 기어 충전 단계를 구분한다. 보조 무기 칸의 저장 번호는 4로 유지한다.
+    public int GearStageForSlot(int slot) => slot == 3 && gearStage4 != null ? 4 : slot;
+    public WeaponBaseSO GetGearSlot(int slot) => GetGearWeapon(GearStageForSlot(slot));
 
     [Header("Slot Weapon")]
     [Tooltip("보조 무기는 무장과 무관하게 이 자리에 남는다.")]
@@ -179,6 +184,7 @@ public class WeaponSet
             case 1: gearStage1 = weapon; break;
             case 2: gearStage2 = weapon; break;
             case 3: gearStage3 = weapon; break;
+            case 4: gearStage4 = weapon; break;
         }
     }
 
@@ -189,6 +195,7 @@ public class WeaponSet
             1 => gearStage1,
             2 => gearStage2,
             3 => gearStage3,
+            4 => gearStage4,
             _ => null
         };
     }

@@ -36,14 +36,21 @@ public sealed class SwordFinisherCinematic : MonoBehaviour
     public static float DeltaFor(CharacterController2D owner)
     {
         var cinematic = For(owner);
-        return cinematic != null && cinematic.IsRunning ? (MenuBlocked ? 0f : Time.unscaledDeltaTime) : Time.deltaTime;
+        bool stopped = cinematic != null && cinematic.IsRunning;
+        // 표식이 뜬 직후의 감속 중에도 추적섬멸의 준비와 진입은 발도음에 맞춘다.
+        bool pursuing = Time.timeScale > 0f && Time.timeScale < 1f && owner != null
+            && owner.TryGetComponent<SwordPursuit>(out var pursuit) && pursuit.Running;
+        if (!stopped && !pursuing) return Time.deltaTime;
+        return MenuBlocked ? 0f : Time.unscaledDeltaTime;
     }
-    public static void Begin(CharacterController2D owner)
+    public static void Begin(CharacterController2D owner) => Begin(owner, .94f);
+
+    internal static void Begin(CharacterController2D owner, float darkness)
     {
         if (owner == null) return;
         var cinematic = For(owner);
         if (cinematic == null) cinematic = owner.gameObject.AddComponent<SwordFinisherCinematic>();
-        cinematic.StartPresentation(owner);
+        cinematic.StartPresentation(owner, darkness);
     }
     public static void End(CharacterController2D owner)
     {
@@ -55,7 +62,7 @@ public sealed class SwordFinisherCinematic : MonoBehaviour
         var cinematic = For(owner);
         if (cinematic != null && cinematic.Generation == generation) cinematic.Finish();
     }
-    private void StartPresentation(CharacterController2D owner)
+    private void StartPresentation(CharacterController2D owner, float darkness)
     {
         Finish();
         Generation++;
@@ -72,7 +79,7 @@ public sealed class SwordFinisherCinematic : MonoBehaviour
         sprite = Sprite.Create(texture, new Rect(0, 0, 1, 1), Vector2.one * .5f, 1f);
         backdrop = new GameObject("FinisherDarkness");
         var black = backdrop.AddComponent<SpriteRenderer>();
-        black.sprite = sprite; black.color = new Color(0f, 0f, .012f, .94f);
+        black.sprite = sprite; black.color = new Color(0f, 0f, .012f, darkness);
         black.sortingLayerID = layer; black.sortingOrder = 30000;
         var foreground = new List<Renderer>(owner.GetComponentsInChildren<Renderer>(true));
         foreach (var enemy in FindObjectsByType<EnemyController>(FindObjectsSortMode.None))

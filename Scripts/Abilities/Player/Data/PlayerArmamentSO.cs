@@ -34,6 +34,12 @@ public class PlayerArmamentSO : ScriptableObject
     public WeaponBaseSO gearStage1;
     public WeaponBaseSO gearStage2;
     public WeaponBaseSO gearStage3;
+    public WeaponBaseSO gearStage4;
+    public ContextGearWeaponSO contextSkill;
+
+    // 장착 화면의 마지막 기술 칸과 기어 충전 단계를 구분한다. 보조 무기 칸의 저장 번호는 4로 유지한다.
+    public int GearStageForSlot(int slot) => slot == 3 && gearStage4 != null ? 4 : slot;
+    public WeaponBaseSO GetGearSlot(int slot) => GetGearWeapon(GearStageForSlot(slot));
 
     public string DisplayName => !string.IsNullOrWhiteSpace(displayName) ? displayName
         : normal != null ? normal.DisplayName : armamentId;
@@ -47,6 +53,7 @@ public class PlayerArmamentSO : ScriptableObject
             1 => gearStage1,
             2 => gearStage2,
             3 => gearStage3,
+            4 => gearStage4,
             _ => null
         };
     }

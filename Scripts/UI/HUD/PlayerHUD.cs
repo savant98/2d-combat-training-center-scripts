@@ -532,7 +532,7 @@ public class PlayerHUD : MonoBehaviour
         SetSlotWeapon(normalSlot, weaponSet.normal);
         SetSlotWeapon(gearStage1Slot, weaponSet.gearStage1);
         SetSlotWeapon(gearStage2Slot, weaponSet.gearStage2);
-        SetSlotWeapon(gearStage3Slot, weaponSet.gearStage3);
+        SetSlotWeapon(gearStage3Slot, weaponSet.GetGearSlot(3));
         SetSlotWeapon(secondarySlot, weaponSet.secondary);
 
         SetSlotLocked(gearStage1Slot, weaponSet.IsSlotLocked(1));
@@ -575,7 +575,7 @@ public class PlayerHUD : MonoBehaviour
 
         SetSlotGaugeReady(gearStage1Slot, IsWeaponReady(weaponSet.gearStage1, value));
         SetSlotGaugeReady(gearStage2Slot, IsWeaponReady(weaponSet.gearStage2, value));
-        SetSlotGaugeReady(gearStage3Slot, IsWeaponReady(weaponSet.gearStage3, value));
+        SetSlotGaugeReady(gearStage3Slot, IsWeaponReady(weaponSet.GetGearSlot(3), value));
         SetSlotGaugeReady(secondarySlot, IsWeaponReady(weaponSet.secondary, value));
     }
     private void UpdateNormalSlotStatic()

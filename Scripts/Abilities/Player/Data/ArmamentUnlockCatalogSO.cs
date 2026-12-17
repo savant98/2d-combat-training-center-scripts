@@ -147,7 +147,7 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
         return own == null || IsUnlocked(own, purchased);
     }
 
-    /// <summary>그 무기를 담은(기본 공격·Gear 1~3) 무장 항목들.</summary>
+    /// <summary>그 무기를 담은(기본 공격·Gear 1~4) 무장 항목들.</summary>
     public IEnumerable<Entry> CoveringArmaments(WeaponBaseSO weapon)
     {
         if (weapon == null || string.IsNullOrEmpty(weapon.weaponName) || entries == null) yield break;
@@ -185,7 +185,8 @@ public sealed class ArmamentUnlockCatalogSO : ScriptableObject
 
     private static bool Holds(PlayerArmamentSO armament, string weaponName)
     {
-        for (int stage = 0; stage <= 3; stage++)
+        // 장착 화면의 마지막 칸에 4단계가 표시돼도 3단계는 같은 무장에 속한다.
+        for (int stage = 0; stage <= PlayerWeaponAbility.MaxGearStage; stage++)
         {
             var weapon = stage == 0 ? armament.normal : armament.GetGearWeapon(stage);
             if (weapon != null && weapon.weaponName == weaponName) return true;

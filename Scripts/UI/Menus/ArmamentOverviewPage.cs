@@ -193,7 +193,7 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
         }
 
         var node = stage == 4 ? secondaryNodes[Array.IndexOf(columns, column)] : column.GetNode(stage);
-        previewTag.text = CategoryName(column.Category) + "  /  " + (stage == 4 ? "보조 무기" : stage == 0 ? "주무기" : "GEAR " + stage);
+        previewTag.text = CategoryName(column.Category) + "  /  " + (stage == 4 ? "보조 무기" : stage == 0 ? "주무기" : "GEAR " + column.GearStageForSlot(stage));
         previewName.text = node.Label;
         previewStatus.text = node.Status;
         if (stage == 0) previewDescription.text = ArmamentMenuGuide.CardDescription(column.Armament);
@@ -250,7 +250,7 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
         if (detailPage == null) return;
         HidePage();
         string armamentName = column.Armament != null ? column.Armament.DisplayName : CategoryName(column.Category);
-        if (!detailPage.OpenFor(this, weapon, stage, armamentName, column.Category, index))
+        if (!detailPage.OpenFor(this, weapon, column.GearStageForSlot(stage), armamentName, column.Category, index))
         {
             ShowPage();
             FocusSilently(index);

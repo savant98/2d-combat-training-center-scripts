@@ -97,6 +97,8 @@ public sealed class PlayerSwordComboRig : MonoBehaviour, IWeaponComboVisualRig, 
     private static readonly int FlareProp = Shader.PropertyToID("_Flare");
 
     public string RigId => rigId;
+    internal MeshRenderer MainBlade => mainBlade;
+    internal GameObject LegacyIdleModel => legacyIdleModel;
     public int HitboxCount => hitboxes != null ? hitboxes.Length : 0;
 
     private void Awake()
