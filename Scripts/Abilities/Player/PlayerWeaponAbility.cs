@@ -120,16 +120,14 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private readonly InputBuffer normalWeaponBuffer = new(0f);
     private readonly InputBuffer secondaryWeaponBuffer = new(0f);
-    // 저장 기술 사용 입력(아래 + 공격). 누른 순간 아래가 들어 있고 저장해 둔 기술이 있으면 기본 공격 버퍼 대신 여기에 넣는다(2026-11-17).
+    // 아래 + 기어는 저장 기술을 꺼낸다. 저장 목록이 비어 있으면 평소대로 기어를 준비한다.
     // 기본 공격 중이면 곧바로 그 공격을 끊고 쓰고, 다른 기술 중이면 남겨 두었다가 그 기술이 끝나는 프레임에 쓴다(회수 중에 누른 것은 끝날 때까지 유지).
     private readonly InputBuffer storedSkillBuffer = new(0f);
     // 기어 1단계 짧은 탭(눌렀다 떼기) 선입력: 공격 콤보 중 최단 후딜레이(Recover 첫 프레임)에 기어 1스킬을 발동한다.
     private readonly InputBuffer gearStage1Buffer = new(0f);
-    // 아래와 공격을 거의 함께 눌렀는데 공격이 한두 프레임 먼저 들어온 경우: 그 공격 키를 누르고 있는 채 이 시간 안에 아래가 들어오면 아래 + 공격으로 본다.
+    // 두 키가 거의 동시에 들어오면 기어를 먼저 눌러도 같은 조합으로 받는다.
     private const float SimultaneousInputWindow = 0.1f;
-    private float primaryPressTime = -999f;
-    private bool primaryPressPending;
-    private bool primaryPressDown;
+    private bool gearChordPending;
     private bool primaryPressRawDown;
     private readonly Dictionary<WeaponAttackKitSO, IWeaponAttackRunner> attackRunners = new();
     private IWeaponAttackRunner activeAttackRunner;
@@ -139,7 +137,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private bool gearPressQueued;
     private bool gearKeyDown;
     private bool gearTapPressPending;
-    private float gearQueuedPressTime = -999f;
+    private float gearPressTime = -999f;
     public bool HasBufferedGearStage1 => gearStage1Buffer.IsValid;
     // 공격마다 하나씩 늘리는 번호. 지난 공격의 코루틴이 다음 공격을 회수로 넘기지 못하게 한다(기술을 끝나는 프레임에 바로 이을 때).
     private int attackRun;
@@ -377,6 +375,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         secondaryWeaponBuffer.Reset();
         gearStage1Buffer.Reset();
         gearTapPressPending = false;
+        gearChordPending = false;
+        storedSkillBuffer.Reset();
     }
 
     public void ResetSkillGauge(bool preserveExecutingAttack = false)
@@ -427,33 +427,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             RejectAttack(RejectionReason.Busy);
             return;
         }
-        bool rawDown = IsDownHeld();
-        bool down = UseStorageChord && rawDown;
-        primaryPressRawDown = rawDown;
-        primaryPressPending = false;
-        if (UseStorageChord && gearState == GearState.Inactive && storedSkills.Count > 0)
-        {
-            if (down)
-            {
-                // 아래 + 공격: 저장 기술. 기본 공격 버퍼에는 넣지 않아 콤보 이어 치기가 이 입력을 가져가지 않는다.
-                suppressHeldPrimaryUntilRelease = true;
-                storedSkillBuffer.RegisterInput();
-                return;
-            }
-            primaryPressTime = Time.time;
-            primaryPressPending = true;
-        }
-        primaryPressDown = down;
-        if (gearState == GearState.Charging)
-        {
-            // 기어 홀드 중 공격키는 방향키와 무관하게 2·3단 스킬 저장(1·4단은 거부)으로 해석한다.
-            primaryPressDown = false;
-            primaryPressRawDown = false;
-            primaryPressPending = false;
-            normalWeaponBuffer.RegisterInput();
-            return;
-        }
-        // Gear+공격 동시 입력은 모든 입력 이벤트가 끝난 Tick에서 해석한다.
+        // 기어 충전 중에는 방향과 무관하게 공격으로 저장한다. 나머지 방향 입력은 무기 커맨드가 해석한다.
+        primaryPressRawDown = gearState != GearState.Charging && IsDownHeld();
         normalWeaponBuffer.RegisterInput();
     }
     private void RegisterSecondaryAttack()
@@ -476,8 +451,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     {
         if (!CanDo()) { HoldAttackThroughHit(); return; }
         restartAfterHit = false;
-        // 기술 저장과 사용은 모두 '아래 + 공격'이다(아래를 누른 채 공격을 눌러도 되고, 대각선 아래처럼 다른 방향이 함께 눌려도 된다).
-        // Gear 대기 중이면 그 단계의 기술을 저장하고, Gear를 쓰지 않을 때는 저장해 둔 기술을 꺼내 쓴다(누른 순간 아래가 들어 있었으면 storedSkillBuffer).
         if (gearState == GearState.Charging)
         {
             bool wantsStore = storePreparedGear || normalWeaponBuffer.ConsumeIfValid();
@@ -503,17 +476,13 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             RejectAttack(RejectionReason.Unavailable);
             return;
         }
-        bool down = UseStorageChord && (primaryPressDown || IsDownHeld());
         // 보조무기는 기본 공격 키 유지 중에도 새 입력으로 우선 사용할 수 있다.
         if (secondaryWeaponBuffer.ConsumeIfValid()) { StartSecondaryWeapon(); return; }
-        // 입력이 막힌 연출(해금 연출 등) 중에는 회수 때 붙잡아 둔 아래 + 공격도 버린다.
+        // 입력이 막힌 연출(해금 연출 등) 중에는 회수 때 붙잡아 둔 저장 기술 입력도 버린다.
         if (!controller.CanReceiveInput) storedSkillBuffer.Reset();
         if (storedSkillBuffer.ConsumeIfValid())
         {
             TryUseStoredSkill();
-            if (IsActive) return;
-            if (storedSkills.Count > 0 || !UseStorageChord) return;
-            StartNormalWeapon();        // 그사이 저장 목록이 비었으면 평소 공격
             return;
         }
         if (!controller.CanReceiveInput) gearStage1Buffer.Reset();
@@ -524,13 +493,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         }
         if (normalWeaponBuffer.ConsumeIfValid())
         {
-            // 새로 누른 공격만 저장 기술을 꺼낸다(저장된 기어 스킬 최우선). 공격 키를 누르고 있어 이어지는 반복 공격으로는 꺼내지 않는다.
-            if (down && storedSkills.Count > 0)
-            {
-                suppressHeldPrimaryUntilRelease = true;
-                TryUseStoredSkill();
-                return;
-            }
             StartNormalWeapon(true);
             return;
         }
@@ -557,7 +519,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (restartAfterHit)
         {
             restartAfterHit = false;
-            primaryPressDown = false;    // 다시 맡긴 첫 타격은 아래 없이 누른 공격이다
+            primaryPressRawDown = false;    // 다시 맡긴 첫 타격은 아래 없이 누른 공격이다
             normalWeaponBuffer.RegisterInput();
         }
         normalWeaponBuffer.Hold();
@@ -819,6 +781,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (modelReturnTime >= 0f && Time.time >= modelReturnTime - 0.0001f) FinishModelReturn();
         Traits.Tick();
         TickPrimaryOverride();
+        TryBufferStoredGearChord();
         bool storageRequested = controller.CanReceiveInput && InputManager.StoreSkillPressed();
         if (isStoringSkill)
         {
@@ -837,7 +800,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         RepeatPrimaryInput();
         if (abilityState != AbilityState.None)
         {
-            // 아래 + 공격: 기본 공격 중이면 곧바로 끊고 저장 기술(저장된 기어 스킬 최우선), 다른 기술의 회수 중이면 끝날 때까지 남겨 둔다
+            // 저장 기술로 기본 공격은 바로 끊고, 다른 기술의 회수 중에는 입력을 끝까지 유지한다.
             if (!manager.DashAbility.IsActive && TryCancelIntoStoredSkill())
             {
                 UpdateWeaponCooldownUI();
@@ -1027,22 +990,10 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 지금 기본 공격(기본 공격 자리의 무기)을 쓰는 중인지. Gear·보조 무기·저장 기술은 아니다.
     private bool IsNormalAttackRunning => abilityState != AbilityState.None && !isStoringSkill && executionSetIndex < 0 && selectedWeapon == normalWeapon;
 
-    // 아래 + 공격이 들어와 있고 기본 공격 중이면 그 공격을 곧바로 끊고 저장 기술을 시작한다(2026-11-17 사용자 지시 "공격 중에 아래 + 공격을 하면 곧바로").
-    // 공격 키가 아래보다 조금 먼저 들어온 경우(SimultaneousInputWindow 안에 공격 키를 누른 채 아래가 들어옴)도 아래 + 공격으로 본다.
     private bool TryCancelIntoStoredSkill()
     {
-        if (!controller.CanReceiveInput) { storedSkillBuffer.Reset(); primaryPressPending = false; return false; }
-        if (primaryPressPending)
-        {
-            if (Time.time - primaryPressTime > SimultaneousInputWindow) primaryPressPending = false;
-            else if (UseStorageChord && IsDownHeld() && InputManager.Held(Button.Attack))
-            {
-                primaryPressPending = false;
-                suppressHeldPrimaryUntilRelease = true;
-                storedSkillBuffer.RegisterInput();
-            }
-        }
-        if (!IsNormalAttackRunning || !storedSkillBuffer.IsValid || storedSkills.Count == 0 || !controller.CanReceiveInput)
+        if (!controller.CanReceiveInput) { storedSkillBuffer.Reset(); return false; }
+        if (!IsNormalAttackRunning || !storedSkillBuffer.IsValid || storedSkills.Count == 0)
             return false;
         if (RejectAttack(GetWeaponReadinessBlock(storedSkills[0].Weapon))) { storedSkillBuffer.Reset(); return false; }
         storedSkillBuffer.Reset();
@@ -1068,7 +1019,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         return true;
     }
 
-    // 다른 기술이 끝난 프레임: 그사이 들어와 남아 있는 아래 + 공격이 있으면 같은 프레임에 저장 기술을 이어 쓴다(스킬 공격 뒤 스킬 공격의 선입력).
+    // 기본 공격 회수 중 예약한 기어 탭은 1단계로 이어 쓴다.
     // 이 프레임의 상태 기계는 아직 공격(지난 프레임 값)이라 CanDo로 묻지 않는다. 공격을 이어 가는 것이고, 피격·잡기·대시는 공격을 먼저 끊으므로 여기에 오지 않는다.
     private bool TryCancelNormalRecoverIntoGearStage1()
     {
@@ -1405,9 +1356,43 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     #endregion
 
     #region Gear
+    private bool TryBufferStoredGearChord(bool releasing = false)
+    {
+        if (!gearChordPending) return false;
+        if (!controller.CanReceiveInput || isStoringSkill || storedSkills.Count == 0 || !UseStorageChord
+            || (manager.Grab != null && manager.Grab.IsActive))
+        {
+            gearChordPending = false;
+            return false;
+        }
+
+        bool withinWindow = Time.time - gearPressTime <= SimultaneousInputWindow;
+        if (withinWindow && IsDownHeld())
+        {
+            // 한 번 누른 기어가 충전이나 키를 뗄 때의 1단계로 중복 처리되지 않도록 한다.
+            gearChordPending = gearKeyDown = gearPressQueued = gearTapPressPending = false;
+            if (gearState == GearState.Charging) CancelGear(PlayerGearVisual.EndReason.Silent);
+            gearStage1Buffer.Reset();
+            storedSkillBuffer.RegisterInput();
+            return true;
+        }
+        if (releasing || !withinWindow)
+        {
+            gearChordPending = false;
+            // 게이지가 없어도 저장 기술은 쓸 수 있으므로 조합 판정이 끝난 뒤에만 부족을 알린다.
+            if (!gearPressQueued && gearState == GearState.Inactive && GetAvailableGearStageCap() == 0)
+                RejectAttack(RejectionReason.Gauge);
+        }
+        return false;
+    }
+
     private void HandleGearPressed()
     {
         gearKeyDown = true;
+        gearPressTime = Time.time;
+        gearChordPending = gearState == GearState.Inactive && storedSkills.Count > 0 && UseStorageChord;
+        if (TryBufferStoredGearChord()) return;
+
         // 공격·대시·피격 등 즉시 차징 불가 상태에서 누른 Gear 키:
         // 끝날 때까지 누르고 있으면 차징 시작(StartQueuedGearCharge), 짧게 눌렀다 떼면 1단계 선입력(gearStage1Buffer)으로 처리한다.
         if (abilityState != AbilityState.None || !CanDo() || (manager.DashAbility != null && manager.DashAbility.IsActive))
@@ -1416,7 +1401,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             {
                 gearPressQueued = true;
                 gearTapPressPending = true;
-                gearQueuedPressTime = Time.time;
             }
             return;
         }
@@ -1427,8 +1411,9 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private void HandleGearReleased()
     {
+        if (TryBufferStoredGearChord(releasing: true)) return;
         bool wasTapPending = gearTapPressPending;
-        float heldDuration = Time.time - gearQueuedPressTime;
+        float heldDuration = Time.time - gearPressTime;
         isGearHeld = false;
         gearKeyDown = false;
         gearPressQueued = false;
@@ -1472,7 +1457,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         int stageCap = GetAvailableGearStageCap();
         if (stageCap <= 0)
         {
-            RejectAttack(RejectionReason.Gauge);
+            if (!gearChordPending) RejectAttack(RejectionReason.Gauge);
             return;
         }
 
@@ -1635,6 +1620,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private void CancelGear(PlayerGearVisual.EndReason reason = PlayerGearVisual.EndReason.Silent)
     {
+        gearChordPending = false;
         gearState = GearState.Inactive;
         gearStage = 0;
         chargingTargetStage = 0;
@@ -1846,7 +1832,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         FinishModelReturn();
         storedSkillBuffer.Reset();
         gearStage1Buffer.Reset();
-        primaryPressPending = false;
+        gearChordPending = false;
         gearPressQueued = false;
         gearTapPressPending = false;
         isGearSkillExecution = false;
@@ -1917,7 +1903,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         if (selectedWeapon == normalWeapon)
         {
-            // 위를 누르고 쏘면 위 30도. 아래 사격은 없다(아래 + 공격은 기술 저장·사용 입력이다).
+            // 기본 위 조준은 30도. 라이플 실탄은 PlayerStarShotAim에서 매 프레임 조준경과 함께 각도를 정한다.
             PrimaryFireDirection = ReadPrimaryAim(controller.Facing);
         }
         abilityState = AbilityState.Windup;
@@ -2746,13 +2732,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     internal bool SimulateNormalAttackForVerification(bool downHeld, bool isFreshPress = true)
     {
         if (normalWeapon == null || normalWeapon.attackKit == null) return false;
-        // 저장된 기어 스킬 최우선 규칙을 동일하게 적용한다.
-        if (isFreshPress && downHeld && UseStorageChord && gearState == GearState.Inactive && storedSkills.Count > 0)
-        {
-            TryUseStoredSkill();
-            return IsActive;
-        }
-
         var ctx = BuildCommandContext(downHeld, isFreshPress);
         WeaponCommandKind cmd = normalWeapon.attackKit.ResolveCommand(ctx);
         if (cmd == WeaponCommandKind.None || cmd == WeaponCommandKind.Blocked) return false;

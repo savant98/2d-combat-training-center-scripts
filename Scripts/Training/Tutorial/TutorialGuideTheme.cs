@@ -197,7 +197,8 @@ internal static class TutorialGuideTheme
                 return GearKeys();
             case TutorialAction.SkillStorage:
                 list.Add(Key("Gear", "길게")); list.Add(Arrow());
-                list.Add(StoreKey()); list.Add(Label("저장 · 사용"));
+                list.Add(Key(InputBindingDisplay.StoreDuringChargeAction)); list.Add(Label("저장"));
+                list.Add(Dot()); list.Add(Key("StoreSkill")); list.Add(Label("사용"));
                 break;
             case TutorialAction.Platforms:
             case TutorialAction.Trap:
@@ -219,7 +220,7 @@ internal static class TutorialGuideTheme
 
     private static List<TutorialKeycapStrip.Item> StorageStepKeys() => new()
     {
-        Key("Gear", "준비 중"), Arrow(), StoreKey(), Label("스킬 저장")
+        Key("Gear", "2·3단계"), Arrow(), Key(InputBindingDisplay.StoreDuringChargeAction), Label("스킬 저장")
     };
 
     private static List<TutorialKeycapStrip.Item> GaugeKeys() => new()
@@ -234,9 +235,6 @@ internal static class TutorialGuideTheme
 
     private static TutorialKeycapStrip.Item Key(string action, string hold = null) =>
         TutorialKeycapStrip.Item.Key(action, InputBindingDisplay.Get(action), hold);
-
-    private static TutorialKeycapStrip.Item StoreKey() =>
-        TutorialKeycapStrip.Item.Key("StoreSkill", InputBindingDisplay.StoreSkill);
 
     private static TutorialKeycapStrip.Item Label(string text, bool muted = false) =>
         TutorialKeycapStrip.Item.Label(text, muted);

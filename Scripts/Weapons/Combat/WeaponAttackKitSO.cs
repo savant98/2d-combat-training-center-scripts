@@ -41,7 +41,7 @@ public class WeaponAttackKitSO : ScriptableObject
 
     /// <summary>
     /// 현재 입력·접지·체공 제한 상태에 따라 어떤 동작을 발동할지 결정한다.
-    /// (주의: 저장된 기어 스킬 우선순위는 PlayerWeaponAbility에서 이 메서드 호출 전에 먼저 처리한다.)
+    /// 아래 + 공격은 저장 기술 보유 여부와 무관하게 무기별 커맨드로 처리한다.
     /// </summary>
     public virtual WeaponCommandKind ResolveCommand(in WeaponCommandContext ctx)
     {

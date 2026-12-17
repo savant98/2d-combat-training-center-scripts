@@ -210,7 +210,7 @@ public sealed class TutorialKeycapStrip : MonoBehaviour
                 var store = InputManager.Instance.Actions.FindAction("Player/StoreSkill", false);
                 return store != null && store.IsPressed();
             }
-            return InputManager.Held(Button.Attack) && InputManager.Instance.Move.y < -0.35f;
+            return InputManager.Held(Button.Gear) && InputManager.Instance.MoveDownHeld;
         }
         if (actionName == "Move")
             return Mathf.Abs(InputManager.Instance.Move.x) > 0.1f;

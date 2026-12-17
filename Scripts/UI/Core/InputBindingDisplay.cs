@@ -11,7 +11,10 @@ public static class InputBindingDisplay
     private const string KeyboardPath = "<Keyboard>/";
     private static readonly Regex PromptToken = new Regex(@"\{(\w+)\}");
 
-    public static string StoreSkill => FindLabel("Player/StoreSkill", null) ?? Get("Move", "down") + " + " + Get("Attack");
+    // 기어 충전 중의 저장 키와 저장해 둔 스킬의 사용 조합을 구분한다. 전용 키는 둘 다 담당한다.
+    public static string StoreDuringChargeAction => InputManager.Instance != null && InputManager.Instance.HasStoreSkillBinding ? "StoreSkill" : "Attack";
+    public static string StoreDuringCharge => Get(StoreDuringChargeAction);
+    public static string StoreSkill => FindLabel("Player/StoreSkill", null) ?? Get("Move", "down") + " + " + Get("Gear");
     // Enter·Esc는 메뉴 확인·취소의 고정 키다(2026-12-04 사용자 요청, InputManager.MenuConfirmKeys 참고).
     // 바꿀 수 없는 키라 바꿀 수 있는 메뉴 키 뒤에 붙여 'Z / Enter'·'X / Esc'로 보여 준다.
     public const string FixedConfirmKey = "Enter";
@@ -160,7 +163,7 @@ public static class InputBindingDisplay
         "Player/Gear" => "Space",
         "Player/SecondaryWeapon" => "A",
         "Player/SwapWeapon" => "S",
-        "Player/Interact" => "↑",
+        "Player/Interact" => "Shift",
         "Player/Escape" => "Esc",
         "Player/ToggleAutoAim" => "V",
         _ => "미할당"

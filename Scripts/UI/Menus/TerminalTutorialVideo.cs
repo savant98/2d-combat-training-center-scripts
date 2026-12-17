@@ -87,6 +87,8 @@ public sealed class TerminalTutorialVideo : MonoBehaviour
                 "MoveUp" => ("위", "↑", InputBindingDisplay.Get("Move", "up")),
                 "MoveDown" => ("아래", "↓", InputBindingDisplay.Get("Move", "down")),
                 "Move" => ("이동", "← / →", InputBindingDisplay.Get("Move")),
+                "StoreSkill" => (InputBindingDisplay.Title(name), RecordedKey(name),
+                    "저장 " + InputBindingDisplay.StoreDuringCharge + " · 사용 " + InputBindingDisplay.StoreSkill),
                 _ => (InputBindingDisplay.Title(name), RecordedKey(name), InputBindingDisplay.Get(name))
             };
             if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(current)) continue;

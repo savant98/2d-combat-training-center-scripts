@@ -700,7 +700,7 @@ public class OptionMenu : SelectableMenuUI
         }
         if (storeSkillHint != null)
         {
-            storeSkillHint.text = $"스킬 저장 · 저장 스킬 사용  {InputBindingDisplay.StoreSkill}\n사용 중인 키는 확인 후 교환합니다. 전용 키를 지우려면 기본 조합 버튼 또는 Backspace를 누르세요.";
+            storeSkillHint.text = $"기어 2·3단계에서 {InputBindingDisplay.StoreDuringCharge} 저장  ·  {InputBindingDisplay.StoreSkill} 사용\n사용 중인 키는 확인 후 교환합니다. 전용 키를 지우려면 기본 조합 버튼 또는 Backspace를 누르세요.";
         }
         if (storeSkillClear != null)
         {

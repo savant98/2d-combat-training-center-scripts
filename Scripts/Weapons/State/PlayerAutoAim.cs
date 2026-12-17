@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>자동 조준이 마지막으로 고른 조준점의 종류(검증·디버그용).</summary>
 public enum PlayerAutoAimPoint { None, Center, Level, Upper, Lower }
 
-// Player 원거리 자동 조준의 표적·조준점 고르기(2026-11-26).
+// 원거리 자동 조준. 부채꼴을 쓰는 라이플은 총신 기준으로 후보 중심과 각 조준점을 거른다.
 // 사용자 요청: 무장 전환 튜토리얼(W5)에서 자동 조준을 켜면 낮은 틈 너머 표적을 맞히지 못한다. 자동 조준 때 핸드캐논도 자동 조준한다.
 // 원인: 예전에는 시야 검사 없이 가장 가까운 적의 판정 가운데(bounds.center)를 겨눴다. W5 더미(판정 높이 4칸)는 틈으로 아래 약 1칸만 보이는데
 //   가운데를 겨눠 위로 8~11도 쏘았고, 탄이 가운데 벽(아랫면이 수평탄 윗변보다 0.037칸 위)에 막혔다.
@@ -18,7 +18,7 @@ public enum PlayerAutoAimPoint { None, Center, Level, Upper, Lower }
 // - 시야: 기존 모터의 static CircleCastEnvironment(투사체 규칙: 통과 발판은 지나간다)로 origin에서 조준 방향으로
 //   '판정을 probeRadius만큼 넓힌 상자'에 들어가는 거리까지 쓸어 본다(진입 거리는 계산으로 구한다). 지형에 닿지 않으면 트인 것이다.
 //   origin이 넓힌 상자 안이면(겹친 적) 바로 트인 것으로 본다. probeRadius는 탄의 지형 판정 크기(ProbeRadius)이고, 0이면 직선이다(레일건).
-// - blockLayer가 0이면 시야를 보지 않는다: 예전처럼 RailEcho.FindNearest가 고른 가장 가까운 적의 가운데를 겨눈다(핸드캐논 — 부채꼴 피해가 지형을 무시한다).
+// - 부채꼴 없이 blockLayer가 0이면 시야를 보지 않는다: 예전처럼 RailEcho.FindNearest가 고른 가장 가까운 적의 가운데를 겨눈다(핸드캐논 — 부채꼴 피해가 지형을 무시한다).
 // 물리 질의는 모두 기존 모터의 질의를 쓴다(규칙: Ability·무기 코드에서 Physics2D를 직접 부르지 않는다). 호출마다 결과를 새로 구한다(캐시 없음).
 public static class PlayerAutoAim
 {
@@ -55,14 +55,48 @@ public static class PlayerAutoAim
     /// </summary>
     public static bool TryFind(CharacterController2D owner, Vector2 origin, float range, LayerMask targets, LayerMask blockLayer,
         float probeRadius, out Vector2 direction, out Collider2D target)
+        => TryFind(owner, origin, range, targets, blockLayer, probeRadius, default, out direction, out target, out _);
+
+    /// <summary>조준 보정 전의 총신 축과 탐색 반경. 기본값은 기존 전방위 탐색이다.</summary>
+    public readonly struct Sector
     {
+        private readonly Vector2 axis;
+        private readonly float cosHalfAngle;
+        public readonly float Radius;
+        public bool Enabled => Radius > 0f;
+
+        public Sector(Vector2 direction, float halfAngle, float radius)
+        {
+            axis = direction.normalized;
+            cosHalfAngle = Mathf.Cos(halfAngle * Mathf.Deg2Rad);
+            Radius = radius;
+        }
+
+        public bool Contains(Vector2 offset)
+        {
+            if (!Enabled) return true;
+            float d = offset.sqrMagnitude;
+            return d >= MinSqrOffset && d <= Radius * Radius + .0001f
+                && Vector2.Dot(axis, offset) >= (cosHalfAngle - .000001f) * Mathf.Sqrt(d);
+        }
+    }
+
+    /// <summary>부채꼴을 지정하면 총신 기준으로 후보 중심과 실제 조준점을 모두 제한한다.</summary>
+    public static bool TryFind(CharacterController2D owner, Vector2 origin, Sector sector, LayerMask targets, LayerMask blockLayer,
+        float probeRadius, out Vector2 direction, out Collider2D target, out Vector2 aimPoint)
+        => TryFind(owner, origin, sector.Radius, targets, blockLayer, probeRadius, sector, out direction, out target, out aimPoint);
+
+    private static bool TryFind(CharacterController2D owner, Vector2 origin, float range, LayerMask targets, LayerMask blockLayer,
+        float probeRadius, Sector sector, out Vector2 direction, out Collider2D target, out Vector2 aimPoint)
+    {
+        aimPoint = default;
         direction = default;
         target = null;
         LastPoint = PlayerAutoAimPoint.None;
         if (owner == null || owner.Motor == null || range <= 0f) return false;
-        Vector2 from = owner.transform.position;
+        Vector2 from = sector.Enabled ? origin : (Vector2)owner.transform.position;
 
-        if (blockLayer.value == 0)
+        if (blockLayer.value == 0 && !sector.Enabled)
         {
             // 시야를 보지 않는다: 예전 TryGetRangedAim과 같은 결과(가장 가까운 적 하나의 가운데, 너무 가까우면 실패).
             target = RailEcho.FindNearest(owner, from, Vector2.zero, range, 0f, targets);
@@ -74,19 +108,21 @@ public static class PlayerAutoAim
                 return false;
             }
             direction = offset.normalized;
+            aimPoint = target.bounds.center;
             LastPoint = PlayerAutoAimPoint.Center;
             return true;
         }
 
         probeRadius = Mathf.Max(0f, probeRadius);
-        int count = Collect(owner, from, range, targets);
+        int count = Collect(owner, from, range, targets, sector);
         try
         {
             for (int i = 0; i < count; i++)
             {
                 Collider2D candidate = Nearest[i];
                 if (candidate == null) continue;
-                if (!TryCandidate(candidate.bounds, origin, blockLayer, probeRadius, out direction, out var point)) continue;
+                if (!TryCandidate(candidate.bounds, origin, blockLayer, probeRadius, sector, out direction, out var point, out var position)) continue;
+                aimPoint = position;
                 target = candidate;
                 LastPoint = point;
                 return true;
@@ -120,7 +156,7 @@ public static class PlayerAutoAim
     }
 
     // 후보를 Player 중심에서 판정 가운데까지 가까운 순서로 MaxCandidates개 모은다(RailEcho.FindNearest와 같은 질의·거름).
-    private static int Collect(CharacterController2D owner, Vector2 from, float range, LayerMask targets)
+    private static int Collect(CharacterController2D owner, Vector2 from, float range, LayerMask targets, Sector sector)
     {
         RaycastMotor2D.InvalidateAttackQuerySync();   // 이 프레임에 움직인 Transform을 판정에 반영한다
         var filter = new ContactFilter2D();
@@ -131,7 +167,10 @@ public static class PlayerAutoAim
         foreach (var c in Overlaps)
         {
             if (!RailEcho.IsTarget(c)) continue;
-            float distance = ((Vector2)c.bounds.center - from).sqrMagnitude;
+            // 범위 밖의 적이 가까운 후보 네 자리를 차지하지 않게 먼저 거른다.
+            Vector2 offset = (Vector2)c.bounds.center - from;
+            if (!sector.Contains(offset)) continue;
+            float distance = offset.sqrMagnitude;
             int at = count;
             while (at > 0 && distance < NearestDistance[at - 1]) at--;   // 같은 거리면 먼저 찾은 것이 앞
             if (at >= MaxCandidates) continue;
@@ -149,12 +188,13 @@ public static class PlayerAutoAim
     }
 
     // 한 후보의 조준점을 차례로 시험한다: 가운데 → 총구 높이(수평) → 위쪽·아래쪽 안쪽 점(총구에 가까운 쪽부터).
-    private static bool TryCandidate(Bounds bounds, Vector2 origin, LayerMask blockLayer, float probeRadius,
-        out Vector2 direction, out PlayerAutoAimPoint point)
+    private static bool TryCandidate(Bounds bounds, Vector2 origin, LayerMask blockLayer, float probeRadius, Sector sector,
+        out Vector2 direction, out PlayerAutoAimPoint point, out Vector2 position)
     {
         Vector2 center = bounds.center;
         point = PlayerAutoAimPoint.Center;
-        if (TryPoint(origin, center, bounds, blockLayer, probeRadius, out direction)) return true;
+        position = center;
+        if (TryPoint(origin, center, bounds, blockLayer, probeRadius, sector, out direction)) return true;
 
         float inset = Mathf.Min(PointInset, bounds.extents.y * 0.5f);
         float low = bounds.min.y + inset, high = bounds.max.y - inset;
@@ -162,8 +202,9 @@ public static class PlayerAutoAim
         if (origin.y >= low && origin.y <= high && Mathf.Abs(dx) > MinLevelOffset)
         {
             point = PlayerAutoAimPoint.Level;
+            position = new Vector2(center.x, origin.y);
             direction = new Vector2(Mathf.Sign(dx), 0f);
-            if (IsOpen(origin, direction, bounds, blockLayer, probeRadius)) return true;
+            if (sector.Contains(new Vector2(dx, 0f)) && IsOpen(origin, direction, bounds, blockLayer, probeRadius)) return true;
         }
 
         bool upperFirst = origin.y >= center.y;
@@ -171,17 +212,18 @@ public static class PlayerAutoAim
         {
             bool upper = (k == 0) == upperFirst;
             point = upper ? PlayerAutoAimPoint.Upper : PlayerAutoAimPoint.Lower;
-            if (TryPoint(origin, new Vector2(center.x, upper ? high : low), bounds, blockLayer, probeRadius, out direction)) return true;
+            position = new Vector2(center.x, upper ? high : low);
+            if (TryPoint(origin, position, bounds, blockLayer, probeRadius, sector, out direction)) return true;
         }
         point = PlayerAutoAimPoint.None;
         direction = default;
         return false;
     }
 
-    private static bool TryPoint(Vector2 origin, Vector2 aimPoint, Bounds bounds, LayerMask blockLayer, float probeRadius, out Vector2 direction)
+    private static bool TryPoint(Vector2 origin, Vector2 aimPoint, Bounds bounds, LayerMask blockLayer, float probeRadius, Sector sector, out Vector2 direction)
     {
         Vector2 offset = aimPoint - origin;
-        if (offset.sqrMagnitude < MinSqrOffset)
+        if (offset.sqrMagnitude < MinSqrOffset || !sector.Contains(offset))
         {
             direction = default;
             return false;
@@ -194,7 +236,7 @@ public static class PlayerAutoAim
     private static bool IsOpen(Vector2 origin, Vector2 direction, Bounds bounds, LayerMask blockLayer, float probeRadius)
     {
         if (!TryEntry(origin, direction, bounds, probeRadius, out float entry)) return false;
-        if (entry <= 0f) return true;   // origin이 넓힌 상자 안(겹친 적)
+        if (blockLayer.value == 0 || entry <= 0f) return true;   // origin이 넓힌 상자 안(겹친 적)
         return RaycastMotor2D.CircleCastEnvironment(origin, probeRadius, direction, entry, blockLayer).collider == null;
     }
 

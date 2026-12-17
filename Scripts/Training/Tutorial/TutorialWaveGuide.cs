@@ -596,7 +596,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                 if (!storeMilestoneShown && owner != null && owner.TutorialSkillStored)
                 {
                     storeMilestoneShown = true;
-                    ShowSuccessFeedback("스킬 저장 성공!", "기어 키를 놓은 채 저장 키로 발동하세요");
+                    ShowSuccessFeedback("스킬 저장 성공!", "기어 키를 놓고 [ " + InputBindingDisplay.StoreSkill + " ]로 발동하세요");
                 }
                 else if (!storeUseMilestoneShown && owner != null && owner.TutorialStoredSkillUsed)
                 {
@@ -656,10 +656,10 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                         + " ] 기어 발동(브레이크) → 처치 · " + targets;
                 case TutorialAction.SkillStorage:
                     if (owner.TutorialStoredSkillUsed) return "저장 스킬 사용 확인 · " + targets;
-                    if (owner.TutorialSkillStored) return "기어 키 [ " + BindingLabel("Gear") + " ]를 놓은 채 [ " + InputBindingDisplay.StoreSkill + " ] 사용";
+                    if (owner.TutorialSkillStored) return "기어 키 [ " + BindingLabel("Gear") + " ]를 놓고 [ " + InputBindingDisplay.StoreSkill + " ] 사용";
                     if (weapons != null && weapons.FirstGearEmpty) return FirstGearHint();
-                    return "[ " + BindingLabel("Attack") + " ] 공격으로 게이지 충전 → [ " + BindingLabel("Gear") + " ] 유지로 기어 준비 → [ "
-                        + InputBindingDisplay.StoreSkill + " ] 저장";
+                    return "[ " + BindingLabel("Attack") + " ] 공격으로 게이지 충전 → [ " + BindingLabel("Gear") + " ] 유지로 2·3단계 준비 → [ "
+                        + InputBindingDisplay.StoreDuringCharge + " ] 저장";
             }
         }
         if (lesson.action == TutorialAction.GearQuickCharge) return QuickChargePrompt();
@@ -672,7 +672,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             case TutorialAction.Move: return "[ " + BindingLabel("Move") + " ] 이동한 뒤 목표 지점으로 가십시오";
             case TutorialAction.DoubleJump: return "[ " + BindingLabel("Jump") + " ] 점프한 뒤 공중에서 다시 누르십시오";
             case TutorialAction.Gear: return "[ " + BindingLabel("Gear") + " ] 기어 준비 → 단계가 켜지면 [ " + BindingLabel("Attack") + " ] 발동";
-            case TutorialAction.SkillStorage: return CurrentKeys() + " · 저장 후 같은 입력으로 사용";
+            case TutorialAction.SkillStorage: return CurrentKeys();
             default: return "[ " + BindingLabel(ActionName(lesson.action)) + " ] 실제로 사용하면 목표 지점이 열립니다";
         }
     }
@@ -725,7 +725,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             case TutorialStepIcon.Swap: return SwapKeys();
             case TutorialStepIcon.Gear:
             case TutorialStepIcon.GearReady: return GearKeys();
-            case TutorialStepIcon.Storage: return "기어 준비 중 [ " + InputBindingDisplay.StoreSkill + " ] 저장";
+            case TutorialStepIcon.Storage: return "기어 2·3단계에서 [ " + InputBindingDisplay.StoreDuringCharge + " ] 저장";
             case TutorialStepIcon.Gauge: return GaugeKeys();
             case TutorialStepIcon.Secondary: return SecondaryKeys();
         }
@@ -766,7 +766,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                 return "기어 [ " + BindingLabel("Gear") + " ] → 떼었다가 다시 [ " + BindingLabel("Gear") + " ] 유지 → 발동 [ " + BindingLabel("Attack") + " ]";
             case TutorialAction.Break:
             case TutorialAction.Gear: return "기어 [ " + BindingLabel("Gear") + " ] → 발동 [ " + BindingLabel("Attack") + " ]";
-            case TutorialAction.SkillStorage: return "기어 [ " + BindingLabel("Gear") + " ] → 저장 [ " + InputBindingDisplay.StoreSkill + " ]";
+            case TutorialAction.SkillStorage: return "기어 [ " + BindingLabel("Gear") + " ] 2·3단계 → 저장 [ " + InputBindingDisplay.StoreDuringCharge + " ] · 사용 [ " + InputBindingDisplay.StoreSkill + " ]";
             case TutorialAction.Platforms:
             case TutorialAction.Trap: return "이동 [ " + BindingLabel("Move") + " ] · 점프 [ " + BindingLabel("Jump") + " ]";
             default: return "";
