@@ -151,7 +151,6 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
 
             float moved = (player.transform.position.x - dashStart.x) * facing;
             float remaining = dashDistance - moved;
-            if (fx != null) fx.ReportDashProgress(moved);
             if (remaining <= 0.04f) break;
 
             // 벽 충돌로 3프레임 이상 막히면 즉시 태클 종료 후 상향 쳐올리기로 전환

@@ -125,6 +125,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     [SerializeField] private ParticleSystem leapBurstParticles;
 
     [Header("Sound Layers (기존 검증 프로젝트 음원 + 시안 A 폭발 보강 레이어)")]
+    [SerializeField] private SoundOptions introSound;
     [SerializeField] private SoundOptions chargeLoopSound;
     [SerializeField] private SoundOptions spinWhooshSound;
     [SerializeField] private SoundOptions spinSwingSound;
@@ -172,6 +173,8 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     private bool impactCrunchPlayed;
     private bool detonationAudioPlayed;
 
+    private SoundHandle intro;
+    private bool introPaused;
     private readonly SeamlessChargeLoopPlayer chargeLoop = new SeamlessChargeLoopPlayer();
     private Coroutine delayedSpinSwingRoutine;
     private CinemachineImpulseManager.ImpulseEvent activeSpinRumble;
@@ -302,6 +305,9 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         BindOwnerModel();
         HideIdleHammer();
         SetHammerRigVisible(true);
+        // 옛 준비음은 발동할 때 한 번만 재생하고, 메뉴 정지와 기술 취소를 위해 핸들을 유지한다.
+        intro = SoundManager.Instance != null ? SoundManager.Instance.PlayLoop(introSound, transform.position) : null;
+        if (intro != null && intro.IsValid) intro.GetSource().loop = false;
         // 4단계 전용 파일에는 동작음만 담고 유지음은 두 단계 모두 실제 충격까지 재생한다.
         chargeLoop.StartHold(chargeLoopSound, owner != null ? owner.transform : transform, 1f);
 
@@ -525,6 +531,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
             if (blastAge >= 0f) blastAge += dt;
         }
 
+        UpdateIntro(paused || Time.timeScale <= 0f);
         chargeLoop.Update(unscaledDt, 1f, 1f);
 
         if (phase != Phase.ExplosionTail)
@@ -1180,8 +1187,29 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         chargeLoop.BeginFadeOut(fadeSec);
     }
 
+    private void UpdateIntro(bool paused)
+    {
+        if (intro == null || !intro.IsValid) return;
+        AudioSource source = intro.GetSource();
+        if (paused != introPaused)
+        {
+            introPaused = paused;
+            if (paused) source.Pause();
+            else source.UnPause();
+        }
+        if (!paused && !source.isPlaying) StopIntro();
+    }
+
+    private void StopIntro()
+    {
+        intro?.Stop();
+        intro = null;
+        introPaused = false;
+    }
+
     private void StopChargeLoopImmediate()
     {
+        StopIntro();
         chargeLoop.StopImmediate();
         if (delayedSpinSwingRoutine != null) { StopCoroutine(delayedSpinSwingRoutine); delayedSpinSwingRoutine = null; }
     }

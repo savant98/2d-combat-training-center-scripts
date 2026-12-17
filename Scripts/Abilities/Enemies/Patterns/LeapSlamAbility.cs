@@ -467,9 +467,8 @@ public sealed class LeapSlamAbility : AiAbility
             var health = hit != null ? hit.GetComponentInParent<PlayerHealth>() : null;
             if (health == null || !damaged.Add(health)) continue;
             HitCount++;
-            float before = health.currentHP;
-            health.TakeDamage(EnemyEliteAffix.Scaled(controller, Settings.damage), hit.ClosestPoint(ImpactPoint));
-            if (health.currentHP < before) DamagedPlayer = true;
+            if (health.TakeDamageAndGetLoss(EnemyEliteAffix.Scaled(controller, Settings.damage), hit.ClosestPoint(ImpactPoint)) > 0f)
+                DamagedPlayer = true;
         }
         damaged.Clear();
     }

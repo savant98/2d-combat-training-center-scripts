@@ -12,7 +12,7 @@ public class PlayerHealth : HealthBase
 
     public event Action OnPlayerDeath;
     public event Action<WeaponBaseSO.DamageInfo> OnDamaged;
-    // 실제로 잃은 체력(남은 체력을 넘는 피해는 뺀다)과 실제로 회복한 체력. 훈련 기록이 읽기만 한다.
+    // 피격 판정용 피해량은 방어막과 남은 체력에서 실제로 차감한 합계다. damageInfo에는 체력으로 넘어온 피해만 남긴다.
     public event Action<WeaponBaseSO.DamageInfo, float> OnDamageApplied;
     public event Action<WeaponBaseSO.DamageInfo, float> OnHealed;
     // 사망 처리부터 ResetHealth까지 true다. 사망 이벤트는 사망 한 번에 한 번만 나간다.
@@ -51,17 +51,21 @@ public class PlayerHealth : HealthBase
         maxHP = healthData.maxhp;
     }
     public override void TakeDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
+        => TakeDamageAndGetLoss(damageInfo, hitPosition);
+
+    // 공격자가 피격 유무를 기록할 때도 훈련·함정과 같은 실피해량을 사용한다.
+    internal float TakeDamageAndGetLoss(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
-        if (IsDead || IsReviving || Time.time < reviveProtectedUntil) return;
+        if (IsDead || IsReviving || Time.time < reviveProtectedUntil) return 0f;
         var owner = GetComponentInParent<PlayerController>();
         // Wave 준비 중 구속 상자·관 통과처럼 보호하는 구속에 잡힌 동안은 피해를 받지 않는다(전투 중 크레인 같은 보호 없는 구속은 피해를 받는다).
         // 반격·사망이 쓰는 IsInvincible과 따로 판정해 서로의 저장·복원이 섞이지 않게 한다. 잡기 차단은 보호 여부와 관계없이 구속이면 유지된다.
-        if (WavePlayerStart.IsHoldingProtected(owner)) return;
+        if (WavePlayerStart.IsHoldingProtected(owner)) return 0f;
         var grab = owner.AbilityManager.Grab;
         // 잡기 보호는 반격 판정보다 먼저 적용하고 전역 무적 상태와 분리한다.
-        if (grab != null && grab.BlocksOtherDamage) return;
-        if (TryCounter(hitPosition) || IsInvincible || !hitAbility.CanTakeDamage()) return;
-        ApplyDamage(damageInfo, hitPosition, false);
+        if (grab != null && grab.BlocksOtherDamage) return 0f;
+        if (TryCounter(hitPosition) || IsInvincible || !hitAbility.CanTakeDamage()) return 0f;
+        return ApplyDamage(damageInfo, hitPosition, false);
     }
     public bool TakeGrabDamage(UnityEngine.Object attacker, uint session, WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
@@ -69,7 +73,7 @@ public class PlayerHealth : HealthBase
         if (IsReviving || grab == null || !grab.IsOwnedBy(attacker, session) || currentHP <= 0 || Time.time < reviveProtectedUntil) return false;
         ApplyDamage(damageInfo, hitPosition, true); return true;
     }
-    private void ApplyDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition, bool grabbed)
+    private float ApplyDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition, bool grabbed)
     {
         float before = currentHP;
         var traits = GetComponentInParent<PlayerController>()?.AbilityManager?.AttackAbility?.Traits;
@@ -79,14 +83,15 @@ public class PlayerHealth : HealthBase
         float incoming = damageInfo.damage;
         if (traits != null) damageInfo.damage = traits.Absorb(damageInfo.damage, hitPosition);
         float absorbed = Mathf.Max(0f, incoming - damageInfo.damage);
-        // 방어막이 전부 막았다(체력 피해 0). 피격 이벤트(훈련 피격 횟수·코스 되돌림)·피격 경직·무적 시간은 그대로 두고,
-        // 피해 숫자와 본체 번쩍임만 방어막 색으로 바꾼다. 실제 체력 피해가 0이라 필살 감소(OnDamageApplied 양 > 0)는 걸리지 않는다.
+        // 전부 흡수해도 피격은 한 번 성립한다. 숫자와 본체 점멸만 방어막 전용으로 표시한다.
         bool shielded = absorbed > 0f && damageInfo.damage <= 0f;
         currentHP -= damageInfo.damage;
+        float hpLoss = Mathf.Clamp(damageInfo.damage, 0f, Mathf.Max(0f, before));
+        float applied = absorbed + hpLoss;
         applyingDamage = true;
         try
         {
-            OnDamageApplied?.Invoke(damageInfo, Mathf.Clamp(damageInfo.damage, 0f, Mathf.Max(0f, before)));
+            OnDamageApplied?.Invoke(damageInfo, applied);
             OnDamaged?.Invoke(damageInfo);
         }
         finally { applyingDamage = false; }
@@ -105,9 +110,9 @@ public class PlayerHealth : HealthBase
         if (currentHP <= 0)
         {
             currentHP = 0;
-            if (!forced && TryReviveFromChecklist()) return;
+            if (!forced && TryReviveFromChecklist()) return applied;
             if (grabbed || forced) CompleteDeath(); else Die();
-            return;
+            return applied;
         }
         if (!grabbed) hitAbility.Hit();
         if (hitSprite != null)
@@ -115,6 +120,7 @@ public class PlayerHealth : HealthBase
             if (coroutine != null) StopCoroutine(coroutine);
             coroutine = StartCoroutine(HitSpriteFeedback(shielded ? ShieldFlashColor : Color.red));
         }
+        return applied;
     }
     private bool TryReviveFromChecklist()
     {

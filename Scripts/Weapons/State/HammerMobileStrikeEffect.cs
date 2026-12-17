@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// 해머 기어 2단계 [기동타격] 3D 해머·돌진 경로에 남는 W2 잔풍·기어 2단 동심 유체 충전 파동·
+/// 해머 기어 2단계 [기동타격] 3D 해머·몸체 중심의 전방 쉴드와 기류·기어 2단 동심 유체 충전 파동·
 /// 2.5D 상향/내려찍기 궤적·응축 유체 파동 대폭발·끊김 없는 차징 지속 루프 사운드를 통합 제어하는 풀링 연출 개체.
 /// - CounterShield.cs와 동일하게 Player.prefab 계층을 건드리지 않고, 대기 HammerModel은 SpriteRenderer.enabled로만 숨긴다.
 /// - 종료·인터럽트·대시/점프 캔슬·비활성화·풀 반환 시 모든 적 강제 이동·차징 루프 사운드·본체 자세·대기 해머를 즉시 원복한다.
@@ -228,18 +228,17 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         // 기어 유지음은 상향 쳐올리기부터 재생한다.
         StopChargeLoopImmediate();
         EnterPhase(Phase.Windup, Mathf.Max(0.01f, weapon != null ? weapon.windupTime : 0.025f));
+        if (windProwRenderer != null && owner != null && owner.Motor != null)
+        {
+            wake ??= new HammerMobileStrikeWake(windProwRenderer);
+            wake.Begin(lockedFacing, phaseDuration);
+        }
         EvaluateVisuals(0f);
     }
 
     public void EnterTackle(float duration)
     {
         EnterPhase(Phase.Tackle, Mathf.Max(0.05f, duration));
-        if (windProwRenderer != null && owner != null && owner.Motor != null && sourceWeapon != null)
-        {
-            wake ??= new HammerMobileStrikeWake(windProwRenderer);
-            wake.Begin(owner, sourceWeapon.DashDistance, lockedFacing, skillElapsed, phaseDuration);
-        }
-
         // 한 번의 돌진과 잔향을 담은 클립. 일시정지·조기 제동을 제어할 수 있게 핸들을 보관한다.
         StopTackleSound();
         if (SoundManager.Instance == null || tackleSound == null || tackleSound.clip == null) return;
@@ -253,12 +252,8 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
     public void EnterTackleBrake(float duration)
     {
         EnterPhase(Phase.TackleBrake, Mathf.Max(0.02f, duration));
+        wake?.Release(skillElapsed);
         PlayOneShot(brakeSound, owner != null ? owner.transform.position : transform.position);
-    }
-
-    public void ReportDashProgress(float movedDistance)
-    {
-        wake?.Emit(owner, Mathf.Max(0f, movedDistance), lockedFacing, skillElapsed);
     }
 
     public void NotifyTackleGatherHit(Vector3 worldPos)
@@ -268,6 +263,7 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
 
     public void EnterUppercut(float duration)
     {
+        wake?.Release(skillElapsed);
         EnterPhase(Phase.Uppercut, Mathf.Max(0.05f, duration));
         Vector3 pos = owner != null ? owner.transform.position : transform.position;
         // 기어 풀차징 유지음의 높이는 그대로 두고 하강까지 음량만 키운다.
@@ -436,7 +432,6 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
         if (phase != Phase.ExplosionTail)
             transform.position = owner.transform.position;
 
-        wake?.Update(skillElapsed);
         UpdateTackleSound(paused || Time.timeScale <= 0f);
         EvaluateVisuals(dt);
 
@@ -679,6 +674,8 @@ public sealed class HammerMobileStrikeEffect : WorldEntityBase
 
         // 본체 자세 적용 (좌우 반전은 owner.model의 부모 FacingModel이 이미 처리)
         ApplyBodyPose(bx, by, tilt, sx, sy);
+        wake?.Update(owner, modelTransform != null ? modelTransform.position : ownerPos, skillElapsed,
+            phase == Phase.Windup || phase == Phase.Tackle || phase == Phase.TackleBrake);
 
         // 3D 해머 리그 적용
         if (hammerRigRoot != null)

@@ -1289,7 +1289,8 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private void OnPlayerDamageApplied(WeaponBaseSO.DamageInfo info, float amount)
     {
-        if (amount > 0f && Traits.Resolve > 0) Traits.ChangeResolve(-1);
+        // 검의 결의는 기존대로 본체 체력까지 피해가 들어왔을 때만 잃는다.
+        if (amount > 0f && info.damage > 0f && Traits.Resolve > 0) Traits.ChangeResolve(-1);
     }
 
     private void OnEnemyDamageApplied(EnemyHealth enemy, WeaponBaseSO.DamageInfo info, float amount)

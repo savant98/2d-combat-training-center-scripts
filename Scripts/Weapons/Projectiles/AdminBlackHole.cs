@@ -594,9 +594,8 @@ public sealed class AdminBlackHole : WorldEntityBase
             if (health == null || health.IsInvincible)
                 continue;
 
-            float before = health.currentHP;
-            health.TakeDamage(field.damageInfo, new Vector3(fieldRect.center.x, health.transform.position.y, 0f));
-            if (health.currentHP < before)
+            var position = new Vector3(fieldRect.center.x, health.transform.position.y, 0f);
+            if (health.TakeDamageAndGetLoss(field.damageInfo, position) > 0f)
                 FieldHitCount++;
             break;
         }
