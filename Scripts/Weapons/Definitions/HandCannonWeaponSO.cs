@@ -14,7 +14,7 @@ using UnityEngine;
 // - 피해·쉴드·무적·소환 잠금·적중 보상(OnHitEnemy, 게이지) 처리는 RailgunWeaponSO와 같다. 넉백 출처는 쏜 순간의 Player 위치·방향이다
 //   (옛 산탄 탄과 같은 값. 꼭짓점을 출처로 삼으면 총구에 겹친 적이 Player 쪽으로 끌려온다).
 // - 화면의 전방 화염은 꼭짓점에서 보는 방향으로 즉시 내보내고 같은 프레임에 피해를 적용한다.
-//   총구 섬광·발사음은 실행 피드백이 낸다. 연결된 적중 피드백은 맞은 자리에서 재생한다.
+//   총구 섬광과 잔연은 화염과 함께 재생하고, 발사음과 카메라 흔들림은 실행 피드백이 낸다. 연결된 적중 피드백은 맞은 자리에서 재생한다.
 // - 화상 기폭(2026-11-21 사용자 결정): 화상을 부여하지 않는다. 직격을 맞은 대상의 화상 스택 n을 모두 소모하고, 그 대상에게
 //   detonationDamage 피해의 폭발을 n번(첫 폭발 약 0.067초 뒤, 이후 1/9초 간격 — 2026-11-21 3차에 1.5배 빠르게) 준다(BurnDetonation, 물리 질의 없음).
 [CreateAssetMenu(menuName = "Weapon/Hand Cannon")]
@@ -35,13 +35,13 @@ public class HandCannonWeaponSO : WeaponBaseSO
     public FeedbackDataSO explosionFeedback;
     [Tooltip("맞은 대상마다 맞은 자리에서 재생")]
     public FeedbackDataSO hitFeedback;
-    [Tooltip("전방 화염과 연기(HandCannonFan). 최대 3벌을 재사용하며 BlastPlume은 무기가 직접 발사 프레임에 내보낸다")]
+    [Tooltip("총구 섬광·부채꼴 폭발·잔연(HandCannonFan). 최대 세 벌을 돌려 쓴다")]
     public GameObject fanEffect;
     [Header("Burn Detonation")]
     [Tooltip("화상 기폭: 직격을 맞은 대상의 화상 스택마다 한 번씩 주는 연속 폭발 피해(2026-11-21 사용자 결정 기폭형. 밸런스: 스택당 45 — 5스택 기폭 225가 직격 80보다 큰 핵심 피해, PlayerArmamentBalanceSetup). 경직·넉백 적용, 기술 게이지 없음")]
     [Min(0f)] public float detonationDamage = 67.5f;
     private const int MaxFanInstances = 3;
-    [NonSerialized] private List<GameObject> fanInstances;
+    [NonSerialized] private List<HandCannonBlastVisual> fanInstances;
 
     private const float AxisSampleStep = 0.5f;   // 부채꼴 축 위 표본 간격(칸)
     private const float EdgeSampleStep = 1f;     // 부채꼴 양쪽 가장자리 위 표본 간격(칸)
@@ -98,33 +98,13 @@ public class HandCannonWeaponSO : WeaponBaseSO
         LastFacing = facing;
         LastDetonatedStacks = 0;
         var rotation = Quaternion.Euler(0f, 0f, PlayerController.AimAngle(axis));
-        PlayBlast(apex, rotation);
+        // 시안의 바닥 높이(플레이어 반높이와 지면 여유). 아래로 겨눈 경우 발밑을 가로질러 발사할 수 있다.
+        float floorY = controller.IsGrounded && axis.y >= -.001f ? height.y - .765f : apex.y - 100f;
+        TakeFan()?.Play(apex, rotation, floorY);
         LastHitCount = ApplyDamage(controller, apex, axis);
 
         if (explosionFeedback != null && FeedbackPlayer.Instance != null)
             FeedbackPlayer.Instance.PlayExact(explosionFeedback, apex, rotation);
-    }
-
-    private void PlayBlast(Vector2 apex, Quaternion rotation)
-    {
-        var fan = TakeFan();
-        if (fan == null) return;
-
-        fan.SetActive(false);
-        fan.transform.SetPositionAndRotation(apex, rotation);
-        var plume = fan.transform.Find("BlastPlume")?.GetComponent<ParticleSystem>();
-        if (plume != null)
-        {
-            var automaticEmission = plume.emission;
-            automaticEmission.enabled = false;
-        }
-        fan.SetActive(true);
-
-        if (plume == null) return;
-        // 다음 입자 갱신을 기다리지 않고, 피해가 들어갈 때 이미 화염 한 장이 있다.
-        plume.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
-        plume.Play(false);
-        plume.Emit(1);
     }
 
     // 준비가 시작될 때 부채꼴 모양을 미리 한 벌 만들어 둔다(발사 프레임에 만들지 않게).
@@ -135,32 +115,32 @@ public class HandCannonWeaponSO : WeaponBaseSO
     }
 
     // 재생이 끝난 한 벌을 돌려주고, 모두 재생 중이면 MaxFanInstances까지 새로 만든다(저장 기술로 잇달아 쏠 때). 피드백 입자 묶음(ParticlePool) 아래에 둔다.
-    private GameObject TakeFan()
+    private HandCannonBlastVisual TakeFan()
     {
         if (fanEffect == null) return null;
-        fanInstances ??= new List<GameObject>();
-        fanInstances.RemoveAll(f => f == null);   // 장면이 바뀌어 지워진 것
-        foreach (var f in fanInstances)
-            if (!IsPlaying(f)) return f;
-        if (fanInstances.Count >= MaxFanInstances) return fanInstances[0];
-        Transform parent = null;
-        if (FeedbackPlayer.Instance != null)
+        fanInstances ??= new List<HandCannonBlastVisual>(MaxFanInstances);
+        fanInstances.RemoveAll(f => f == null);
+        int index = fanInstances.FindIndex(f => !f.gameObject.activeSelf);
+        if (index < 0 && fanInstances.Count < MaxFanInstances)
         {
-            parent = FeedbackPlayer.Instance.transform.Find("ParticlePool");
-            if (parent == null) parent = FeedbackPlayer.Instance.transform;
+            Transform parent = null;
+            if (FeedbackPlayer.Instance != null)
+            {
+                parent = FeedbackPlayer.Instance.transform.Find("ParticlePool");
+                if (parent == null) parent = FeedbackPlayer.Instance.transform;
+            }
+            var instance = Instantiate(fanEffect.GetComponent<HandCannonBlastVisual>(), parent);
+            instance.gameObject.SetActive(false);
+            fanInstances.Add(instance);
+            return instance;
         }
-        var instance = Instantiate(fanEffect, parent);
-        instance.SetActive(false);
-        fanInstances.Add(instance);
-        return instance;
-    }
 
-    private static bool IsPlaying(GameObject fan)
-    {
-        if (!fan.activeSelf) return false;
-        foreach (var system in fan.GetComponentsInChildren<ParticleSystem>())
-            if (system.IsAlive(false)) return true;
-        return false;
+        // 연속 발사로 세 벌이 모두 재생 중이면 가장 오래된 잔연부터 교체한다.
+        if (index < 0) index = 0;
+        var fan = fanInstances[index];
+        fanInstances.RemoveAt(index);
+        fanInstances.Add(fan);
+        return fan;
     }
 
     // 부채꼴 안의 적에게 한 번씩 피해를 준다. 맞은 적 수를 돌려준다.
