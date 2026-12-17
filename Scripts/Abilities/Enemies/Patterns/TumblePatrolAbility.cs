@@ -16,8 +16,14 @@ using UnityEngine;
 // - 감지·전환: 플레이어 감지와 다음 패턴 선택은 AiPatternProfileSO의 규칙이 맡는다. 바닥에 놓여 쉬는 동안에만 자리를 넘기고,
 //   넘긴 패턴(점프)이 끝나면 순찰로 돌아와 플레이어 쪽으로 출발한다(방향 규칙은 Roller의 GroundPatrolAbility와 같다).
 // - 외형의 회전·들림은 EnemyTumbleVisual이 실제 이동 거리로 계산한다.
+// - 정다각형(TumblePatrolDataSO.sides): 정사각형은 45도 꼭대기·90도 한 면, 정삼각형(Prism)은 60도 꼭대기·120도 한 면이다. 기하는 EnemyTumbleVisual이 맡는다.
+// - 간 보기(IFencerPatrol, holdMaxDistance > 0일 때만): 감지 규칙(ProbeEngagementRuleSO)이 거리 유지를 켜면 넘어가기 전마다 플레이어와의
+//   수평 거리를 보고 멀면 다가가고 가까우면 물러난다. 한 면을 넘어가면 구간을 벗어나는 자리에서는 플레이어 쪽으로 기울었다 돌아오는 몸짓(feint)만 한다.
+//   거리 유지 중에는 넘어가는 방향과 관계없이 플레이어를 바라본다.
+//   다가가기만(approachOnly, Prism — 2026-12-18 사용자 "간 보기는 삼각형과 안 어울림, 한 모션에 묶인 이동은 마지막 방향으로"): 넘어가기 전마다
+//   플레이어 쪽을 다시 읽어 그쪽으로만 넘어가고(넘어가는 도중에는 방향을 바꾸지 않는다), holdMinDistance 안이거나 막혔으면 쉬며 공격을 기다린다.
 [DefaultExecutionOrder(-50)]
-public class TumblePatrolAbility : AiAbility
+public class TumblePatrolAbility : AiAbility, IFencerPatrol
 {
     private enum Phase { Rest, Lift, Fall, Bounce, BlockedTilt, FallBack }
 
@@ -37,6 +43,8 @@ public class TumblePatrolAbility : AiAbility
 
     [Tooltip("외형을 돌리고 들어 올리는 표시 컴포넌트입니다. 비워 두면 이동만 합니다.")]
     [SerializeField] private EnemyTumbleVisual tumbleVisual;
+    [Tooltip("벽까지 거리를 잴 높이 범위로 쓰는 몸 충돌 상자입니다. 비워 두면 루트 가운데 한 변 크기의 정사각형으로 봅니다(Jumper·Bulwark). 정삼각형처럼 충돌 상자 가운데가 루트와 다르면 지정합니다.")]
+    [SerializeField] private Collider2D bodyCollider;
 
     private TumblePatrolDataSO patrolData;
     private AiPatternDirector patternDirector;
@@ -59,6 +67,30 @@ public class TumblePatrolAbility : AiAbility
     private bool hasFaceDirection;
     private float expectedFaceX;
     private int sampledFaceDirection;
+    // 간 보기: 거리 유지 중인지, 유지가 끝나는 시각, 지금 기울기가 간 보기 몸짓인지.
+    private bool holdingPlayer;
+    private float holdUntil;
+    private bool feinting;
+    // 다가가기만: 가까워서(또는 막혀서) 넘어가지 않고 쉬는 중이면 공격에 자리를 넘길 수 있다.
+    private bool holdResting;
+
+    private int Sides => Mathf.Max(3, patrolData.sides);
+    private float TopAngle => EnemyTumbleVisual.TopAngle(Sides);
+    private float StepAngle => EnemyTumbleVisual.StepAngle(Sides);
+    private bool HoldEnabled => patrolData.holdMaxDistance > 0f;
+
+    public bool HoldingPlayer => holdingPlayer;
+    public bool HoldElapsed => holdingPlayer && Time.time >= holdUntil;
+
+    public void SetHoldPlayer(bool hold)
+    {
+        hold &= HoldEnabled;
+        if (hold && !holdingPlayer)
+            holdUntil = Time.time + Random.Range(Mathf.Min(patrolData.holdDuration.x, patrolData.holdDuration.y), Mathf.Max(patrolData.holdDuration.x, patrolData.holdDuration.y));
+        holdingPlayer = hold;
+        if (hold)
+            FacePlayer();
+    }
 
     public int PatrolDirection => patrolDirection;
     public int StepsCompleted => stepsCompleted;
@@ -71,7 +103,7 @@ public class TumblePatrolAbility : AiAbility
     // 바닥에 놓여 쉬는 동안에만 다른 패턴으로 넘어간다. 넘어가는 도중에 멈춰 기울어진 채 점프하지 않는다.
     // 발판 끝에서 기다리는 중이면 넘어간 횟수와 관계없이 넘긴다(움직일 수 없는 자리에서 공격까지 막히지 않게).
     public override bool CanYieldToPattern =>
-        State == AbilityState.Execute && phase == Phase.Rest && (stepsCompleted >= patrolData.minStepsBeforeYield || waitingAtLedge);
+        State == AbilityState.Execute && phase == Phase.Rest && (stepsCompleted >= patrolData.minStepsBeforeYield || waitingAtLedge || holdResting);
 
     private void Awake()
     {
@@ -94,6 +126,8 @@ public class TumblePatrolAbility : AiAbility
 
         patrolDirection = direction;
         controller.FacingUpdate(patrolDirection);
+        // 공격을 마치고 돌아오면 새 유지 시간으로 간 보기를 다시 시작한다(감지 규칙이 다시 켠다).
+        holdingPlayer = false;
 
         // 바닥에 놓인 자세에서 쉬지 않고 바로 첫 번째로 넘어간다.
         ResetStepState();
@@ -113,6 +147,7 @@ public class TumblePatrolAbility : AiAbility
         SetWallHitSubscription(false);
         ResetStepState();
         controller.Velocity.x = 0f;
+        holdingPlayer = false;
 
         // AiBrain은 정지할 때 IsPaused를 먼저 켜고 패턴을 멈춘다. 정지가 아니면 Profile 규칙이 다른 패턴으로 자리를 넘긴 것이다.
         bool paused = brain != null && brain.IsPaused;
@@ -150,7 +185,7 @@ public class TumblePatrolAbility : AiAbility
         bool finished = AdvancePhase(dt);
 
         // 이번 물리 단계가 끝날 때 몸체가 있어야 할 위치로 가는 속도를 넣는다. 가로막히면 RaycastMotor2D가 멈춘다.
-        float targetX = stepStartX + stepDirection * EnemyTumbleVisual.ForwardOffset(patrolData.tumbleSize, angle);
+        float targetX = stepStartX + stepDirection * EnemyTumbleVisual.ForwardOffset(patrolData.tumbleSize, angle, Sides);
         controller.Velocity.x = (targetX - transform.position.x) / dt;
 
         if (finished)
@@ -171,6 +206,9 @@ public class TumblePatrolAbility : AiAbility
                 controller.FacingUpdate(patrolDirection);
             }
         }
+
+        if (holdingPlayer)
+            return TryBeginHoldStep(size);
 
         float gap = MeasureWallGap(patrolDirection, size);
         bool ledgeAhead = gap >= size && !HasStepFloor(patrolDirection, size);
@@ -206,8 +244,8 @@ public class TumblePatrolAbility : AiAbility
         }
         else
         {
-            // 한 칸이 남지 않았다. 앞쪽 위 모서리가 벽에 닿는 각도(asin(남은 거리 / 한 변))까지만 기울었다가 돌아온다.
-            blockedTiltAngle = Mathf.Min(patrolData.maxBlockedTiltAngle, Mathf.Asin(Mathf.Clamp01(gap / size)) * Mathf.Rad2Deg);
+            // 한 칸이 남지 않았다. 앞 변 끝이 벽에 닿는 각도(정사각형은 asin(남은 거리 / 한 변))까지만 기울었다가 돌아온다.
+            blockedTiltAngle = Mathf.Min(patrolData.maxBlockedTiltAngle, TopAngle - 1f, EnemyTumbleVisual.FrontReachAngle(size, gap, Sides));
             if (blockedTiltAngle < MinBlockedTilt)
             {
                 TurnAround();
@@ -217,8 +255,90 @@ public class TumblePatrolAbility : AiAbility
         }
 
         if (tumbleVisual != null)
-            tumbleVisual.BeginStep(stepStartX, stepDirection, size);
+            tumbleVisual.BeginStep(stepStartX, stepDirection, size, Sides);
         return true;
+    }
+
+    // 간 보기 중 한 번: 멀면 플레이어 쪽, 가까우면 반대쪽으로 넘어간다. 구간 안이면 넘어가도 구간에 남는 쪽(둘 다면 무작위)으로 가고,
+    // 어느 쪽도 구간을 벗어나거나 막혔으면 플레이어 쪽으로 기울었다 돌아오는 몸짓만 한다. 벽·발판 끝으로는 넘어가지 않는다.
+    private bool TryBeginHoldStep(float size)
+    {
+        waitingAtLedge = false;
+        holdResting = false;
+        int side = PlayerSide();
+        var aim = EnemyTargeting.TargetOf(controller);
+        if (side == 0 || aim == null)
+        {
+            ResetStepState();
+            holdResting = true;
+            return false;
+        }
+        FacePlayer();
+        float distance = Mathf.Abs(aim.position.x - transform.position.x);
+        if (patrolData.approachOnly)
+            return TryBeginApproachStep(size, side, distance);
+        float min = Mathf.Min(patrolData.holdMinDistance, patrolData.holdMaxDistance);
+        float max = Mathf.Max(patrolData.holdMinDistance, patrolData.holdMaxDistance);
+        bool towardOk = CanStep(side, size), awayOk = CanStep(-side, size);
+        int direction = 0;
+        if (distance > max)
+            direction = towardOk ? side : 0;
+        else if (distance < min)
+            direction = awayOk ? -side : 0;
+        else
+        {
+            bool towardStays = towardOk && distance - size >= min;
+            bool awayStays = awayOk && distance + size <= max;
+            if (towardStays && awayStays) direction = Random.value < .5f ? side : -side;
+            else if (towardStays) direction = side;
+            else if (awayStays) direction = -side;
+        }
+
+        ResetStepState();
+        stepStartX = transform.position.x;
+        if (direction != 0)
+        {
+            patrolDirection = stepDirection = direction;
+            phase = Phase.Lift;
+        }
+        else
+        {
+            // 넘어가지 않고 플레이어 쪽으로 기울었다 돌아온다. 앞이 벽이면 벽에 닿는 각도까지만 기운다.
+            float feint = Mathf.Min(patrolData.holdFeintAngle, TopAngle - 1f, EnemyTumbleVisual.FrontReachAngle(size, MeasureWallGap(side, size), Sides));
+            if (feint < MinBlockedTilt)
+                return false;
+            patrolDirection = stepDirection = side;
+            blockedTiltAngle = feint;
+            feinting = true;
+            phase = Phase.BlockedTilt;
+        }
+        if (tumbleVisual != null)
+            tumbleVisual.BeginStep(stepStartX, stepDirection, size, Sides);
+        return true;
+    }
+
+    // 다가가기만: 멀면 플레이어 쪽으로 한 면 넘어가고, 가깝거나 그쪽이 벽·발판 끝이면 쉰다(몸짓 없음).
+    private bool TryBeginApproachStep(float size, int side, float distance)
+    {
+        ResetStepState();
+        if (distance <= Mathf.Min(patrolData.holdMinDistance, patrolData.holdMaxDistance) || !CanStep(side, size))
+        {
+            holdResting = true;
+            return false;
+        }
+        stepStartX = transform.position.x;
+        patrolDirection = stepDirection = side;
+        phase = Phase.Lift;
+        if (tumbleVisual != null)
+            tumbleVisual.BeginStep(stepStartX, stepDirection, size, Sides);
+        return true;
+    }
+
+    private void FacePlayer()
+    {
+        int side = PlayerSide();
+        if (side != 0)
+            controller.FacingUpdate(side);
     }
 
     // 각도를 이번 물리 단계 끝의 목표로 진행한다. 이번 단계로 넘어가기·기울기가 끝나면 true다.
@@ -231,11 +351,11 @@ public class TumblePatrolAbility : AiAbility
             {
                 // 멈춘 상태에서 천천히 들어 올려 topAngularSpeed로 꼭대기를 넘는다.
                 float u = Mathf.Clamp01(phaseTime / patrolData.liftDuration);
-                float endSlope = Mathf.Clamp(patrolData.topAngularSpeed * patrolData.liftDuration / 45f, 0f, 2.9f);
-                angle = 45f * Hermite(u, endSlope);
+                float endSlope = Mathf.Clamp(patrolData.topAngularSpeed * patrolData.liftDuration / TopAngle, 0f, 2.9f);
+                angle = TopAngle * Hermite(u, endSlope);
                 if (u >= 1f)
                 {
-                    angle = 45f;
+                    angle = TopAngle;
                     angularSpeed = patrolData.topAngularSpeed;
                     phase = Phase.Fall;
                     phaseTime = 0f;
@@ -244,9 +364,9 @@ public class TumblePatrolAbility : AiAbility
             }
             case Phase.Fall:
                 IntegrateCornerGravity(dt, false);
-                if (angle < 90f)
+                if (angle < StepAngle)
                     return false;
-                angle = 90f;
+                angle = StepAngle;
                 angularSpeed = 0f;
                 expectedFaceX = stepStartX + stepDirection * patrolData.tumbleSize;
                 awaitingFaceDirection = patrolData.facePlayerAfterEachStep;
@@ -261,16 +381,18 @@ public class TumblePatrolAbility : AiAbility
             {
                 // 새 면이 바닥을 친 반동으로 같은 모서리를 축으로 살짝 젖혀졌다가 다시 놓인다.
                 float u = Mathf.Clamp01(phaseTime / patrolData.landingBounceDuration);
-                angle = 90f - patrolData.landingBounceAngle * Mathf.Sin(Mathf.PI * u);
+                angle = StepAngle - patrolData.landingBounceAngle * Mathf.Sin(Mathf.PI * u);
                 if (u < 1f)
                     return false;
-                angle = 90f;
+                angle = StepAngle;
                 return true;
             }
             case Phase.BlockedTilt:
             {
                 // 벽 쪽으로 기울다가 앞쪽 위 모서리가 벽에 닿으면 멈춘다.
-                float duration = Mathf.Max(0.02f, patrolData.blockedTiltDuration * blockedTiltAngle / Mathf.Max(1f, patrolData.maxBlockedTiltAngle));
+                float duration = feinting
+                    ? Mathf.Max(0.02f, patrolData.holdFeintDuration)
+                    : Mathf.Max(0.02f, patrolData.blockedTiltDuration * blockedTiltAngle / Mathf.Max(1f, patrolData.maxBlockedTiltAngle));
                 float u = Mathf.Clamp01(phaseTime / duration);
                 angle = blockedTiltAngle * Hermite(u, BlockedTiltEndSlope);
                 if (u >= 1f)
@@ -296,7 +418,7 @@ public class TumblePatrolAbility : AiAbility
     // 모터 적용 이후의 물리 단계에서만 호출한다. 한 면마다 플레이어 위치를 한 번만 읽는다.
     public void SamplePlayerAfterFaceMove()
     {
-        if (!awaitingFaceDirection || brain == null || brain.IsPaused || !IsRunning) return;
+        if (!awaitingFaceDirection || brain == null || brain.IsPaused || !IsRunning || holdingPlayer) return;
         if (Mathf.Abs(transform.position.x - expectedFaceX) > .03f)
         {
             awaitingFaceDirection = false;
@@ -328,6 +450,11 @@ public class TumblePatrolAbility : AiAbility
                 controller.FacingUpdate(patrolDirection);
             }
         }
+        else if (feinting)
+        {
+            // 간 보기 몸짓은 한 번 넘어간 것으로 센다(구간 안에서 몸짓만 이어져도 공격으로 넘어갈 수 있게).
+            stepsCompleted++;
+        }
         else
         {
             // 벽에 막혀 제자리로 떨어졌다. 쉬었다가 반대 방향으로 간다.
@@ -341,15 +468,16 @@ public class TumblePatrolAbility : AiAbility
             tumbleVisual.EndStep();
     }
 
-    // 모서리 축 회전: θ'' = 3g / (2√2·s) · sin(θ - 45도). 질량 m, 한 변 s인 정사각형 판의 모서리 축 관성 모멘트는 2ms²/3이고,
-    // 중심이 축에서 s/√2 떨어져 있어 중력 토크가 m·g·(s/√2)·cos(135도 - θ)다. 45도보다 작으면 되돌아오고, 크면 넘어간다.
+    // 모서리 축 회전: θ'' = g · CornerGravityRate · sin(θ - 꼭대기 각). 정사각형은 3g / (2√2·s) · sin(θ - 45도)다
+    // (한 변 s인 정사각형 판의 모서리 축 관성 모멘트 2ms²/3, 중심이 축에서 s/√2). 꼭대기보다 작으면 되돌아오고, 크면 넘어간다.
     private void IntegrateCornerGravity(float dt, bool fallingBack)
     {
-        float k = 3f * patrolData.tumbleGravity / (2f * Mathf.Sqrt(2f) * patrolData.tumbleSize) * Mathf.Rad2Deg;
+        float k = patrolData.tumbleGravity * EnemyTumbleVisual.CornerGravityRate(patrolData.tumbleSize, Sides) * Mathf.Rad2Deg;
+        float top = TopAngle;
         float h = dt / GravitySubsteps;
         for (int i = 0; i < GravitySubsteps; i++)
         {
-            float torque = Mathf.Sin((angle - 45f) * Mathf.Deg2Rad);
+            float torque = Mathf.Sin((angle - top) * Mathf.Deg2Rad);
             if (fallingBack)
                 torque = Mathf.Min(torque, -MinFallBackTorque);
             angularSpeed += k * torque * h;
@@ -395,6 +523,13 @@ public class TumblePatrolAbility : AiAbility
 
         float half = size * 0.5f;
         Vector2 center = transform.position;
+        float halfHeight = half;
+        if (bodyCollider != null)
+        {
+            Bounds body = bodyCollider.bounds;
+            center = new Vector2(center.x, body.center.y);
+            halfHeight = body.extents.y;
+        }
         Vector2 rayDirection = new Vector2(direction, 0f);
         float reach = size + WallProbeInset + 0.01f;
         float gap = float.MaxValue;
@@ -402,7 +537,7 @@ public class TumblePatrolAbility : AiAbility
         // 아래·가운데·위 세 높이에서 잰다.
         for (int i = -1; i <= 1; i++)
         {
-            Vector2 origin = new Vector2(center.x + direction * (half - WallProbeInset), center.y + i * (half - WallProbeEdgeMargin));
+            Vector2 origin = new Vector2(center.x + direction * (half - WallProbeInset), center.y + i * (halfHeight - WallProbeEdgeMargin));
             RaycastHit2D hit = motor.RaycastEnvironment(origin, rayDirection, reach);
             if (hit.collider != null)
                 gap = Mathf.Min(gap, Mathf.Max(0f, hit.distance - WallProbeInset));
@@ -422,7 +557,7 @@ public class TumblePatrolAbility : AiAbility
 
         // 미리 재지 못한 벽에 막혔다. 실제로 넘어간 각도에서 멈춘 뒤 떨어져 돌아오고 방향을 바꾼다.
         float offset = (transform.position.x - stepStartX) * stepDirection;
-        angle = EnemyTumbleVisual.AngleFromOffset(patrolData.tumbleSize, offset);
+        angle = EnemyTumbleVisual.AngleFromOffset(patrolData.tumbleSize, offset, Sides);
         angularSpeed = 0f;
         phase = Phase.FallBack;
         phaseTime = 0f;
@@ -432,13 +567,18 @@ public class TumblePatrolAbility : AiAbility
     private void TurnAround()
     {
         patrolDirection = -patrolDirection;
-        controller.FacingUpdate(patrolDirection);
+        if (holdingPlayer)
+            FacePlayer();
+        else
+            controller.FacingUpdate(patrolDirection);
     }
 
     private void ResetStepState()
     {
         awaitingFaceDirection = false;
         hasFaceDirection = false;
+        feinting = false;
+        holdResting = false;
         phase = Phase.Rest;
         phaseTime = 0f;
         restTime = 0f;

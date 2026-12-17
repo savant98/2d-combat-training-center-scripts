@@ -30,6 +30,7 @@ public class FlyingShootAbility : FlyingAbility
 
     // 플레이어가 사거리 안에 있고, 바라보는 방향에서 사격 각도(maxAimAngle) 안쪽이며, 사격선이 지형에 막히지 않았을 때 시작할 수 있다.
     // 거리 유지 중에는 매 프레임 플레이어를 바라보므로 사격 각도가 90 이상이면 바로 아래의 플레이어도 쏜다.
+    // 기준 방향이 아래(aimAxis = Down, 본체 아래에서 쏘는 적)이면 바로 아래에서 사격 각도 안쪽일 때만 쏜다(Drone 옆 각도 조건을 아래로 돌린 것).
     public override bool CanBegin()
     {
         if (!HasTarget)
@@ -43,7 +44,8 @@ public class FlyingShootAbility : FlyingAbility
         if (distance < 0.01f || distance > shootData.maxRange)
             return false;
 
-        if (Vector2.Angle(new Vector2(controller.Facing, 0f), toTarget) > shootData.maxAimAngle)
+        Vector2 axis = shootData.aimAxis == FlyingShootDataSO.AimAxis.Down ? Vector2.down : new Vector2(controller.Facing, 0f);
+        if (Vector2.Angle(axis, toTarget) > shootData.maxAimAngle)
             return false;
 
         if (!shootData.requireLineOfSight || controller.Motor == null)
