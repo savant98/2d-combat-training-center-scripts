@@ -80,6 +80,7 @@ internal sealed class SwordPursuitVisual
         foreach (var line in streaks) line.enabled = false;
         sweep.Hide();
         camera.Begin();
+        player.AbilityManager.AttackAbility.GearVisual?.UsePursuitActor(actorPose.ChargeRig, facing);
         model.GetComponentsInChildren(true, actor);
         var weapon = model.Find("WeaponModel");
         foreach (var renderer in actor)

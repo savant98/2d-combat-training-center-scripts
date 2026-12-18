@@ -22,7 +22,7 @@ public sealed class SwordPursuit : MonoBehaviour
     // 공용 돌진 베기 피드백의 소리는 끄고 추적섬멸의 타격음을 별도 시점에 재생한다.
     private static readonly SoundOptions Silent = new();
     private readonly SwordPursuitAudio audioTrack = new();
-    // 시전자별로 주 대상만 기록한다. 풀에서 재사용된 적과 새로 쉴드가 소진된 적은 별개의 기회다.
+    // 표식으로 발동한 주 대상만 기록한다. 충전·저장 발동은 표식 기회와 독립적이다.
     private sealed class TargetUse
     {
         public uint life, window;
@@ -58,10 +58,10 @@ public sealed class SwordPursuit : MonoBehaviour
     private static uint Window(EnemyHealth enemy) =>
         enemy.ShieldComponent != null ? enemy.ShieldComponent.BreakWindowVersion : 0;
 
-    private bool AlreadyUsed(EnemyHealth enemy) => used.TryGetValue(enemy, out var last)
+    private bool UsedBreakMark(EnemyHealth enemy) => used.TryGetValue(enemy, out var last)
         && last.life == enemy.LifeVersion && last.window == Window(enemy);
 
-    private void RememberTarget()
+    private void ConsumeBreakMark()
     {
         var last = used.GetOrCreateValue(target);
         last.life = targetLife;
@@ -83,8 +83,9 @@ public sealed class SwordPursuit : MonoBehaviour
             var enemy = other.GetComponentInParent<EnemyHealth>();
             if (enemy == null || !enemy.isActiveAndEnabled || enemy.currentHP <= 0 || enemy.IsDamageBlocked || DungeonPropTargeting.IsProp(enemy)) continue;
             var shield = enemy.enemyShieldSystem;
-            if (AlreadyUsed(enemy) || (shield != null && shield.IsSpawnLocked)) continue;
-            if (!weapon.charged && (shield == null || (!shield.IsBreakable && !shield.IsBreaking))) continue;
+            if (shield != null && shield.IsSpawnLocked) continue;
+            if (!weapon.charged && (shield == null || (!shield.IsBreakable && !shield.IsBreaking)
+                || UsedBreakMark(enemy))) continue;
             var wall = player.Motor.CastBody(transform.position, delta, delta.magnitude);
             if (wall.collider != null && wall.distance + .1f < delta.magnitude) continue;
             best = delta.sqrMagnitude;
@@ -109,7 +110,7 @@ public sealed class SwordPursuit : MonoBehaviour
         focus = nearest;
         target = candidate;
         targetLife = target.LifeVersion;
-        RememberTarget();
+        if (!weapon.charged) ConsumeBreakMark();
         rewardEarned = false;
         origin = from;
         center = focus.bounds.center;
@@ -329,12 +330,8 @@ public sealed class SwordPursuit : MonoBehaviour
         bool broken = shield != null && shield.IsBreaking;
         bool applied = WeaponTraitEffects.ApplyEnemyHit(enemy, info, point);
         if (!Running) return;
-        if (primary && enemy != null && enemy.LifeVersion == targetLife)
-        {
-            // 차징 타격 자체로 쉴드가 소진돼도 같은 시전으로 다음 표식을 열지 않는다.
-            if (skill.charged) RememberTarget();
-            else if (applied && broken) rewardEarned = true;
-        }
+        if (!skill.charged && primary && applied && broken && enemy != null && enemy.LifeVersion == targetLife)
+            rewardEarned = true;
         if (applied) skill.OnHitEnemy?.Invoke(player, point);
     }
 

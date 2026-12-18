@@ -131,6 +131,12 @@ public sealed class PlayerGearVisual : MonoBehaviour
     private static readonly float[] AirflowRates = { 0f, 0f, 22f, 38f, 56f };
     private static readonly float[] DebrisRates = { 0f, 0f, 0f, 12f, 22f };
 
+    [Header("Sword Charge")]
+    [SerializeField] private Shader swordChargeShader;
+    private SwordGearChargeVisual sword;
+    public bool IsSwordStanceVisible => sword != null && sword.Active && !sword.Linking;
+    public bool IsSwordLinkVisible => sword != null && sword.Linking;
+
     [Header("Body Gear Ring")]
     [SerializeField] private SpriteRenderer ring;
     [SerializeField] private ParticleSystem motes;
@@ -208,7 +214,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
     /// <summary>플레이어 주위 원형 톱니 링은 사용자 지시로 제거되어 항상 false.</summary>
     public bool IsBodyGearRingVisible => ring != null && ring.enabled && ring.gameObject.activeInHierarchy;
     public bool IsHammerStanceVisible => hammerChargeRoot != null && hammerChargeRoot.activeInHierarchy;
-    public bool IsBodyPoseActive => bodyPoseApplied;
+    public bool IsBodyPoseActive => bodyPoseApplied || IsSwordStanceVisible;
     public Vector3 AppliedCircleScale => circleTransform != null ? circleTransform.localScale : circleBaseScale;
     public int ActiveGhostCount { get; private set; }
     public bool IsGroundAirflowPlaying => groundAirflow != null && groundAirflow.isEmitting;
@@ -221,7 +227,9 @@ public sealed class PlayerGearVisual : MonoBehaviour
         gearUI = ui;
         feedbackPlayer = feedback;
         owner = controller;
+        if (weaponAbility != null) weaponAbility.GearSkillStarted -= OnGearSkillStarted;
         weaponAbility = ability;
+        if (weaponAbility != null) weaponAbility.GearSkillStarted += OnGearSkillStarted;
         block = new MaterialPropertyBlock();
         // 플레이어 주위 원형 톱니 링은 사용자 지시로 사용하지 않는다.
         if (ring != null) ring.enabled = false;
@@ -265,6 +273,13 @@ public sealed class PlayerGearVisual : MonoBehaviour
         bool freshStart = phase != Phase.Charging;
         if (freshStart)
         {
+            sword?.Hide();
+            if (weaponAbility != null && weaponAbility.ActiveArmamentId == "Sword")
+            {
+                sword ??= SwordGearChargeVisual.Create(transform, owner, data, swordChargeShader);
+                sword?.Begin();
+                if (motes != null) motes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
             phase = Phase.Charging;
             phaseAge = 0f;
             hammerBlend = 0f;
@@ -290,6 +305,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
         }
 
         progress = Mathf.Clamp01(nextFill);
+        if (IsSwordStanceVisible) sword.Advance(stage, progress, atChargeCap);
     }
 
     public void SetCharging(int targetStage, float fill) => SetChargeState(targetStage, fill, false);
@@ -299,9 +315,44 @@ public sealed class PlayerGearVisual : MonoBehaviour
     public void SetGearSkillAura(bool active) { }
     public void TriggerGearAuraPulse(float duration = 0.55f) { }
 
+    internal void UsePursuitActor(SwordGearChargeRig actor, int facing)
+    {
+        if (IsSwordStanceVisible && phase == Phase.Charging && stage == 3)
+            sword.UsePursuit(actor, facing);
+    }
+
+    // 발동 확정 이벤트가 있는 실제 차징에만 연결한다. 저장 동작도 종료 사유가 Fired이므로 구분한다.
+    private void OnGearSkillStarted(WeaponBaseSO weapon, int firedStage, bool stored)
+    {
+        if (!IsSwordStanceVisible || phase != Phase.Charging || stored || firedStage != stage) return;
+        if (weapon is SwordDashWeaponSO or SwordWaveWeaponSO or SwordFinisherWeaponSO
+            || weapon is SwordPursuitWeaponSO { charged: true })
+            sword.StartLink(weapon);
+    }
+
+    // 차징 표시를 생략하고 4단계를 직접 발동하는 경우에도 같은 자세와 가림 처리를 사용한다.
+    internal void PrepareFinisher(SwordFinisherWeaponSO weapon, out Vector2 first, out Vector2 held)
+    {
+        first = held = transform.position;
+        if (!IsSwordLinkVisible)
+        {
+            sword ??= SwordGearChargeVisual.Create(transform, owner, data, swordChargeShader);
+            if (sword == null) return;
+            stage = 4;
+            sword.Begin();
+            sword.Advance(stage, 1f, true);
+            sword.StartLink(weapon);
+            phase = Phase.Ending;
+            phaseAge = 0f;
+        }
+        sword.FinisherGrips(out first, out held);
+    }
+
     public void End(EndReason reason)
     {
-        StopCameraShake();
+        if (reason != EndReason.Disengaged && !(reason == EndReason.Fired && IsSwordLinkVisible))
+            sword?.Hide();
+        if (!IsSwordStanceVisible) StopCameraShake();
         RestoreIdleHammer();
         RestoreBodyPose();
         HideHammerChargeObjects();
@@ -324,6 +375,11 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void OnDisable()
     {
+        if (IsSwordStanceVisible || IsSwordLinkVisible)
+        {
+            Hide();
+            return;
+        }
         StopCameraShake();
         StopLoops();
         RestoreIdleHammer();
@@ -334,6 +390,8 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (weaponAbility != null) weaponAbility.GearSkillStarted -= OnGearSkillStarted;
+        sword?.Dispose();
         StopCameraShake();
         StopLoops();
         RestoreIdleHammer();
@@ -354,6 +412,22 @@ public sealed class PlayerGearVisual : MonoBehaviour
         ApplyStageColor();
 
         GearStagePresentation presentation = GetPresentation(stage);
+        if (IsSwordStanceVisible)
+        {
+            // 체결음과 차징 루프는 같은 원본을 쓰고 공용 파티클·진동의 중복 재생은 막는다.
+            if (presentation?.lockFeedback != null && SoundManager.Instance != null)
+                SoundManager.Instance.PlaySound(presentation.lockFeedback.sound, transform.position);
+            StartStageLoopSound(stage, isAtCap);
+            var feedback = feedbackPlayer != null ? feedbackPlayer : FeedbackPlayer.Instance;
+            if (feedback != null) activeHeldShake = feedback.BeginHeldShake(1f, transform.position);
+            if (activeHeldShake != null)
+            {
+                activeHeldShake.PropagationSpeed = float.PositiveInfinity;
+                activeHeldShake.Envelope.DecayTime = 0f;
+                activeHeldShake.SignalSource = sword;
+            }
+            return;
+        }
         if (presentation != null && feedbackPlayer != null && presentation.lockFeedback != null)
         {
             // 해머 차징 중에는 동심원 파동이 모이는 해머 헤드 위치에서 체결 버스트와 카메라 킥을 재생한다.
@@ -404,15 +478,35 @@ public sealed class PlayerGearVisual : MonoBehaviour
         && weaponAbility.IsHammerEquipped
         && (owner == null || owner.Health == null || !owner.Health.IsDead);
 
+    // 무기 고유의 색과 모양은 유지하고, 단계와 체결 순간의 발광 배율만 공유한다.
+    private float ChargeIntensity => 1.55f + stage * .20f + flash * .65f;
+
     private void LateUpdate()
     {
         if (phase == Phase.Inactive)
             return;
 
-        float dt = Time.deltaTime;
-        phaseAge += dt;
+        float dt = IsSwordLinkVisible ? SwordFinisherCinematic.DeltaFor(owner) : Time.deltaTime;
         flash = Mathf.MoveTowards(flash, 0f, dt / lockFlashTime);
+        if (IsSwordLinkVisible)
+        {
+            if (weaponAbility.ActiveArmamentId != "Sword" || !sword.ContinueLink(weaponAbility, ref phaseAge, dt, ChargeIntensity))
+                Hide();
+            return;
+        }
+
+        phaseAge += dt;
         recoil = Mathf.MoveTowards(recoil, 0f, dt / recoilTime);
+
+        if (IsSwordStanceVisible)
+        {
+            bool ending = phase == Phase.Ending;
+            if (weaponAbility.ActiveArmamentId != "Sword" || (ending && (!sword.CanRecover || phaseAge >= .44f)))
+                Hide();
+            else
+                sword.Draw(ending ? phaseAge : 0f, activeHeldShake != null, ChargeIntensity);
+            return;
+        }
 
         switch (phase)
         {
@@ -519,7 +613,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
         {
             hammerMeshRenderer.GetPropertyBlock(block);
             block.SetColor(EmissionColorId, P1HammerEmission[s]);
-            block.SetFloat(IntensityId, 1.55f + s * 0.20f + flash * 0.65f);
+            block.SetFloat(IntensityId, ChargeIntensity);
             hammerMeshRenderer.SetPropertyBlock(block);
         }
 
@@ -707,6 +801,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void Hide()
     {
+        sword?.Hide();
         phase = Phase.Inactive;
         phaseAge = 0f;
         progress = flash = recoil = 0f;

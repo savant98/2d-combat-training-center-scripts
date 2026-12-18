@@ -4,6 +4,7 @@ using UnityEngine;
 internal sealed class SwordPursuitActor
 {
     private readonly Transform body, gear, core;
+    internal SwordGearChargeRig ChargeRig { get; }
     private readonly MeshRenderer blade, sheath;
     private readonly SpriteRenderer[] ghosts = new SpriteRenderer[6];
     private readonly LineRenderer edge, glint;
@@ -15,7 +16,7 @@ internal sealed class SwordPursuitActor
         body.SetParent(root, false);
         var circle = model.Find("Circle").GetComponent<SpriteRenderer>();
         gear = Copy(body, circle, 1.56f, 13);
-        Copy(body, model.Find("Hub").GetComponent<SpriteRenderer>(), .96f, 14);
+        var hub = Copy(body, model.Find("Hub").GetComponent<SpriteRenderer>(), .96f, 14);
         core = Copy(body, model.Find("WeaponModel/Core").GetComponent<SpriteRenderer>(), .56f, 15);
         var scabbard = model.Find("WeaponModel/SwordModel/Sheath")?.GetComponent<MeshRenderer>();
         sheath = SwordPursuitVisual.MakeSword("PursuitSheath", body.parent, scabbard);
@@ -36,6 +37,8 @@ internal sealed class SwordPursuitActor
         }
         edge = WeaponTraitEffects.MakeLine("BladeLight", root);
         glint = WeaponTraitEffects.MakeLine("BladeGlint", root);
+        ChargeRig = new SwordGearChargeRig(gear.GetComponent<SpriteRenderer>(), hub.GetComponent<SpriteRenderer>(),
+            core.GetComponent<SpriteRenderer>(), sheath, blade, edge, glint);
     }
 
     private static Transform Copy(Transform parent, SpriteRenderer source, float width, int order)

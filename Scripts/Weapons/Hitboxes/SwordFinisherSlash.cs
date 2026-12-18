@@ -1,27 +1,24 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Cinemachine;
 
-// 일격필살의 실행 연출. 준비 단계의 암전·발도·세계 정지는 SwordFinisherCinematic이 맡는다.
-// 화면 중앙의 15도 선 이후 0.8초에 균열이 시작되고 1초 동안 자란 뒤 파쇄·화면 분단·피해가 함께 일어난다.
-// 화면 판정은 기존 모터의 OverlapAttackBox를 사용한다. 메뉴 중에는 연출 시계도 멈춘다.
-// 풀 반환·비활성·중단 시 화면 분할과 자신이 소유한 정지를 해제한다.
-public class SwordFinisherSlash : WorldEntityBase
+// 암전부터 검흔을 하나씩 쌓는다. 발도 후 같은 순서로 화면을 열고, 한 면마다 피해를 한 번씩 준다.
+// 플레이어 기어 연출보다 먼저 비배율 시계를 갱신해 검과 검흔의 프레임을 맞춘다.
+[DefaultExecutionOrder(105)]
+public class SwordFinisherSlash : WorldEntityBase, ISignalSource6D
 {
-    public const int HitCount = 8;
-    private const float HitInterval = .055f;
-
-    private static readonly int RectId = Shader.PropertyToID("_Rect");
-    private static readonly int SpanId = Shader.PropertyToID("_Span");
-    private static readonly int FullSpanId = Shader.PropertyToID("_FullSpan");
-    private static readonly int HeadId = Shader.PropertyToID("_Head");
-    private static readonly int AgeId = Shader.PropertyToID("_Age");
-    private static readonly int ClockId = Shader.PropertyToID("_Clock");
-    private static readonly int CutClockId = Shader.PropertyToID("_CutClock");
+    public const int HitCount = 9;
+    public const float HitInterval = .070f;
+    // 첫 발도와 원래 클립 샘플링에 쓰는 길이. 검흔 사이 간격은 생성 곡선으로 정한다.
+    internal const float First = .082f, Beat = .0625f, Lead = .20f;
+    private const int AccelerationPercent = 50;
+    private static readonly float[] MarkFractions = BuildMarkFractions();
+    internal const float Width = .40f;
+    internal const float SwingStart = .745f, Wind = First + Beat * (HitCount - 1);
 
     [Header("Trail")]
     [SerializeField] private SpriteRenderer trail;
-    [Tooltip("그리는 사각형이 시작점 뒤·끝점 앞으로 더 나가는 거리와 위아래 반높이(칸). 비스듬한 칼자국·굵어진 선의 번짐이 잘리지 않을 만큼 둔다.")]
     [SerializeField, Min(0f)] private float padBack = 2f;
     [SerializeField, Min(0f)] private float padFront = 2.5f;
     [SerializeField, Min(0.1f)] private float halfHeight = 2.4f;
@@ -53,9 +50,9 @@ public class SwordFinisherSlash : WorldEntityBase
     [SerializeField, Min(0f)] private float splitJag = 0.0025f;
 
     [Header("Cut")]
-    [Tooltip("첫 베기부터 유리에 균열이 생길 때까지(초, 실제 시간).")]
+    [Tooltip("마지막 발도 후 유리 균열이 시작될 수 있는 최소 시간(초).")]
     [SerializeField, Min(0f)] private float crackDelay = 0.8f;
-    [Tooltip("첫 베기부터 균열이 깨지고 피해가 들어갈 때까지(초, 실제 시간).")]
+    [Tooltip("마지막 발도부터 아홉 번째 검흔이 갈라질 때까지(초).")]
     [SerializeField, Min(0f)] private float cutDelay = 1.8f;
 
     private float SplitDuration => splitOpenTime + splitHoldTime + splitCloseTime;
@@ -75,12 +72,51 @@ public class SwordFinisherSlash : WorldEntityBase
     private readonly List<Target> targets = new();
     private readonly HashSet<HealthBase> seen = new();
     private readonly Collider2D[] overlapResults = new Collider2D[256];
-    private MaterialPropertyBlock block;
-    private Color trailTint;
+    private SwordFinisherMarks marks;
+    private float windup;
+    private bool released;
+    private SoundOptions opening, shatter, impact;
+    private static readonly SoundOptions Silent = new();
+    public int MarkCount { get; private set; }
+    public int StrikeCount => strikes;
+    public float CastTime => clock + windup;
+    public float FirstSplit => cutDelay - (HitCount - 1) * HitInterval;
+    public float ActorOpacity => MarkCount == 0 || MarkCount == HitCount ? 1f :
+        1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(First + Beat * .18f, First + Beat * .94f, CastTime));
+
+    // 시안과 같은 Ease In 진행률(등속 25% + 지수 75%)에서 각 검흔에 도달하는 시각을 한 번만 구한다.
+    private static float[] BuildMarkFractions()
+    {
+        var times = new float[HitCount];
+        const double power = AccelerationPercent / 8.0;
+        double span = Math.Pow(2.0, power) - 1.0;
+        for (int i = 1; i < HitCount - 1; i++)
+        {
+            double target = (double)i / (HitCount - 1);
+            double lo = 0.0, hi = 1.0;
+            for (int step = 0; step < 24; step++)
+            {
+                double t = (lo + hi) * .5;
+                double progress = .25 * t + .75 * (Math.Pow(2.0, power * t) - 1.0) / span;
+                if (progress < target) lo = t;
+                else hi = t;
+            }
+            times[i] = (float)((lo + hi) * .5);
+        }
+        times[HitCount - 1] = 1f;
+        return times;
+    }
+
+    // 첫 검흔부터 실제 Execute까지의 1.2초를 발도음과 칼날 궤적이 공유한다.
+    internal float MarkAt(int index) => Mathf.Lerp(First, windup, MarkFractions[index]);
+    internal float MarkGap(int index) => MarkAt(index + 1) - MarkAt(index);
+
+    // 발도 후 기존 파쇄가 끝나기 직전까지 암전과 세계 정지를 유지한다.
+    private const float ThawDelay = .385f;
+    private CinemachineImpulseManager.ImpulseEvent shake;
     private FeedbackDataSO hitFeedback, crackFeedback, impactFeedback;
     private Action<CharacterController2D, Vector2> onHitEnemy;
     private LayerMask damageMask;
-    private Vector4 rect;
     private Vector2 lineDirection = Vector2.right;
     private Rect hitRect;
     private int cinematicGeneration;
@@ -111,7 +147,7 @@ public class SwordFinisherSlash : WorldEntityBase
     public float SplitGap => splitGap;
     public float SplitSlide => splitSlide;
     public Material SplitMaterial => splitMaterial;
-    public float CrackDelay => crackDelay;
+    public float CrackDelay => Mathf.Max(crackDelay, FirstSplit - Lead);
     public float CutDelay => cutDelay;
     public float LifeAfterCut => lifeAfterCut;
     public float ScreenMargin => screenMargin;
@@ -124,9 +160,8 @@ public class SwordFinisherSlash : WorldEntityBase
     protected override void Awake()
     {
         base.Awake();
-        block = new MaterialPropertyBlock();   // MonoBehaviour 필드 초기화 중에는 만들 수 없다
         if (trail == null) trail = GetComponentInChildren<SpriteRenderer>(true);
-        if (trail != null) trailTint = trail.color;
+        marks = new SwordFinisherMarks(transform, trail, halfHeight, padBack, padFront);
     }
 
     public override void OnSpawnedFromPool()
@@ -147,7 +182,9 @@ public class SwordFinisherSlash : WorldEntityBase
         rewardedHits = int.MaxValue;
         rewarded = struck = strikes = 0;
         hitRect = default;
-        if (trail != null) trail.enabled = false;
+        marks.Hide();
+        MarkCount = 0;
+        released = false;
     }
 
     // 균열과 파쇄 효과는 각 시점에 한 번씩 재생한다. 적별 적중 효과는 피해를 줄 때 재생한다.
@@ -161,22 +198,31 @@ public class SwordFinisherSlash : WorldEntityBase
         this.onHitEnemy = onHitEnemy;
     }
 
-    // 발도하는 순간. 이 개체는 선이 지나는 자리(칼 높이)에 놓여 있다(Initialize 뒤에 부른다).
+    // 마지막 참격의 기준은 암전 직후의 카메라다. 첫 번째 검흔은 실제 검의 손잡이를 지난다.
     // 보는 방향으로 올라가는 선이 메인 카메라 화면을 끝에서 끝까지 지나도록 시작점·길이를 정한다.
-    public void Begin(int facing, LayerMask damageMask)
+    internal void Begin(int facing, LayerMask damageMask, SwordFinisherWeaponSO skill, Vector2 first, Vector2 held)
     {
         this.facing = facing >= 0 ? 1 : -1;
         this.damageMask = damageMask;
         cinematicGeneration = SwordFinisherCinematic.For(owner)?.Generation ?? -1;
         float radians = lineAngle * Mathf.Deg2Rad;
         lineDirection = new Vector2(this.facing * Mathf.Cos(radians), Mathf.Sin(radians));
-        // 왼쪽을 보면 그림을 좌우로 뒤집고 반대로 돌린다: 로컬 +x가 lineDirection과 같아진다(왼쪽 위).
-        transform.rotation = Quaternion.Euler(0f, 0f, this.facing * lineAngle);
-        transform.localScale = new Vector3(this.facing, 1f, 1f);
+        // 각 검흔의 각도와 방향은 자식 궤적에만 적용한다.
+        transform.rotation = Quaternion.identity;
+        transform.localScale = Vector3.one;
 
         Rect centerView = ScreenRect(0f);
         transform.position = new Vector3(centerView.center.x, centerView.center.y, transform.position.z);
-        SwordFinisherCinematic.For(owner)?.Promote(GetComponentsInChildren<Renderer>(true));
+        var scene = SwordFinisherCinematic.For(owner);
+        scene.Promote(GetComponentsInChildren<Renderer>(true));
+        scene.Darken(.51f);
+        if (FeedbackPlayer.Instance != null) shake = FeedbackPlayer.Instance.BeginHeldShake(1f, OwnerPosition());
+        if (shake != null)
+        {
+            shake.PropagationSpeed = float.PositiveInfinity;
+            shake.Envelope.DecayTime = 0f;
+            shake.SignalSource = this;
+        }
         Vector2 origin = transform.position;
         Rect view = ScreenRect(lineOverscan);
         if (ClipLine(origin, lineDirection, view, out float near, out float far))
@@ -192,23 +238,65 @@ public class SwordFinisherSlash : WorldEntityBase
         }
 
         head = 0f;
-        clock = 0f;
+        windup = skill.windupTime;
+        clock = -windup;
         beginFrame = Time.frameCount;
         running = true;
-        drawn = cracked = splitStarted = splitEnded = cut = cancelled = false;
+        // 아홉 번째 발도는 같은 음원의 전용 실행 피드백이 담당한다.
+        opening = Voice(skill.executeFeedback, .54f * 1.02f);
+        shatter = Voice(impactFeedback, .23f);
+        impact = Voice(hitFeedback, .24f);
+        marks.Prepare(centerView, this, first, held);
+    }
 
-        // 셰이더의 x(0 = 시작점)는 로컬 x - lineStart다. 사각형의 왼쪽 끝을 시작점 뒤 padBack에 둔다.
-        float width = length + padBack + padFront;
-        rect = new Vector4(-padBack, -halfHeight, width, halfHeight * 2f);
-        if (trail != null && trail.sprite != null)
+    // 기존 실행 피드백과 아홉 번째 검흔을 같은 프레임에 맞춘다.
+    internal void Release()
+    {
+        if (!IsRunning || released) return;
+        released = true;
+        clock = 0f;
+        beginFrame = Time.frameCount;
+    }
+
+    private static SoundOptions Voice(FeedbackDataSO feedback, float gain) => new()
+    {
+        clip = feedback != null ? feedback.sound?.clip : null, volume = gain, pitch = 1f,
+        minInterval = 0f, maxSimultaneous = HitCount + 1, crowdedVolumeMultiplier = 1f
+    };
+
+    // 시안과 같이 프레임 하나가 한 박보다 길면 한 박의 66%만 진행한다.
+    // 능력 타이머와 검흔 모두 같은 진행량을 써야 첫 베기와 마지막 발도가 어긋나지 않는다.
+    internal float FrameDelta(float dt)
+    {
+        if (clock < cutDelay && clock + dt >= FirstSplit && dt > HitInterval) return HitInterval * .66f;
+        float t = CastTime;
+        bool Swinging(float start) => t < start + Beat && t + dt >= start;
+        float limit = Swinging(First) || Swinging(windup) ? drawTime : float.PositiveInfinity;
+        if (MarkCount < HitCount - 1 && t + dt >= MarkAt(MarkCount))
+            limit = Mathf.Min(limit, MarkGap(MarkCount));
+        return dt > limit ? limit * .66f : dt;
+    }
+
+    float ISignalSource6D.SignalDuration => 0f;
+
+    void ISignalSource6D.GetSignal(float time, out Vector3 offset, out Quaternion rotation)
+    {
+        float power = .09f * Mathf.Exp(-Mathf.Pow((clock - .027f) / .042f, 2f));
+        if (strikes > 0)
         {
-            Vector2 size = trail.sprite.bounds.size;
-            trail.transform.localPosition = new Vector3(lineStart - padBack + width * 0.5f, 0f, 0f);
-            trail.transform.localRotation = Quaternion.identity;
-            trail.transform.localScale = new Vector3(width / size.x, halfHeight * 2f / size.y, 1f);
-            trail.enabled = true;
+            float elapsed = clock - SplitAt(strikes - 1);
+            power += (IsStrikeComplete ? .235f : .104f) * Mathf.Exp(-elapsed / (IsStrikeComplete ? .09f : .035f));
         }
-        Apply();
+        float t = CastTime;
+        offset = -power * new Vector3(Mathf.Sin(t * 154f), .56f * Mathf.Cos(t * 111f));
+        rotation = Quaternion.identity;
+    }
+
+    private void StopShake()
+    {
+        if (shake == null) return;
+        shake.Cancel(CinemachineImpulseManager.Instance.CurrentTime, false);
+        shake = null;
     }
 
     // Player의 공격이 아직 이어지는지(PlayerLaserBeam.IsAttackAlive와 같은 기준). Player가 아닌 주인은 끊김을 보지 않는다.
@@ -236,42 +324,51 @@ public class SwordFinisherSlash : WorldEntityBase
             return;
         }
         if (Time.frameCount != beginFrame && !SwordFinisherCinematic.MenuBlocked && (ownsCinematic || Time.timeScale > 0f))
-            clock += Time.unscaledDeltaTime;
+            clock += FrameDelta(Time.unscaledDeltaTime);
 
-        if (!drawn)
+        if (!released) clock = Mathf.Min(clock, -.00001f);
+        if (ownsCinematic)
         {
+            float reveal = 1f - SwordFinisherMotion.Ramp(clock, cutDelay + ThawDelay - .065f, cutDelay + ThawDelay);
+            cinematic.Darken((.51f + .49f * Mathf.SmoothStep(0f, 1f, CastTime / First)) * reveal);
+        }
+
+        while (MarkCount < HitCount - 1 && CastTime >= MarkAt(MarkCount))
+        {
+            ++MarkCount;
+            SoundManager.Instance?.PlaySound(opening, OwnerPosition());
+        }
+        if (released)
+        {
+            MarkCount = HitCount;
             float u = Mathf.Clamp01(clock / drawTime);
             head = length * (1f - (1f - u) * (1f - u) * (1f - u));
             drawn = u >= 1f;
         }
-
-        if (!cracked && clock >= crackDelay)
+        if (!cracked && clock >= CrackDelay)
         {
             cracked = true;
-            cinematic.Crack((Vector2)transform.position + lineDirection * lineStart, lineDirection, length);
             PlayFeedback(crackFeedback, OwnerPosition());
         }
-        if (!cut)
-        {
-            if (cracked) cinematic.SetCrackProgress(Mathf.InverseLerp(crackDelay, cutDelay, clock));
-            if (clock >= cutDelay) BreakGlass();
-        }
-
+        if (!cut && clock >= FirstSplit) BreakGlass();
         if (cut && !IsStrikeComplete) ApplyStrikes();
-
+        if (!IsRunning) return;
+        if (ownsCinematic && IsStrikeComplete && clock >= cutDelay + ThawDelay)
+        {
+            StopShake();
+            SwordFinisherCinematic.End(owner, cinematicGeneration);
+        }
         if (IsSplitting)
         {
-            if (clock >= cutDelay + SplitDuration)
-                EndSplit();
-            else
-                ScreenSplitRenderer.UpdateState(this, SplitState());
+            if (clock >= cutDelay + SplitDuration) EndSplit();
+            else ScreenSplitRenderer.UpdateState(this, SplitState(strikes - 1));
         }
         if (IsStrikeComplete && clock >= cutDelay + lifeAfterCut)
         {
             ForceReturnToPool();
             return;
         }
-        Apply();
+        marks.Paint(this);
     }
 
     private void BreakGlass()
@@ -281,16 +378,28 @@ public class SwordFinisherSlash : WorldEntityBase
         if (splitMaterial != null)
         {
             splitStarted = true;
-            ScreenSplitRenderer.Begin(this, splitMaterial, SplitState());
+            ScreenSplitRenderer.Begin(this, splitMaterial, SplitState(0));
         }
-        PlayFeedback(impactFeedback, OwnerPosition());
         Collect();
     }
 
     private void ApplyStrikes()
     {
-        while (!IsStrikeComplete && clock >= cutDelay + strikes * HitInterval)
+        while (!IsStrikeComplete && clock >= SplitAt(strikes))
         {
+            // 화면 분할과 소리를 적 수와 무관하게 한 번씩만 낸다. 늦은 프레임도 검흔 순서를 보존한다.
+            if (IsSplitting) ScreenSplitRenderer.UpdateState(this, SplitState(strikes));
+            var position = OwnerPosition();
+            if (strikes == HitCount - 1)
+            {
+                PlayFeedback(impactFeedback, position);
+                if (hitFeedback != null) SoundManager.Instance?.PlaySound(hitFeedback.sound, position);
+            }
+            else
+            {
+                SoundManager.Instance?.PlaySound(shatter, position);
+                SoundManager.Instance?.PlaySound(impact, position);
+            }
             var hit = damageInfo;
             // 누적 피해를 정수 경계에서 나눠 표시된 피해 합도 기존 총피해와 맞춘다.
             float perHit = damageInfo.damage / HitCount;
@@ -311,35 +420,37 @@ public class SwordFinisherSlash : WorldEntityBase
 
             strikes++;
         }
-
-        if (IsStrikeComplete) SwordFinisherCinematic.End(owner, cinematicGeneration);
     }
 
-    private float SplitAmount()
+    internal float SplitAt(int index) => cutDelay - (HitCount - 1 - index) * HitInterval;
+
+    internal float SplitAge(int index) => Mathf.Max(0f, clock - SplitAt(index))
+        * (index == HitCount - 1 ? 1f : SplitDuration / HitInterval);
+
+    internal float SplitAmount(float age)
     {
-        float sinceBreak = Mathf.Max(0f, clock - cutDelay);
-        if (sinceBreak < splitOpenTime)
+        if (age < splitOpenTime)
         {
-            float rest = 1f - sinceBreak / splitOpenTime;
+            float rest = 1f - age / splitOpenTime;
             return 1f - .45f * rest * rest * rest;
         }
-        if (clock < SplitCloseStart) return 1f;
-        float close = Mathf.Clamp01((clock - SplitCloseStart) / splitCloseTime);
+        float close = Mathf.Clamp01((age - splitOpenTime - splitHoldTime) / splitCloseTime);
         return 1f - close * close;
     }
 
-    private ScreenSplitState SplitState()
+    private ScreenSplitState SplitState(int index)
     {
-        float amount = SplitAmount();
+        float age = SplitAge(index);
+        float amount = SplitAmount(age) * (index == HitCount - 1 ? 1f : Width);
         return new ScreenSplitState
         {
-            point = transform.position,
-            direction = lineDirection,
+            point = marks.Point(index),
+            direction = marks.Direction(index),
             gap = splitGap * amount,
             slide = splitSlide * amount,
             jag = splitJag * amount,
             strength = amount,
-            fractureProgress = Mathf.Clamp01((clock - cutDelay) / SplitDuration),
+            fractureProgress = Mathf.Clamp01(age / SplitDuration),
         };
     }
 
@@ -372,7 +483,7 @@ public class SwordFinisherSlash : WorldEntityBase
     }
 
     // 점 origin에서 방향 direction으로 뻗은 직선이 사각형 안에 있는 구간 [near, far](direction 기준 거리)
-    private static bool ClipLine(Vector2 origin, Vector2 direction, Rect area, out float near, out float far)
+    internal static bool ClipLine(Vector2 origin, Vector2 direction, Rect area, out float near, out float far)
     {
         near = float.NegativeInfinity;
         far = float.PositiveInfinity;
@@ -433,7 +544,8 @@ public class SwordFinisherSlash : WorldEntityBase
         if (target.struck) hit.knockbackFacing = 0;
         enemy.ReceiveWeaponHit(hit, point);
         if (!IsRunning) return;
-        PlayFeedback(hitFeedback, point);
+        if (hitFeedback != null && FeedbackPlayer.Instance != null)
+            FeedbackPlayer.Instance.PlayExact(hitFeedback, point, Quaternion.identity, owner, Silent);
         if (target.struck) return;
         target.struck = true;
         targets[index] = target;
@@ -454,41 +566,25 @@ public class SwordFinisherSlash : WorldEntityBase
         return new Vector2(Mathf.Clamp(center.x, hitRect.xMin, hitRect.xMax), Mathf.Clamp(center.y, hitRect.yMin, hitRect.yMax));
     }
 
-    private void Apply()
-    {
-        if (trail == null) return;
-        float age = running ? clock : 0f;
-        // 첫 베기 자국을 균열이 생기기 전에 걷어 내고, 마지막 참격에서 다시 밝힌다.
-        float fadeStart = drawTime + .1f;
-        float fadeEnd = Mathf.Max(fadeStart + .05f, crackDelay * .91f);
-        Color tint = trailTint;
-        if (!cut) tint.a *= 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(fadeStart, fadeEnd, age));
-        trail.color = tint;
-        trail.enabled = tint.a > .001f;
-        trail.GetPropertyBlock(block);
-        block.SetVector(RectId, rect);
-        block.SetFloat(SpanId, Mathf.Max(length, 0.01f));
-        block.SetFloat(FullSpanId, Mathf.Max(length, 0.01f));   // 칼자국을 선 전체에 고르게 나눈다
-        block.SetFloat(HeadId, head);
-        block.SetFloat(AgeId, age - cutDelay);   // 베는 순간부터의 시간(음수 = 발도·가르기)
-        block.SetFloat(ClockId, age);
-        block.SetFloat(CutClockId, cutDelay);    // 베는 순간의 _Clock
-        trail.SetPropertyBlock(block);
-    }
+    private void OnDestroy() => marks?.Dispose();
 
     public override void ForceReturnToPool()
     {
         running = false;
+        marks?.Hide();
+        StopShake();
         EndSplit();
-        if (!IsStrikeComplete) SwordFinisherCinematic.End(owner, cinematicGeneration);
+        SwordFinisherCinematic.End(owner, cinematicGeneration);
         base.ForceReturnToPool();
     }
 
     private void OnDisable()
     {
         running = false;
+        marks?.Hide();
+        StopShake();
         EndSplit();
-        if (!IsStrikeComplete) SwordFinisherCinematic.End(owner, cinematicGeneration);
+        SwordFinisherCinematic.End(owner, cinematicGeneration);
         targets.Clear();
         seen.Clear();
     }
