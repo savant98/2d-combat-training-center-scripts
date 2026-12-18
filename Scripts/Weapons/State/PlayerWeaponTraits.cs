@@ -5,8 +5,7 @@ public sealed class PlayerWeaponTraits
 {
     // 2026-11-21 사용자 지시: 라이플 탄창 30발(3점사 → 단발 연사)
     public const int MagazineCapacity = 30;
-    // 2026-11-21 사용자 지시 3차: 작열탄 10발
-    public const int IncendiaryCapacity = 10;
+    public const int IncendiaryCapacity = 7;
     public const int MachineGunHitsPerBurn = 3;
     public const int ResolveCapacity = 5;
     public const float BarrierCapacity = 30f;

@@ -44,7 +44,7 @@ public static class ArmamentMenuGuide
         HandCannonWeaponSO => ("정면의 좁은 부채꼴 범위를 한 번에 공격합니다.",
             "화상에 걸린 적을 맞히면 화상 중첩 수만큼 연속 폭발해 추가 피해를 주고, 그 화상은 모두 꺼집니다."),
         IncendiaryMountWeaponSO => ($"기본 공격을 최대 {PlayerWeaponTraits.IncendiaryCapacity}발의 관통 작열탄으로 바꿉니다. 공격 키를 누르고 있으면 연사하며, 탄을 소진하거나 장착 시간이 끝나면 라이플로 돌아옵니다.",
-            $"적중한 적에게 화상을 부여하고, 이미 화상에 걸린 적에게는 폭발 피해를 한 번 더 줍니다. 화상은 최대 {EnemyBurn.Capacity}중첩이며 {EnemyBurn.TickInterval:0.#}초마다 피해를 주고, 마지막 부여 {EnemyBurn.Duration:0}초 뒤부터 {EnemyBurn.Duration:0}초마다 1중첩씩 꺼집니다."),
+            $"적을 관통할 때마다 폭발합니다. 폭발에 맞은 적은 탄 한 발당 화상이 1중첩 쌓입니다. 화상은 최대 {EnemyBurn.Capacity}중첩이며 {EnemyBurn.TickInterval:0.#}초마다 피해를 주고, 마지막 부여 {EnemyBurn.Duration:0}초 뒤부터 {EnemyBurn.Duration:0}초마다 1중첩씩 꺼집니다."),
         MachineGunMountWeaponSO mount => ($"{mount.mountDuration:0.#}초 동안 기본 공격을 무한탄창 기관총으로 바꿉니다.",
             $"기관총은 {PlayerWeaponTraits.MachineGunHitsPerBurn}발 적중마다 화상 1중첩을 쌓고, 중첩 수에 비례해 피해가 증가합니다."),
         SwordDashWeaponSO => ("정면으로 돌진한 뒤 지나온 경로의 적을 4회 벱니다. 돌진 중에는 무적입니다.",

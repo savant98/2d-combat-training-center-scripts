@@ -58,7 +58,7 @@ internal sealed class WeaponTraitReviewWindow : EditorWindow
         Header("라이플");
         Row(("탄 1발만 남기기", () => SetAmmo(traits, 1)),
             ("탄창 가득", () => SetAmmo(traits, PlayerWeaponTraits.MagazineCapacity)));
-        Row(("작열탄 장착(8초·6발)", () => Mount(attack, traits, true)),
+        Row(($"작열탄 장착(8초·{PlayerWeaponTraits.IncendiaryCapacity}발)", () => Mount(attack, traits, true)),
             ("기관총 장착", () => Mount(attack, traits, false)));
 
         Header("화상(가장 가까운 적)");
