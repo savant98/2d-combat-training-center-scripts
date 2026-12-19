@@ -81,6 +81,12 @@ public sealed class IncendiaryBarrelVisual : MonoBehaviour
             return;
         }
 
+        // 장전 중에는 전용 자세의 열변색이 총을 따라간다. 발사 준비가 끝나면 이 표시가 이어받는다.
+        if (attack.GearVisual != null && attack.GearVisual.IsRiflePosing)
+        {
+            Hide();
+            return;
+        }
         if (!EnsureOverlay()) return;
         bool fired = pulse >= 1f;
         pulse = Mathf.Max(0f, pulse - dt / PulseTime);

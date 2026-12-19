@@ -206,7 +206,8 @@ public sealed class PlayerWeaponTraits
     public void LoadIncendiary()
     {
         IncendiaryAmmo = IncendiaryCapacity;
-        Play(WeaponTraitCue.IncendiaryMount);
+        // 탄창 결합 효과는 총을 따라가므로 기존의 고정된 불기둥과 화면 섬광은 겹치지 않는다.
+        Play(WeaponTraitCue.IncendiaryMount, false);
         Changed?.Invoke();
     }
 

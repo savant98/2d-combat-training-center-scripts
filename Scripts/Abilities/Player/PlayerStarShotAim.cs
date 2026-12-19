@@ -36,6 +36,8 @@ public sealed class PlayerStarShotAim : MonoBehaviour
     private Vector3 lastAutoMuzzlePosition;
     private Quaternion lastAutoMuzzleRotation;
     private int nextMachineGunSound;
+    private Vector3 gunPositionBeforeKick;
+    private bool gunKicked;
     private float scatterStreakStart, lastScatterShot = float.NegativeInfinity;   // 머신건 연사를 이어 온 시간(흩어짐이 커지는 정도)
     // 핸드캐논 자동 조준(2026-11-26, 사용자 요청 "자동조준 시 핸드캐논도 자동조준"): 자동 조준으로 쏜 방향을 실행·회수 동안 유지한다.
     // 키보드 조작에서는 마우스 분기가 없어 저장하지 않으면 같은 프레임에 Restore가 총신을 되돌린다. 핸드캐논이 끝나면(또는 다음 준비가 시작되면) 지운다.
@@ -68,8 +70,7 @@ public sealed class PlayerStarShotAim : MonoBehaviour
     {
         // 부모의 좌우 반전과 2.5도 반동까지 포함해 실제 총신 축을 맞춘다.
         // 작열탄은 발사 순간에 조준축과 총신을 맞추고, 다음 프레임부터 회수까지 총구 들림을 더한다.
-        bool recoil = pending.Count == 0 && ability.IsStarShotActive && ability.EquippedStarShot is IncendiaryRifleWeaponSO
-            && ability.AttackPhase is AbilityState.Execute or AbilityState.Recover;
+        bool recoil = pending.Count == 0 && InIncendiaryRecoil;
         Transform reference = recoil && gun.parent.parent != null ? gun.parent.parent : gun.parent;
         int flip = precise && direction.x * owner.Facing < 0f ? -1 : 1;
         var scale = gun.localScale;
@@ -112,7 +113,9 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         }
 
         bool mouse = owner.TryGetMouseAim(origin, out var axis);
-        bool assist = OptionSettingsService.Instance?.Current?.rangedAutoAim == true;
+        bool omni = weapon is MachineGunWeaponSO;
+        // 기어 3의 전방위 보정은 기관총에만 적용한다. 저장된 옵션은 건드리지 않는다.
+        bool assist = omni || OptionSettingsService.Instance?.Current?.rangedAutoAim == true;
         if (mouse) ResetRifleAim();
 
         // 보정 전 각도로만 부채꼴을 돌린다. 연사 중에는 표적이 사라진 프레임에 멈췄던 각도부터 이어 간다.
@@ -121,9 +124,10 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         rifleElevation = Mathf.Clamp(rifleElevation, -limit, limit);
         int vertical = AimInput(owner.MoveInput.y);
         if (vertical != blockedRifleDirection) blockedRifleDirection = 0;
-        float goal = blockedRifleDirection == 0 ? vertical * limit : 0f;
+        float goal = blockedRifleDirection == 0 && (!omni || firing) ? vertical * limit : 0f;
         float next = Mathf.MoveTowards(rifleElevation, goal, speed * Time.deltaTime);
-        bool hold = rifleLocked && firing && assist;
+        // 전방위는 현재 각도와 무관하게 먼저 탐색한다. 표적을 처음 포착한 프레임에도 수동 각도를 밀지 않는다.
+        bool hold = (omni || rifleLocked) && firing && assist;
         if (!mouse && !hold) rifleElevation = next;
         if (!mouse) axis = RifleAxis(rifleElevation);
 
@@ -132,7 +136,7 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         {
             bool Acquire(Vector2 forward, out Vector2 aim, out Collider2D enemy, out Vector2 hit)
                 => PlayerAutoAim.TryFind(owner, origin,
-                    new PlayerAutoAim.Sector(forward, RifleBullet.HalfAngle, bullet.AutoAimRange),
+                    new PlayerAutoAim.Sector(forward, omni ? 180f : RifleBullet.HalfAngle, bullet.AutoAimRange),
                     enemies, weapon.platformLayer, PlayerAutoAim.ProbeRadius(weapon.projectilePrefab), out aim, out enemy, out hit);
 
             bool locked = Acquire(axis, out direction, out target, out var point);
@@ -140,16 +144,24 @@ public sealed class PlayerStarShotAim : MonoBehaviour
             {
                 rifleElevation = next;
                 axis = RifleAxis(rifleElevation);
-                locked = Acquire(axis, out direction, out target, out point);
+                if (!omni) locked = Acquire(axis, out direction, out target, out point);
             }
             if (sight == null && bullet.SightPrefab != null) sight = Instantiate(bullet.SightPrefab, transform);
-            if (sight != null) sight.Show(origin, axis, bullet.AutoAimRange, locked ? point : null);
+            if (sight != null) sight.Show(origin, axis, bullet.AutoAimRange, locked ? point : null, omni, target);
         }
         else if (!assist) HideSight();
         else if (sight != null && sight.gameObject.activeSelf)
             sight.FadeOut(origin, axis, bullet.AutoAimRange);
 
         rifleLocked = !mouse && target != null;
+        // 뒤의 표적도 조준하므로 부채꼴에만 쓰는 보정각을 남기지 않는다.
+        // 표적이 없을 때는 기본 라이플과 같은 수동 조준축으로 발사한다.
+        if (omni)
+        {
+            rifleCorrection = 0f;
+            if (target == null) direction = axis;
+            return firing || (!mouse && rifleElevation != 0f);
+        }
         if (rifleLocked)
         {
             // 스치며 잡은 표적 쪽으로 총신을 당긴다. 탄을 내보내는 프레임에는 반드시 조준점과 일치시킨다.
@@ -188,12 +200,35 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         rifleLocked = incendiaryFiring = false;
     }
 
+    // 총열만 조준축을 따라 왕복한다. 총구를 같이 옮기고 다음 발의 원점과 조준각에는 변위를 남기지 않는다.
+    private void ReleaseGunKick()
+    {
+        if (gunKicked && gun != null) gun.localPosition = gunPositionBeforeKick;
+        gunKicked = false;
+    }
+
+    private void ApplyMachineGunKick()
+    {
+        if (!ability.IsMachineGunAttacking) return;
+        float age = Time.time - lastScatterShot;
+        // 기본 라이플처럼 발사 직후에는 수평 이동을 멈춘다. 대시·점프·중력·외력은 그대로 둔다.
+        if (age < MachineGunWeaponSO.BraceTime && !owner.AbilityManager.DashAbility.IsActive)
+            owner.Velocity.x = 0f;
+        float back = MachineGunWeaponSO.KickBack(age);
+        if (back <= 0f) return;
+        gunPositionBeforeKick = gun.localPosition;
+        gunKicked = true;
+        gun.localPosition -= gun.parent.InverseTransformVector(displayedDirection * back);
+        muzzle.position = gun.TransformPoint(tip);
+    }
+
     private void LateUpdate()
     {
+        ReleaseGunKick();
         var equipped = ability != null ? ability.EquippedStarShot : null;
-        // 작열탄도 같은 슬롯의 기본 라이플에 설정한 조준경·사거리·각도·속도를 사용한다.
+        // 작열탄과 기관총은 같은 슬롯의 기본 라이플에 설정한 조준경·사거리·키보드 각도와 속도를 사용한다.
         // 탄도와 가림 검사는 현재 발사하는 탄의 실제 크기로 계산한다.
-        var aimWeapon = equipped is IncendiaryRifleWeaponSO
+        var aimWeapon = equipped is IncendiaryRifleWeaponSO or MachineGunWeaponSO
             ? ability.GetWeaponSet(ability.CurrentSetIndex)?.normal as RangedWeaponSO : equipped;
         var bullet = aimWeapon != null ? aimWeapon.projectilePrefab as RifleBullet : null;
         bool blocked = bullet != null && (!owner.isActiveAndEnabled || !owner.CanReceiveInput);
@@ -260,7 +295,12 @@ public sealed class PlayerStarShotAim : MonoBehaviour
             Restore();
             return;
         }
-        if (!ability.IsStarShotActive || ability.AttackPhase != AbilityState.Execute) { pending.Clear(); return; }
+        if (!ability.IsStarShotActive || ability.AttackPhase != AbilityState.Execute)
+        {
+            pending.Clear();
+            ApplyMachineGunKick();
+            return;
+        }
         foreach (var shot in pending)
         {
             Vector2 shotDirection = hasFireAim ? fireAim : shot.direction;
@@ -270,15 +310,17 @@ public sealed class PlayerStarShotAim : MonoBehaviour
             var machineGun = shot.weapon as MachineGunWeaponSO;
             Vector2 fire = shotDirection;
             Quaternion rotation = muzzle.rotation;
+            float power = hasFireAim ? shot.weapon.recoilPower * Mathf.Abs(shotDirection.x) : shot.weapon.recoilPower;
             if (machineGun != null)
             {
                 // 총신(위에서 Apply)은 조준 방향 그대로, 탄만 흩뜨린다. 탄은 날아가는 방향으로 눕혀 길쭉한 탄두가 진행 방향을 향하게 한다.
-                if (Time.time - lastScatterShot > machineGun.spreadResetGap) scatterStreakStart = Time.time;
+                bool opening = Time.time - lastScatterShot > machineGun.spreadResetGap;
+                if (opening) scatterStreakStart = Time.time;
+                power = owner.IgnoreExternalForces ? 0f : machineGun.ShotRecoil(shotDirection.x, opening, owner.externalForce.x);
                 lastScatterShot = Time.time;
                 fire = machineGun.Scatter(shotDirection, Time.time - scatterStreakStart);
                 rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(fire.y, fire.x) * Mathf.Rad2Deg);
             }
-            float power = hasFireAim ? shot.weapon.recoilPower * Mathf.Abs(shotDirection.x) : shot.weapon.recoilPower;
             int facing = hasFireAim && shotDirection.x != 0f ? (shotDirection.x > 0f ? 1 : -1) : owner.Facing;
             if (shot.weapon is IncendiaryRifleWeaponSO)
             {
@@ -316,6 +358,7 @@ public sealed class PlayerStarShotAim : MonoBehaviour
             }
         }
         pending.Clear();
+        ApplyMachineGunKick();
     }
     // 핸드캐논 자동 조준 방향. 쏘기 전 준비 단계에는 자동 조준 표적(시야 검사 없음 — 부채꼴 피해가 지형을 무시한다) 쪽,
     // 쏜 뒤(실행·회수)에는 자동 조준으로 쏜 방향(AlignHandCannon hold). 자동 조준이 꺼져 있거나 표적이 없거나 마우스로 쏜 경우는 false(아래 분기가 예전처럼 맡는다).
@@ -355,11 +398,14 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         }
     }
 
+    // 짧은 실행 단계가 끝나도 회수 초반까지 총구와 동일한 0.05초 동안 밀림을 전달한다.
+    private bool InIncendiaryRecoil => ability.IsStarShotActive && ability.EquippedStarShot is IncendiaryRifleWeaponSO
+        && ability.AttackPhase is AbilityState.Execute or AbilityState.Recover;
+
     private void FixedUpdate()
     {
         if (recoilTail == 0f) return;
-        if (owner == null || !owner.CanReceiveInput || !ability.IsStarShotActive
-            || ability.EquippedStarShot is not IncendiaryRifleWeaponSO || ability.AttackPhase != AbilityState.Execute)
+        if (owner == null || !owner.CanReceiveInput || !InIncendiaryRecoil)
         {
             recoilTail = 0f;
             return;
@@ -382,6 +428,7 @@ public sealed class PlayerStarShotAim : MonoBehaviour
 
     public void Restore()
     {
+        ReleaseGunKick();
         recoilTail = 0f;
         pending.Clear();
         autoAimApplied = false;

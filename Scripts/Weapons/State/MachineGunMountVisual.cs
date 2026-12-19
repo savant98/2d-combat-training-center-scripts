@@ -1,19 +1,7 @@
 using UnityEngine;
 
-// Rifle Gear 3단계 '머신건 장착'의 장착 표시(2026-11-18, 1차 시안).
-// 사용자 결정 "일정 시간 기본 공격이 머신건으로"에 맞춰, 장착된 동안 총에 회전 총열 묶음을 붙이고 남은 시간을 막대로 보여 준다. 판정은 없다.
-// - 꺼내는 곳: MachineGunMountWeaponSO가 장착하는 순간 풀에서 꺼내 Begin을 부른다. Player.prefab은 건드리지 않고 Player를 따라다닌다(부모로 붙이지 않음).
-// - 회전 총열: 총 모형(WeaponModel/StarModel)의 축을 따라 붙는다. 총열 4개가 총 축 둘레를 돌며 위아래로 오가고, 앞쪽에 온 관은 총 앞(정렬 순서 높음)에,
-//   뒤쪽에 온 관은 총 뒤에 그려진다. 연사하는 동안(IsStarShotActive) 빨리, 쉬는 동안 천천히 돈다.
-// - 남은 시간 막대: Player/SkillBattery 재질의 가로 배터리. 남은 시간 비율만큼 차 있고 끝 무렵에는 깜빡인다.
-// - 보이는 조건: 장착한 자리(PrimaryOverrideSetIndex)를 지금 들고 있을 때만 보인다(자리를 바꾸면 숨고, 돌아오면 다시 보인다).
-//   장착이 끝나면(PrimaryOverrideChanged — 시간 종료·무장 교체·게이지 초기화) 줄어들며 사라지고 풀로 돌아간다.
-// - 자리: Player는 FixedMotionBody가 렌더 때 보간 위치로 옮겨 그리므로, 같은 보간 자세(FixedMotionBody.GetPresentationPose)를 따라간다.
-//   PlayerStarShotAim(실행 순서 120)이 총을 조준 방향으로 돌린 뒤에 자리를 잡도록 실행 순서를 늦춘다.
-// - 장착 오라(2026-11-18 2차, 사용자 지시 "player주위에 머신건 장착시의 추가 오오라 효과를 넣어줘"): Player 둘레의 청록 빛(Aura/Glow, 몸 뒤),
-//   발밑에서 위로 오르는 빛줄기(Aura/Rising, 월드 좌표 입자), 연사하는 동안 일정 간격으로 퍼지는 고리(Aura/Pulse).
-//   연사하면 세기(heat)가 올라 빛이 커지고 밝아지며 빛줄기가 늘어난다. 장착한 자리를 든 동안만 보이고(총 모형이 잠시 숨어도 오라는 남는다),
-//   남은 시간 막대와 함께 끝 무렵에 깜빡인다. 장착이 끝나면 오라도 사라지고, 날던 빛줄기가 다 사라진 뒤 풀로 돌아간다.
+// 준비 중인 총열과 장착 후 남은 시간을 같은 풀 개체가 표시한다. 판정과 탄창에는 관여하지 않는다.
+// 조준과 반동이 적용된 뒤 FixedMotionBody의 보간 위치를 따라간다.
 [DefaultExecutionOrder(130)]
 public class MachineGunMountVisual : WorldEntityBase
 {
@@ -96,6 +84,15 @@ public class MachineGunMountVisual : WorldEntityBase
     [Tooltip("장착한 머신건을 들고 있는 동안 낮게 반복할 배터리 소리")]
     [SerializeField] private SoundOptions batterySound = new();
 
+    private MachineGunAssembly assembly;
+    private SoundOptions pendingBoot;
+    private const float LensSeat = .507f;
+    private MachineGunMountWeaponSO preparing;
+    private float startedAt, sightRange;
+    private float KitTime => preparing != null
+        ? Mathf.Min(MachineGunAssembly.Latch, .01f + Time.time - startedAt)
+        : MachineGunAssembly.Latch + age;
+
     private PlayerController player;
     private PlayerWeaponAbility ability;
     private PlayerHealth health;
@@ -119,7 +116,7 @@ public class MachineGunMountVisual : WorldEntityBase
     public float AuraSize => auraSize;              // 이번 프레임 빛의 지름(칸)
     public float Heat => heat;                      // 연사 세기 0~1
     public float AuraRisingRate => risingRate;      // 빛줄기 초당 개수
-    public int AuraParticleCount => (auraRising != null ? auraRising.particleCount : 0) + (auraPulse != null ? auraPulse.particleCount : 0);
+    public int AuraParticleCount => assembly != null ? assembly.RisingCount : (auraRising != null ? auraRising.particleCount : 0) + (auraPulse != null ? auraPulse.particleCount : 0);
 
     protected override void Awake()
     {
@@ -153,6 +150,9 @@ public class MachineGunMountVisual : WorldEntityBase
         Unsubscribe();
         StopBatterySound();
         batteryRetryAt = 0f;
+        pendingBoot = null;
+        preparing = null;
+        assembly?.Hide();
         player = null; ability = null; health = null; weapon = null; gun = null;
         setIndex = -1;
         running = ending = false;
@@ -165,7 +165,7 @@ public class MachineGunMountVisual : WorldEntityBase
         ApplyAura();
     }
 
-    public void Begin(PlayerController owner, PlayerWeaponAbility source, WeaponBaseSO overrideWeapon, int overrideSet)
+    private void Attach(PlayerController owner, PlayerWeaponAbility source, WeaponBaseSO overrideWeapon, int overrideSet)
     {
         this.owner = owner;
         player = owner;
@@ -174,15 +174,48 @@ public class MachineGunMountVisual : WorldEntityBase
         setIndex = overrideSet;
         health = owner != null ? owner.Health : null;
         gun = owner != null && owner.model != null ? owner.model.transform.Find(GunPath) : null;
+        side = owner != null && owner.Facing < 0 ? -1f : 1f;
+        var rifle = source?.GetWeaponSet(overrideSet)?.normal as RangedWeaponSO;
+        sightRange = rifle != null && rifle.projectilePrefab is RifleBullet bullet ? bullet.AutoAimRange : 0f;
+        // GearVisual에서 참조하는 공용 도형 셰이더가 없는 환경에서는 프리팹의 기존 총열과 오라를 유지한다.
+        if (assembly == null && mount != null)
+        {
+            var shader = Shader.Find("Player/SwordGearCharge");
+            if (shader != null && shader.isSupported)
+            {
+                assembly = new MachineGunAssembly(transform, mount, shader);
+                var aura = transform.Find("Aura");
+                if (aura != null) aura.gameObject.SetActive(false);
+            }
+        }
+    }
+
+    public void Prepare(PlayerController owner, PlayerWeaponAbility source, MachineGunMountWeaponSO skill, int target)
+    {
+        Attach(owner, source, skill.machineGun, target);
+        preparing = skill;
+        startedAt = Time.time;
+    }
+
+    public bool IsPreparingFor(PlayerController owner, MachineGunMountWeaponSO skill, int target)
+        => preparing == skill && player == owner && setIndex == target && !isReturning && gameObject.activeInHierarchy;
+
+    public void Begin(PlayerController owner, PlayerWeaponAbility source, WeaponBaseSO overrideWeapon, int overrideSet, SoundOptions boot = null)
+    {
+        if (preparing == null) Attach(owner, source, overrideWeapon, overrideSet);
+        preparing = null;
         running = true;
+        pendingBoot = boot;
         ending = false;
-        appear = 0f;
+        startedAt = Time.time;
+        appear = assembly != null && source.CurrentSetIndex == setIndex ? 1f : 0f;
         flash = 1f;
         age = 0f;
         spinRate = idleSpin;
-        auraAppear = heat = pulseTimer = auraAlpha = auraSize = risingRate = 0f;
-        StartAura();
-        side = owner != null && owner.Facing < 0 ? -1f : 1f;
+        // 준비 단계 마지막 프레임의 빛을 이어서 실행 때 오라가 잠깐 꺼지지 않게 한다.
+        auraAppear = appear;
+        heat = pulseTimer = auraAlpha = auraSize = risingRate = 0f;
+        if (assembly == null) StartAura();
         Unsubscribe();
         if (ability != null)
         {
@@ -222,10 +255,26 @@ public class MachineGunMountVisual : WorldEntityBase
 
     private void LateUpdate()
     {
-        if (!running || isReturning) return;
+        if (isReturning || (!running && preparing == null)) return;
         if (player == null || !player.gameObject.activeInHierarchy || ability == null)
         {
             ForceReturnToPool();
+            return;
+        }
+        if (preparing != null)
+        {
+            if (ability.SelectedWeaponView != preparing || ability.AttackPhase != AbilityState.Windup
+                || ability.CurrentSetIndex != setIndex || (health != null && health.IsDead))
+            {
+                ForceReturnToPool();
+                return;
+            }
+            if (assembly != null)
+            {
+                appear = gun != null && gun.gameObject.activeInHierarchy ? 1f : 0f;
+                Place();
+                assembly.Aura(KitTime, 0f, appear);
+            }
             return;
         }
         if (!ending && !IsOverrideActive()) ending = true;
@@ -233,7 +282,8 @@ public class MachineGunMountVisual : WorldEntityBase
         float dt = Time.deltaTime;
         bool dead = health != null && health.IsDead;
         bool holding = !ending && !dead && ability.CurrentSetIndex == setIndex;   // 장착한 자리를 들고 있다(오라)
-        UpdateBatterySound(holding);
+        // 선택한 장착음이 끝난 뒤에는 별도의 배터리 반복음을 틀지 않는다.
+        if (assembly == null) UpdateBatterySound(holding);
         bool shown = holding && gun != null && gun.gameObject.activeInHierarchy;  // 총 모형도 보인다(총열·막대)
         appear = Mathf.MoveTowards(appear, shown ? 1f : 0f, dt / appearTime);
         auraAppear = Mathf.MoveTowards(auraAppear, holding ? 1f : 0f, dt / appearTime);
@@ -243,12 +293,27 @@ public class MachineGunMountVisual : WorldEntityBase
             return;
         }
 
-        age += dt;
+        age = Time.time - startedAt;
+        if (!shown) pendingBoot = null;
+        if (pendingBoot != null && KitTime >= LensSeat)
+        {
+            SoundManager.Instance?.PlaySound(pendingBoot, player.transform.position);
+            pendingBoot = null;
+        }
         flash = Mathf.MoveTowards(flash, 0f, dt / flashTime);
         bool firing = shown && ability.IsStarShotActive;
         bool auraFiring = holding && ability.IsStarShotActive;
-        heat = Mathf.MoveTowards(heat, auraFiring ? 1f : 0f, dt / heatTime);
-        spinRate = Mathf.Lerp(spinRate, firing ? fireSpin : idleSpin, 1f - Mathf.Exp(-spinResponse * dt));
+        if (assembly != null)
+        {
+            // 시안에서 0.01초마다 가열 19%, 냉각 9%씩 따라가는 값을 프레임 시간으로 환산한다.
+            heat = Mathf.Lerp(heat, auraFiring ? 1f : 0f, 1f - Mathf.Pow(auraFiring ? .81f : .91f, dt / .01f));
+            spinRate = Mathf.Lerp(idleSpin, fireSpin, heat);
+        }
+        else
+        {
+            heat = Mathf.MoveTowards(heat, auraFiring ? 1f : 0f, dt / heatTime);
+            spinRate = Mathf.Lerp(spinRate, firing ? fireSpin : idleSpin, 1f - Mathf.Exp(-spinResponse * dt));
+        }
         spinPhase = Mathf.Repeat(spinPhase + spinRate * dt, 1f);
         side = Mathf.MoveTowards(side, player.Facing < 0 ? -1f : 1f, dt * 2f / sideSwitchTime);
         Place();
@@ -258,7 +323,14 @@ public class MachineGunMountVisual : WorldEntityBase
         if (!ending && fraction > 0f && fraction <= warnFraction)
             blink = 0.55f + 0.45f * (0.5f + 0.5f * Mathf.Cos(age * warnBlinkRate * Mathf.PI * 2f));
         ApplyTimer(fraction, appear * blink);
-        UpdateAura(dt, auraFiring, blink);
+        if (assembly == null) UpdateAura(dt, auraFiring, blink);
+        else
+        {
+            auraSize = 4.48f;
+            auraAlpha = (.2f + .16f * heat) * auraAppear;
+            risingRate = 24f * 1.6f * auraAppear;
+            assembly.Aura(KitTime, heat, auraAppear);
+        }
     }
 
     private void UpdateBatterySound(bool holding)
@@ -347,11 +419,11 @@ public class MachineGunMountVisual : WorldEntityBase
 
         float facing = player.Facing < 0 ? -1f : 1f;
         if (timer != null)
-            timer.SetPositionAndRotation(bodyPosition + new Vector3(timerOffset.x * side, timerOffset.y, 0f), Quaternion.identity);
+            timer.SetPositionAndRotation(bodyPosition + new Vector3(timerOffset.x * side, timerOffset.y + (assembly != null ? .39f : 0f), 0f), Quaternion.identity);
 
         if (mount == null) return;
         float eased = 1f - (1f - appear) * (1f - appear);
-        float size = eased * (1f + popScale * flash);
+        float size = assembly != null ? eased : eased * (1f + popScale * flash);
         if (gun == null)
         {
             mount.localScale = Vector3.zero;
@@ -366,12 +438,25 @@ public class MachineGunMountVisual : WorldEntityBase
         if (axis.sqrMagnitude < 0.000001f) axis = new Vector2(facing, 0f);
         axis.Normalize();
         up = up.sqrMagnitude < 0.000001f ? Vector2.up : up.normalized;
+        if (preparing != null && ability.GearVisual != null
+            && ability.GearVisual.RifleMountPose(out Vector2 offset, out Vector2 poseAxis))
+        {
+            gunPosition = bodyPosition + (Vector3)offset;
+            axis = poseAxis;
+            up = Vector2.Perpendicular(axis) * (axis.x < 0f ? -1f : 1f);
+        }
         float sign = axis.x < 0f ? -1f : 1f;
-        Vector2 anchor = (Vector2)gunPosition + axis * mountForward + up * mountUp;
+        Vector2 anchor = (Vector2)gunPosition + axis * (mountForward * size) + up * mountUp;
         float angle = Mathf.Atan2(axis.y * sign, axis.x * sign) * Mathf.Rad2Deg;
         mount.SetPositionAndRotation(anchor, Quaternion.Euler(0f, 0f, angle));
         mount.localScale = new Vector3(sign * size, size, 1f);
 
+        if (assembly != null)
+        {
+            assembly.Draw(KitTime, gunPosition - bodyPosition, axis, size, sightRange, barrels, spinPhase,
+                mountForward, barrelRadius, frontSortingOrder, backSortingOrder);
+            return;
+        }
         if (barrels == null) return;
         int count = barrels.Length;
         for (int i = 0; i < count; i++)
@@ -412,8 +497,12 @@ public class MachineGunMountVisual : WorldEntityBase
         base.ReturnToPool();
     }
 
+    private void OnDestroy() => assembly?.Dispose();
+
     private void OnDisable()
     {
+        assembly?.Hide();
+        preparing = null;
         Unsubscribe();
         StopBatterySound();
     }

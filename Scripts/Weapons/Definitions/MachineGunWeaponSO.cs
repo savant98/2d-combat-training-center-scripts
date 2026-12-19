@@ -9,12 +9,32 @@ using UnityEngine;
 //   (첫 몇 발은 모이고, 이어 쏘면 탄착군이 조금 넓어진다). 쏘는 사이가 spreadResetGap초보다 벌어지면 처음부터 다시 잰다.
 // - 총구 섬광: muzzleFlash(청록)를 PlayerStarShotAim이 총구 자세(StarMuzzlePoint)로 재생한다. Rifle StarShot의 분홍 섬광(Player.prefab의 StarGunMuzzle 키)은 내지 않는다.
 // 판정·피해·탄 Prefab은 RangedWeaponSO 필드 그대로다(MachineGun.asset은 RangedWeaponSO에서 이 클래스로 스크립트만 바꿔 GUID·값을 유지한다).
-// - 연사 반복음(2026-11-21 4차, 사용자 지정 Freesound 212602 'Machine Gun 001 - loop'): fireLoop에 소리가 있으면 연사 사이클이 시작될 때
-//   MachineGunFireLoop.Begin을 불러 연사하는 동안 끊김 없이 반복하고, 연사를 멈추면 지금 발의 끝까지 들려 준 뒤 끝낸다.
-//   반복음을 쓰면 탄마다 내는 shotSounds는 비워 둔다(PlayerStarShotAim이 shotSounds가 있으면 탄마다 따로 낸다 — 겹쳐 두 번 나지 않게).
+// - 중기관총 반복음은 사격 중 하나만 유지한다. 키를 놓은 시점부터 fireLoopFadeOut초 동안 사라진다.
 [CreateAssetMenu(menuName = "Weapon/Machine Gun")]
 public class MachineGunWeaponSO : RangedWeaponSO
 {
+    // 실제 탄이 나간 시각이 기준이다. 첫 발은 몸으로 받고 이후에는 짧게 버티며 총열을 되돌린다.
+    public const float SustainedKick = 1.2f;
+    public const float KickTravel = .21f;
+    public const float KickRise = .012f;
+    public const float BraceTime = .027f;
+    public const float KickReturn = .058f;
+
+    // 같은 방향으로 남은 밀림만큼 여유를 줄인다. 피격이나 발판이 준 외력은 덮어쓰지 않는다.
+    public float ShotRecoil(float horizontal, bool opening, float externalX)
+    {
+        float remaining = Mathf.Max(0f, -Mathf.Sign(horizontal) * externalX);
+        float impulse = opening ? recoilPower : Mathf.Min(SustainedKick, recoilPower);
+        return Mathf.Min(impulse * Mathf.Abs(horizontal), Mathf.Max(0f, recoilPower - remaining));
+    }
+
+    public static float KickBack(float age)
+    {
+        if (age <= 0f || age >= KickReturn) return 0f;
+        if (age < KickRise) return Mathf.SmoothStep(0f, KickTravel, age / KickRise);
+        return Mathf.SmoothStep(KickTravel, 0f, Mathf.InverseLerp(BraceTime, KickReturn, age));
+    }
+
     [Header("Spread")]
     [Tooltip("연사를 시작할 때 탄 각도의 표준편차(도)")]
     [Min(0f)] public float spreadSigmaStart = 0.8f;
@@ -36,9 +56,9 @@ public class MachineGunWeaponSO : RangedWeaponSO
     [Header("Fire Loop")]
     [Tooltip("연사하는 동안 끊김 없이 반복할 발사음(SoundManager.PlayLoop). 비우면 탄마다 shotSounds만 낸다")]
     public SoundOptions fireLoop = new();
-    [Tooltip("반복음 한 바퀴에 든 발 수. 연사를 멈추면 지금 발이 끝나는 곳(다음 발 직전)까지 들려 준 뒤 끝낸다")]
+    [Tooltip("반복음 한 바퀴에 녹음된 발 수. 음원 규격 검사용")]
     [Min(1)] public int fireLoopShots = 3;
-    [Tooltip("연사를 멈춘 뒤 다음 발 직전까지 줄여 끝내는 시간(초). 다음 발까지 남은 시간이 이보다 짧으면 남은 시간 안에 줄인다")]
+    [Tooltip("연사를 멈춘 순간부터 소리가 사라지기까지 걸리는 시간(초)")]
     [Min(0.005f)] public float fireLoopFadeOut = 0.03f;
 
     // 연사 사이클(실행 단계)마다 불린다. 반복음은 첫 사이클에서 시작하고 이어지는 사이클에서는 그대로 이어 간다.

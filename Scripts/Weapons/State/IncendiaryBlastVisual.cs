@@ -7,7 +7,8 @@ using UnityEngine;
 public sealed class IncendiaryBlastVisual : MonoBehaviour
 {
     public const int PatternCount = 7;
-    public const int CinderCount = 88;
+    public const int CinderCount = 104;
+    public const int DustCount = 13;
     public const float BurnTimeScale = .75f;
     public const float SheetSpan = 3.02f;
 
@@ -19,6 +20,7 @@ public sealed class IncendiaryBlastVisual : MonoBehaviour
     public const int RimOrder = FirstOrder + 64;
 
     private static readonly int Playback = Shader.PropertyToID("_Playback");
+    private static readonly int RimIndex = Shader.PropertyToID("_RimIndex");
     private static readonly int Rim = Shader.PropertyToID("_Rim");
     private static Sequence impacts, burns, overlapping;
 
@@ -36,7 +38,7 @@ public sealed class IncendiaryBlastVisual : MonoBehaviour
     }
 
     private MeshRenderer view;
-    private MeshFilter geometry;
+    private MeshFilter geometry, rimGeometry;
     private MaterialPropertyBlock block, rimBlock;
     private double started;
 
@@ -55,14 +57,14 @@ public sealed class IncendiaryBlastVisual : MonoBehaviour
     // 시안과 같이 120Hz로 계산한 팽창 반경 사이를 보간한다. 후속 화염 위에 그려야 하므로 시트와 분리한다.
     public static Vector4 RimAt(float age, float radius, bool small)
     {
-        if (age <= .025f || age >= .30f) return Vector4.zero;
+        if (age <= .021f || age >= .30f) return Vector4.zero;
         float at = Mathf.Min(age * 120f, 18f);
         float index = Mathf.Floor(at);
         float Front(float frame) => 1f - .98f * Mathf.Pow(Mathf.Max(0f, 1f - frame / 18f), 2.2f);
         float front = Mathf.Lerp(Front(index), Front(index + 1), at - index);
-        float alpha = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.025f, .105f, age))
-                    * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.30f, .157f, age));
-        return new Vector4(radius * front, alpha, (small ? .034f : .046f) * alpha, small ? 1f : 0f);
+        float alpha = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.021f, .081f, age))
+                    * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.30f, .128f, age));
+        return new Vector4(radius * front, alpha * (small ? .76f : 1f), age, small ? 1f : 0f);
     }
 
     private void OnEnable()
@@ -71,14 +73,16 @@ public sealed class IncendiaryBlastVisual : MonoBehaviour
         {
             view = GetComponent<MeshRenderer>();
             geometry = GetComponent<MeshFilter>();
+            rimGeometry = rim.GetComponent<MeshFilter>();
             block = new MaterialPropertyBlock();
             rimBlock = new MaterialPropertyBlock();
         }
         started = Time.timeAsDouble;
         Pattern = (detonation ? burns.Next(started, .17f) : impacts.Next(started, .46f)) % PatternCount;
-        geometry.sharedMesh = patterns[Pattern];
+        geometry.sharedMesh = rimGeometry.sharedMesh = patterns[Pattern];
         // 관통으로 일곱 패턴이 한 바퀴 돌더라도 새 폭발은 이전 연기 위에 놓는다.
         view.sortingOrder = FirstOrder + overlapping.Next(started, 1.45f) % (RimOrder - FirstOrder);
+        rimBlock.SetFloat(RimIndex, Pattern);
         SetTime(0f);
     }
 

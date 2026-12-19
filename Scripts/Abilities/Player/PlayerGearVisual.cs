@@ -134,6 +134,29 @@ public sealed class PlayerGearVisual : MonoBehaviour
     [Header("Sword Charge")]
     [SerializeField] private Shader swordChargeShader;
     private SwordGearChargeVisual sword;
+    private RifleGearVisual rifle;
+    public bool IsRifleStanceVisible => rifle != null && rifle.Charging;
+    public bool IsRiflePosing => rifle != null && rifle.Posing;
+
+    private RifleGearVisual Rifle(IncendiaryMountWeaponSO mount)
+    {
+        if (rifle == null && owner != null && owner.model != null && swordChargeShader != null
+            && mount != null && mount.gearParts != null)
+        {
+            rifle = gameObject.AddComponent<RifleGearVisual>();
+            rifle.Bind(owner, weaponAbility, swordChargeShader, mount.gearParts);
+        }
+        return rifle;
+    }
+
+    internal void BeginRifleReload(IncendiaryMountWeaponSO mount) => Rifle(mount)?.Reload(mount);
+    internal void SeatRifleMagazine(IncendiaryMountWeaponSO mount) => rifle?.SeatMagazine(mount);
+
+    internal bool RifleMountPose(out Vector2 offset, out Vector2 axis)
+    {
+        offset = axis = default;
+        return rifle != null && rifle.GetMountPose(out offset, out axis);
+    }
     public bool IsSwordStanceVisible => sword != null && sword.Active && !sword.Linking;
     public bool IsSwordLinkVisible => sword != null && sword.Linking;
 
@@ -214,7 +237,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
     /// <summary>플레이어 주위 원형 톱니 링은 사용자 지시로 제거되어 항상 false.</summary>
     public bool IsBodyGearRingVisible => ring != null && ring.enabled && ring.gameObject.activeInHierarchy;
     public bool IsHammerStanceVisible => hammerChargeRoot != null && hammerChargeRoot.activeInHierarchy;
-    public bool IsBodyPoseActive => bodyPoseApplied || IsSwordStanceVisible;
+    public bool IsBodyPoseActive => bodyPoseApplied || IsSwordStanceVisible || IsRiflePosing;
     public Vector3 AppliedCircleScale => circleTransform != null ? circleTransform.localScale : circleBaseScale;
     public int ActiveGhostCount { get; private set; }
     public bool IsGroundAirflowPlaying => groundAirflow != null && groundAirflow.isEmitting;
@@ -274,6 +297,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
         if (freshStart)
         {
             sword?.Hide();
+            rifle?.Cancel();
             if (weaponAbility != null && weaponAbility.ActiveArmamentId == "Sword")
             {
                 sword ??= SwordGearChargeVisual.Create(transform, owner, data, swordChargeShader);
@@ -292,6 +316,12 @@ public sealed class PlayerGearVisual : MonoBehaviour
             currentHammerAngle = HammerIdleAngle;
             currentHammerScale = HammerIdleScale;
             atChargeCap = isAtCap;
+        }
+
+        if (weaponAbility != null && weaponAbility.ActiveArmamentId == "Rifle")
+        {
+            var mount = weaponAbility.GetWeaponSet(weaponAbility.CurrentSetIndex)?.gearStage2 as IncendiaryMountWeaponSO;
+            Rifle(mount)?.Charge(clampedStage, isAtCap);
         }
 
         if (freshStart || stageJustReached || stage != clampedStage)
@@ -324,7 +354,9 @@ public sealed class PlayerGearVisual : MonoBehaviour
     // 발동 확정 이벤트가 있는 실제 차징에만 연결한다. 저장 동작도 종료 사유가 Fired이므로 구분한다.
     private void OnGearSkillStarted(WeaponBaseSO weapon, int firedStage, bool stored)
     {
-        if (!IsSwordStanceVisible || phase != Phase.Charging || stored || firedStage != stage) return;
+        if (phase != Phase.Charging || stored || firedStage != stage) return;
+        if (IsRifleStanceVisible) rifle.Release(weapon);
+        if (!IsSwordStanceVisible) return;
         if (weapon is SwordDashWeaponSO or SwordWaveWeaponSO or SwordFinisherWeaponSO
             || weapon is SwordPursuitWeaponSO { charged: true })
             sword.StartLink(weapon);
@@ -350,6 +382,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     public void End(EndReason reason)
     {
+        if (IsRifleStanceVisible) rifle.Cancel();
         if (reason != EndReason.Disengaged && !(reason == EndReason.Fired && IsSwordLinkVisible))
             sword?.Hide();
         if (!IsSwordStanceVisible) StopCameraShake();
@@ -375,7 +408,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void OnDisable()
     {
-        if (IsSwordStanceVisible || IsSwordLinkVisible)
+        if (IsSwordStanceVisible || IsSwordLinkVisible || IsRifleStanceVisible)
         {
             Hide();
             return;
@@ -412,12 +445,17 @@ public sealed class PlayerGearVisual : MonoBehaviour
         ApplyStageColor();
 
         GearStagePresentation presentation = GetPresentation(stage);
-        if (IsSwordStanceVisible)
+        if (IsRifleStanceVisible || IsSwordStanceVisible)
         {
             // 체결음과 차징 루프는 같은 원본을 쓰고 공용 파티클·진동의 중복 재생은 막는다.
             if (presentation?.lockFeedback != null && SoundManager.Instance != null)
                 SoundManager.Instance.PlaySound(presentation.lockFeedback.sound, transform.position);
             StartStageLoopSound(stage, isAtCap);
+            if (IsRifleStanceVisible)
+            {
+                if (motes != null) motes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                return;
+            }
             var feedback = feedbackPlayer != null ? feedbackPlayer : FeedbackPlayer.Instance;
             if (feedback != null) activeHeldShake = feedback.BeginHeldShake(1f, transform.position);
             if (activeHeldShake != null)
@@ -498,6 +536,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
         phaseAge += dt;
         recoil = Mathf.MoveTowards(recoil, 0f, dt / recoilTime);
 
+        if (IsRifleStanceVisible) return;
         if (IsSwordStanceVisible)
         {
             bool ending = phase == Phase.Ending;

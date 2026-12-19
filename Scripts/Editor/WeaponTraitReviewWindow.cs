@@ -122,8 +122,9 @@ internal sealed class WeaponTraitReviewWindow : EditorWindow
         }
         else if (!incendiary && gear is MachineGunMountWeaponSO machine)
         {
-            var weapon = machine.machineGun;
-            if (weapon != null) attack.BeginPrimaryOverride(weapon, 12f, rifleSet);
+            // 즉시 장착도 실제 실행 경로를 거쳐 총열·광학부·남은 시간 표시와 해제를 함께 확인한다.
+            var player = GameManager.Instance.Player;
+            if (machine.machineGun != null) player.StartCoroutine(machine.WeaponUseSequence(player));
             else Debug.Log("[WeaponTraitReview] 기관총 무기를 찾지 못했습니다(Gear 3을 직접 쓰세요).");
         }
     }
