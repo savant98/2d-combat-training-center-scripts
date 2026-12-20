@@ -1,7 +1,8 @@
 using UnityEngine;
 
-// 레일건(RailgunWeaponSO)이 쏜 빛줄기를 그리는 풀 개체(2026-11-18, Railgun 무장 1차 시안).
+// 플레이어 레일건과 방어 장치가 공유하는 풀 개체. 플레이어는 PlayLaser, 방어 장치는 기존 Play 경로를 사용한다.
 // 판정은 무기가 쏘는 순간 끝낸다. 이 개체는 보이는 것만 맡고, 쏜 자리(월드)에 남는다(Player가 움직여도 빛줄기가 따라가지 않는다).
+// 아래는 기존 Play 경로의 설정이다.
 // - 본체: 쏘는 순간 굵게 번쩍(_Flash)였다가 thinTime 동안 가늘어지고, fadeTime에 사라진다.
 // - 잔광: 본체보다 넓고 어두운 빛이 afterglowTime 동안 조금씩 넓어지며 옅어진다.
 // - 포구·벽 끝: 별빛·빛 점이 flareTime 동안 커지며 사라진다. 벽 끝 표시는 벽에 막혔을 때만 켠다.
@@ -68,6 +69,16 @@ public class RailgunTracer : WorldEntityBase
     private float length, age, lifetime;
     private bool blocked, playing;
     private int playFrame = -1;
+    private RailgunLaserVisual laser;
+    private bool useLaser;
+    private float shotHeat;
+    private RailShotFx shotFx;   // 실사풍 사격 덧그림(무기 에셋에 연출 재질이 있을 때만)
+
+    private void OnDestroy()
+    {
+        laser?.Dispose();
+        shotFx?.Dispose();
+    }
 
     // 읽기 전용 상태(검증·디버그용)
     internal override bool PreserveAfterBossDefeat => IsPlaying;
@@ -99,6 +110,9 @@ public class RailgunTracer : WorldEntityBase
 
     private void ResetState()
     {
+        laser?.Reset();
+        shotFx?.Reset();
+        useLaser = false;
         playing = false;
         age = 0f;
         playFrame = -1;
@@ -106,8 +120,7 @@ public class RailgunTracer : WorldEntityBase
         if (sparks != null) sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }
 
-    // 쏜 순간 한 번 부른다. origin = 총구(월드), length = 총구에서 끝까지(칸), blocked = 벽에 막혔는지.
-    public void Play(Vector2 origin, Vector2 direction, float length, bool blocked)
+    private float BeginShot(Vector2 origin, Vector2 direction, float length, bool blocked)
     {
         this.origin = origin;
         this.direction = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector2.right;
@@ -119,6 +132,34 @@ public class RailgunTracer : WorldEntityBase
         age = 0f;
         playing = true;
         playFrame = Time.frameCount;
+        return angle;
+    }
+
+    internal void PlayLaser(Vector2 origin, Vector2 direction, float length, bool blocked, Material material,
+        Vector2 wallNormal, float heat, float[] distances, int count)
+    {
+        BeginShot(origin, direction, length, blocked);
+        useLaser = true;
+        shotHeat = heat;
+        laser ??= new RailgunLaserVisual(gameObject, material);
+        if (blocked) laser.SetWall(wallNormal);
+        for (int i = 0; i < count; i++) laser.AddHit(distances[i]);
+        lifetime = RailgunLaserVisual.TrailDuration;
+        ApplyVisuals();
+    }
+
+    /// <summary>실사풍 사격 덧그림을 함께 재생한다(PlayLaser 바로 뒤에 부른다). 덧그림이 끝날 때까지 개체가 남는다.</summary>
+    internal void PlayShotFx(Material material, RailShotFx.Plan plan)
+    {
+        if (!useLaser || material == null || plan == null) return;
+        shotFx ??= new RailShotFx(transform, material);
+        shotFx.Begin(plan);
+        lifetime = Mathf.Max(lifetime, RailShotFx.Duration);
+    }
+
+    public void Play(Vector2 origin, Vector2 direction, float length, bool blocked)
+    {
+        float angle = BeginShot(origin, direction, length, blocked);
         lifetime = Mathf.Max(Mathf.Max(fadeTime, afterglowTime), Mathf.Max(flareTime, sparkLife.y)) + 0.05f;
         SetRenderers(true);
         if (impactFlare != null) impactFlare.enabled = blocked;
@@ -147,6 +188,12 @@ public class RailgunTracer : WorldEntityBase
 
     private void ApplyVisuals()
     {
+        if (useLaser)
+        {
+            laser.Draw(age, length, blocked, shotHeat);
+            if (shotFx != null && shotFx.Active) shotFx.Draw(age);
+            return;
+        }
         float drawLength = blocked ? length + blockedOverlap : length;
 
         // 본체: 굵게 번쩍 → 가늘어짐 → 사라짐

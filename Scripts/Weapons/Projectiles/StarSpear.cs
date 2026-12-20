@@ -78,6 +78,28 @@ public class StarSpear : ProjectileBase
     public ParticleSystem SmokeTrail => smoke;
     public ParticleSystem SparkTrail => sparks;
 
+    // 레일건 자동추적 발사 연출(RailSpearFx, 2026-12-20): 본 추적탄은 연출이 대신 그리고(이 Prefab의 몸체 · 비행 자국은 숨긴다),
+    // 충전 소형 추적탄은 덧그림만 더한다. 발사 · 폭발 순간을 연출에 알린다. 풀에서 다시 나올 때 원래대로 돌아간다.
+    // fire · hit = 연출이 그리는 탄의 발사 · 폭발 Feedback(파티클 없는 사본). 없으면 이 Prefab의 Feedback을 그대로 쓴다
+    // (폭발 Feedback은 창 드론과, 발사 Feedback의 파티클은 창 드론 설정 도구와 같이 쓰므로 원본은 고치지 않는다).
+    private RailSpearFx fx;
+    private int fxShot;
+    private bool fxDrawn;
+    private FeedbackDataSO fxFireFeedback, fxHitFeedback;
+    internal int FxShot => fxShot;
+    public float VisualAngle { get; private set; }   // 창끝 방향(도)
+    internal void UseFx(RailSpearFx fx, int shot, bool drawn, FeedbackDataSO fire = null, FeedbackDataSO hit = null)
+    {
+        this.fx = fx;
+        fxShot = shot;
+        fxDrawn = drawn;
+        fxFireFeedback = fire;
+        fxHitFeedback = hit;
+        if (!drawn) return;
+        if (body != null) body.gameObject.SetActive(false);
+        if (trail != null) trail.gameObject.SetActive(false);
+    }
+
     private Vector2 flightDirection = Vector2.right;
     private float flightAge, heldAge, retargetTimer;
     private float turnRateDegrees = 452.3f, maxFlightTime = 0.24f, explosionRadius = 3.75f, searchRadius = 16f;
@@ -116,6 +138,11 @@ public class StarSpear : ProjectileBase
         SetTargetCollider(null);
         damagedTargets.Clear();
         if (col != null) col.enabled = false;
+        fx = null;
+        fxShot = 0;
+        fxDrawn = false;
+        fxFireFeedback = fxHitFeedback = null;
+        if (body != null && !body.gameObject.activeSelf) body.gameObject.SetActive(true);
         if (body != null) body.localScale = Vector3.zero;
         if (streak != null) streak.Clear();
         if (smoke != null) smoke.Clear();
@@ -173,8 +200,10 @@ public class StarSpear : ProjectileBase
         float angle = DirectionAngle();
         SetVisualAngle(angle);
         BeginPath(transform.position);
-        if (fireFeedbackData != null && FeedbackPlayer.Instance != null)
-            FeedbackPlayer.Instance.PlayExact(fireFeedbackData, transform.position, Quaternion.Euler(0f, 0f, angle));
+        FeedbackDataSO fireFeedback = fxFireFeedback != null ? fxFireFeedback : fireFeedbackData;
+        if (fireFeedback != null && FeedbackPlayer.Instance != null)
+            FeedbackPlayer.Instance.PlayExact(fireFeedback, transform.position, Quaternion.Euler(0f, 0f, angle));
+        if (fx != null) fx.Launched(fxShot, transform.position, flightDirection);
     }
 
     // from에서 radius 안의 적 가운데 판정 상자 중심이 가장 가까운 것(무적·생성 잠금 제외). 모터의 공격 범위 질의를 쓴다.
@@ -286,8 +315,10 @@ public class StarSpear : ProjectileBase
             damagedTargets.Add(direct);
             DamageTarget(direct, center);
         }
+        bool swept = false;
         if (motor != null && explosionRadius > 0f && damageInfo.damage > 0f)
         {
+            swept = true;
             RaycastMotor2D.InvalidateAttackQuerySync();
             motor.OverlapAttackCircle(center, explosionRadius, enemyFilter, queryHits);
             foreach (var hit in queryHits)
@@ -298,8 +329,10 @@ public class StarSpear : ProjectileBase
                 DamageTarget(health, hit.ClosestPoint(center));
             }
         }
-        if (hitFeedbackData != null && FeedbackPlayer.Instance != null)
-            FeedbackPlayer.Instance.Play(hitFeedbackData, center);
+        FeedbackDataSO hitFeedback = fxHitFeedback != null ? fxHitFeedback : hitFeedbackData;
+        if (hitFeedback != null && FeedbackPlayer.Instance != null)
+            FeedbackPlayer.Instance.Play(hitFeedback, center);
+        if (fx != null) fx.Detonated(fxShot, center, cause == DetonationCause.Wall, swept ? queryHits : null);
         // 폭발 지점까지 넣은 점은 그대로 보이고, 떼어진 궤적이 더 이어지지 않게 한다
         if (trail != null) trail.emitting = false;
         if (streak != null) streak.emitting = false;
@@ -325,6 +358,7 @@ public class StarSpear : ProjectileBase
     // 발사 자리에서 궤적을 새로 시작하고, 발사 자리에 연기를 한 번에 피운다.
     private void BeginPath(Vector2 start)
     {
+        if (fxDrawn) return;   // 비행 자국은 RailSpearFx가 그린다
         lastPathPoint = start;
         smokeDistance = smokeSpacing * 0.5f;   // 첫 연기는 출발 뒤 반 간격에서
         sparkDistance = 0f;
@@ -356,6 +390,7 @@ public class StarSpear : ProjectileBase
     // 지난 기록 지점에서 to까지 지나간 길을 궤적에 더하고, 그 구간에 연기·불꽃을 간격마다 뿌린다.
     private void RecordPath(Vector2 to)
     {
+        if (fxDrawn) return;
         Vector2 from = lastPathPoint;
         lastPathPoint = to;
         Vector3 point = PathPoint(to);
@@ -418,6 +453,7 @@ public class StarSpear : ProjectileBase
 
     private void SetVisualAngle(float angleDegrees)
     {
+        VisualAngle = angleDegrees;
         if (visualRoot != null) visualRoot.rotation = Quaternion.Euler(0f, 0f, angleDegrees);
     }
 

@@ -64,8 +64,11 @@ public class StarSpearVolley : WorldEntityBase
     private float age, finishedAt = -1f, lastSummonAt = -10f, nextAimAt, waited;
     private bool running;
     private bool railCharged;
-    private Vector2 anchor;
+    private Vector2 anchor, previousAnchor;
     private Vector3 sigilScale = Vector3.one;
+    // 레일건 자동추적 발사 연출(RailSpearFx, 2026-12-20): 붙으면 추적탄 · 발사점을 연출이 그린다(별 문양은 숨긴다).
+    private RailSpearFx fx;
+    private int fxToken;
 
     public int SummonedCount { get; private set; }
     public int LaunchedCount { get; private set; }
@@ -87,6 +90,13 @@ public class StarSpearVolley : WorldEntityBase
     public Vector2 LaunchDirectionOf(int index) => index >= 0 && index < slots.Count ? slots[index].launchDirection : Vector2.zero;
     public Vector2 LaunchTargetPointOf(int index) => index >= 0 && index < slots.Count ? slots[index].launchTargetPoint : new Vector2(float.NaN, float.NaN);
     public float AimBlendOf(int index) => index >= 0 && index < slots.Count ? slots[index].aimBlend : 0f;   // 0 = 부채꼴 자리, 1 = 목표 쪽으로 다 돎
+    // 연출(RailSpearFx)이 읽는 값: 붙은 연출 번호, 고정 단계 사이를 이은 발사점, 조준 중인가, 발사까지 남은 시간(초, 조준 전이면 -1), 조준 중인 목표
+    internal int FxToken => fxToken;
+    public Vector2 ShownAnchor =>
+        Vector2.Lerp(previousAnchor, anchor, Time.fixedDeltaTime > 0f ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime) : 1f);
+    public bool IsAiming(int index) => index >= 0 && index < slots.Count && slots[index].aiming && !slots[index].launched;
+    public float TimeToLaunch(int index) => IsAiming(index) ? Mathf.Max(0f, slots[index].launchAt - age) : -1f;
+    public Collider2D AimTargetOf(int index) => IsAiming(index) ? slots[index].target : null;
 
     protected override void Awake()
     {
@@ -111,6 +121,8 @@ public class StarSpearVolley : WorldEntityBase
         lastSummonAt = -10f;
         IsWaiting = false;
         SummonedCount = LaunchedCount = 0;
+        fx = null;
+        fxToken = 0;
         if (sigil != null) sigil.localScale = Vector3.zero;
     }
 
@@ -142,6 +154,11 @@ public class StarSpearVolley : WorldEntityBase
         nextAimAt = weapon.FirstAimTime;
         IsWaiting = false;
         SummonedCount = LaunchedCount = 0;
+        previousAnchor = anchor;
+        // 레일건 무기에 연출 재질이 있으면 연출이 맡는다(첫 소환보다 먼저 붙여야 소환한 추적탄을 넘길 수 있다).
+        fx = RailSpearFx.Ensure(owner);
+        fxToken = fx != null ? fx.Attach(this) : 0;
+        if (fxToken == 0) fx = null;
         running = true;
         Step(0f);   // 창은 실행 첫 프레임에 바로 소환한다
     }
@@ -162,7 +179,8 @@ public class StarSpearVolley : WorldEntityBase
         age += dt;
         // PlayerDrone처럼 남은 거리에 비례해 다가간다(정확히 붙지 않고 조금 늦게 따라온다).
         Vector2 desired = (Vector2)owner.transform.position + weapon.firePointOffset;
-        if ((desired - anchor).sqrMagnitude > followSnapDistance * followSnapDistance) anchor = desired;
+        previousAnchor = anchor;
+        if ((desired - anchor).sqrMagnitude > followSnapDistance * followSnapDistance) anchor = previousAnchor = desired;
         else anchor += (desired - anchor) * Mathf.Min(1f, weapon.followRate * dt);
         transform.position = anchor;
 
@@ -244,6 +262,7 @@ public class StarSpearVolley : WorldEntityBase
         spear.ConfigureFlight(weapon.turnRateDegrees, weapon.maxFlightTime, weapon.explosionRadius, weapon.targetSearchRadius);
         if (onHitEnemy != null) spear.OnHitEnemy += (character, hitPoint) => onHitEnemy(character, hitPoint);
         spear.Hold(position, slot.angle);
+        if (fx != null) fx.Register(fxToken, spear, index, 0);
         slot.spear = spear;
         slot.summonedAge = age;
         SummonedCount++;
@@ -318,6 +337,8 @@ public class StarSpearVolley : WorldEntityBase
             spearPrefab = rail.miniSpearPrefab,
             spearRadiusScale = rail.miniSpearRadiusScale,
             spearIndex = index,
+            spearFx = fx,
+            spearFxCast = fxToken,
             onFired = (shot, hits) =>
             {
                 if (serial != miniSerial) return;
@@ -379,7 +400,7 @@ public class StarSpearVolley : WorldEntityBase
     private void Update()
     {
         if (sigil == null) return;
-        if (!running)
+        if (!running || fx != null)   // 연출이 붙었으면 발사점은 연출의 전류 마디가 대신한다
         {
             sigil.localScale = Vector3.zero;
             return;

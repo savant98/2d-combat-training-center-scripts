@@ -9,7 +9,7 @@ using UnityEngine;
 //   mirrorBlockedSlots면(파괴 광선) 위아래를 뒤집은 자리를 쓴다(굵은 본 레이저 안에 묻히지 않게).
 //   소환 중에는 Player를 따라다니고(보간 위치), 쏜 뒤에는 그 자리에 남는다.
 // - 종류(kind):
-//   Rail  = 미니 레일 사격: 본 레일건 빛줄기(RailgunTracer)와 같은 재질의 가는 빛줄기가 목표 쪽으로 빠르게 뻗고(extendSpeed) 가늘어지며 사라진다.
+//   Rail  = 미니 레일 사격: 발사 시각에 관통선 전체가 분홍색으로 빛나고 짧은 연기가 남는다.
 //           판정은 RailEcho.Cast(관통, 쏘는 순간).
 //   Laser = 미니 레이저: 소환 중 목표까지 조준선(본 레이저 예고선과 같은 재질)이 뻗고, 발사하면 본 레이저와 같은 재질의 작은 레이저가
 //           잠깐 굵어졌다(burst) 유지(hold)된 뒤 사라진다. 판정은 쏘는 순간 한 번(RailEcho.Cast).
@@ -103,8 +103,15 @@ public sealed class RailEchoShot : WorldEntityBase
     private Vector2 origin, direction = Vector2.right;
     private float length;
     private bool blocked;
+    private RailgunLaserVisual laser;
+    private bool useLaser;
+    private float shotHeat, laserStart;
+    private RailShotFx shotFx;          // 실사풍 사격 덧그림(레일건 에셋에 연출 재질이 있을 때만)
+    private RailShotFx.Plan fxPlan;
+    private bool fxRecording;
     private MaterialPropertyBlock block;
     private float quadSize = 6.2f, starBase = 6.2f;
+    private float powerHold = 1f, powerBurst = 1f;   // 빛줄기 세기 배율(요청 값): 유지 · 쏘는 순간
 
     // ===== 검증·디버그용 읽기 전용 값 =====
     public RailEchoKind Kind => kind;
@@ -121,6 +128,12 @@ public sealed class RailEchoShot : WorldEntityBase
     public Vector2 TargetPoint => aimPoint;                   // 겨눈 곳
     public float Length => length;
     public int HitCount { get; private set; }
+    public float PeakHalfWidth => peakHalfWidth;              // 쏘는 순간의 반폭(파괴 광선 연출의 덧그림이 읽는다)
+    public float HoldTime => holdTime;
+    public float FadeTime => fadeTime;
+    public float BeamPowerHold => powerHold;                  // 빛줄기 세기 배율(유지 · 쏘는 순간) — 요청이 낮췄는지 검증이 읽는다
+    public float BeamPowerBurst => powerBurst;
+    public FeedbackDataSO FireFeedback => request != null ? request.fireFeedback : null;   // 발사 큐 대신 낼 Feedback(요청 값) — 검증이 읽는다
     public int SlotCount => slots != null ? slots.Length : 0;
     public Vector2 SlotAt(int index) => slots != null && slots.Length > 0 ? slots[((index % slots.Length) + slots.Length) % slots.Length] : Vector2.zero;
 
@@ -147,7 +160,12 @@ public sealed class RailEchoShot : WorldEntityBase
     }
 
     private void OnDisable() => Release();
-    private void OnDestroy() => Release();
+    private void OnDestroy()
+    {
+        Release();
+        laser?.Dispose();
+        shotFx?.Dispose();
+    }
 
     // 쏘기 전에 사라지면(풀 일괄 회수·Scene 전환) 대기 수를 줄이고 들고 있던 미니 별창을 거둔다.
     private void Release()
@@ -175,6 +193,11 @@ public sealed class RailEchoShot : WorldEntityBase
 
     private void ResetState()
     {
+        laser?.Reset();
+        shotFx?.Reset();
+        fxRecording = false;
+        useLaser = false;
+        powerHold = powerBurst = 1f;
         phase = Phase.Idle;
         age = summonAt = fireAt = endAge = dropAge = 0f;
         starAngle = moteDebt = 0f;
@@ -198,6 +221,14 @@ public sealed class RailEchoShot : WorldEntityBase
     {
         ResetState();
         this.request = request;
+        powerHold = Mathf.Clamp01(request.beamPowerHold);
+        powerBurst = Mathf.Clamp01(request.beamPowerBurst);
+        useLaser = kind == RailEchoKind.Rail && request.rail != null && request.rail.laserMaterial != null;
+        if (useLaser)
+        {
+            laser ??= new RailgunLaserVisual(gameObject, request.rail.laserMaterial);
+            shotHeat = traits.Heat;
+        }
         player = request.owner;
         owner = player;
         ownerFaction = Faction.Player;
@@ -311,6 +342,7 @@ public sealed class RailEchoShot : WorldEntityBase
         ResolveAim(true);
         Vector2 at = PresentedPlayer() + offset;
         transform.SetPositionAndRotation(at, Quaternion.Euler(0f, 0f, AngleTo(at, CurrentAimPoint())));
+        if (useLaser) return;
         ShowGate(true);
         if (motes != null)
         {
@@ -331,6 +363,7 @@ public sealed class RailEchoShot : WorldEntityBase
         spear.ConfigureFlight(weapon.turnRateDegrees, weapon.maxFlightTime, weapon.explosionRadius * request.spearRadiusScale, weapon.targetSearchRadius);
         spear.Hold(at, AngleTo(at, CurrentAimPoint()));
         heldSpear = spear;
+        if (request.spearFx != null) request.spearFx.Register(request.spearFxCast, spear, request.spearIndex, Index + 1);
     }
 
     private void LateUpdate()
@@ -346,6 +379,11 @@ public sealed class RailEchoShot : WorldEntityBase
                 float angle = AngleTo(at, CurrentAimPoint());
                 transform.SetPositionAndRotation(at, Quaternion.Euler(0f, 0f, angle));
                 float s = Mathf.Clamp01((age - summonAt) / Mathf.Max(0.01f, fireAt - summonAt));
+                if (useLaser)
+                {
+                    laser.Gate(s);
+                    break;
+                }
                 DrawGate(s, dt);
                 DrawPreview(s, at);
                 if (heldSpear != null)
@@ -355,6 +393,12 @@ public sealed class RailEchoShot : WorldEntityBase
                 }
                 break;
             case Phase.Fired:
+                if (useLaser)
+                {
+                    laser.Draw(age - laserStart, length, blocked, shotHeat, Index + 1);
+                    if (shotFx != null && shotFx.Active) shotFx.Draw(age - laserStart);
+                    break;
+                }
                 float post = age - fireAt;
                 DrawGateAfterFire(post, dt);
                 DrawBeamParts(post, dt);
@@ -400,30 +444,86 @@ public sealed class RailEchoShot : WorldEntityBase
         else
         {
             float range = Mathf.Max(request.range, delta.magnitude + 1f);   // 목표가 본 사거리 끝에 있어도 닿게
+            // 실사풍 덧그림(레일건 에셋에 연출 재질이 있을 때만): 관통한 적은 RecordHit이 채운다.
+            Material fxMaterial = useLaser && request.rail != null ? request.rail.shotFxMaterial : null;
+            fxRecording = fxMaterial != null;
+            if (fxRecording)
+            {
+                fxPlan ??= new RailShotFx.Plan();
+                fxPlan.Begin(player.transform.position, facing < 0f ? -1 : 1, emitter, direction, 0f, false, Vector2.zero, Index + 1);
+            }
             HitCount = RailEcho.Cast(player, emitter, direction, 0f, range, request.halfWidth, request.platformLayer, request.damageMask,
-                request.damage, out length, out blocked);
-            EmitSparks();
+                request.damage, out length, out blocked, out var wallNormal, useLaser ? RecordHit : request.onHit, !useLaser);
+            if (useLaser && blocked) laser.SetWall(wallNormal);
+            if (!useLaser) EmitSparks();
+            if (fxRecording)
+            {
+                fxRecording = false;
+                fxPlan.length = length;
+                fxPlan.blocked = blocked;
+                fxPlan.wallNormal = wallNormal;
+                fxPlan.heat = shotHeat;
+                fxPlan.SampleFloors(player.Motor);
+                shotFx ??= new RailShotFx(transform, fxMaterial);
+                shotFx.Begin(fxPlan);
+                fxPlan.Clear();
+            }
         }
-        WeaponTraitFeedbackSO.Play(kind == RailEchoKind.Laser ? WeaponTraitCue.RailCross : WeaponTraitCue.RailEcho,
-            emitter, direction, soundOverride: request.fireSound);
+        if (useLaser)
+        {
+            if (request.fireSound != null) SoundManager.Instance?.PlaySound(request.fireSound, emitter);
+            if (request.rail != null)
+            {
+                // 실사풍: 추가타의 작은 반동과 발사음에 덧대는 녹음 층
+                if (request.rail.echoKickFeedback != null && FeedbackPlayer.Instance != null)
+                    FeedbackPlayer.Instance.Play(request.rail.echoKickFeedback, emitter);
+                request.rail.PlayLayer(request.rail.echoLayerClips, emitter);
+            }
+        }
+        else if (request.fireFeedback != null && FeedbackPlayer.Instance != null)
+            // 요청이 따로 준 발사 Feedback(파괴 광선 연출: RailCross에서 화면 효과만 뺀 사본) — 큐와 같은 자리 · 방향 · 소리로 낸다
+            FeedbackPlayer.Instance.PlayExact(request.fireFeedback, emitter, Quaternion.Euler(0f, 0f, angle), soundOverride: request.fireSound);
+        else
+            WeaponTraitFeedbackSO.Play(kind == RailEchoKind.Laser ? WeaponTraitCue.RailCross : WeaponTraitCue.RailEcho,
+                emitter, direction, soundOverride: request.fireSound);
         if (kind == RailEchoKind.Rail && request.rail != null) request.rail.RecordEcho(emitter, direction, HitCount);
         var aim = RailgunWeaponSO.FindAim(player);
-        if (aim != null && aim.isActiveAndEnabled) aim.Barrel.Echo();   // 총 코일도 분홍으로 번쩍(충전에서 나온 추가타임을 잇는다)
+        if (aim != null && aim.isActiveAndEnabled) aim.Barrel.Echo(useLaser);
 
-        endAge = Mathf.Max(gateFade, motes != null ? motes.main.startLifetime.constantMax : 0f);
-        if (kind != RailEchoKind.Spear)
+        if (useLaser)
         {
-            float extend = extendSpeed > 0f ? length / extendSpeed : 0f;
-            endAge = Mathf.Max(endAge, extend + holdTime + fadeTime, flareTime + extend, sparkLife.y);
-            if (afterglow != null) endAge = Mathf.Max(endAge, afterglowTime);
+            laserStart = age;
+            bool fx = shotFx != null && shotFx.Active;
+            endAge = laserStart - fireAt + Mathf.Max(RailgunLaserVisual.TrailDuration, fx ? RailShotFx.Duration : 0f);
         }
-        endAge += 0.03f;
+        else
+        {
+            endAge = Mathf.Max(gateFade, motes != null ? motes.main.startLifetime.constantMax : 0f);
+            if (kind != RailEchoKind.Spear)
+            {
+                float extend = extendSpeed > 0f ? length / extendSpeed : 0f;
+                endAge = Mathf.Max(endAge, extend + holdTime + fadeTime, flareTime + extend, sparkLife.y);
+                if (afterglow != null) endAge = Mathf.Max(endAge, afterglowTime);
+            }
+            endAge += 0.03f;
+        }
         var r = request;
         r.onFired?.Invoke(this, HitCount);
     }
 
+    private void RecordHit(EnemyHealth enemy, Vector2 point)
+    {
+        float distance = Vector2.Dot(point - origin, direction);
+        laser.AddHit(distance);
+        if (!fxRecording) return;
+        var body = enemy.GetComponentInChildren<Collider2D>();
+        fxPlan.AddHit(enemy.transform, point, distance, body != null ? body.bounds.extents.x : .4f);
+    }
+
     private void Drop()
     {
+        laser?.Reset();
+        shotFx?.Reset();
         phase = Phase.Dropped;
         dropAge = 0f;
         Release();
@@ -578,6 +678,8 @@ public sealed class RailEchoShot : WorldEntityBase
         else width = Mathf.Lerp(peakHalfWidth, thinHalfWidth, EaseOut((post - burstTime) / Mathf.Max(0.001f, settleTime)));
         width *= 1f - 0.5f * fade;
         float flashValue = flashTime > 0f ? 1f - Mathf.Clamp01(post / flashTime) : 0f;
+        // 세기 배율(요청이 낮춘 경우): 쏘는 순간의 값에서 터지는 시간(burstTime) 동안 유지 값으로 내려간다
+        alpha *= Mathf.Lerp(powerBurst, powerHold, burstTime > 0f ? Mathf.SmoothStep(0f, 1f, post / burstTime) : 1f);
         bool showBeam = alpha > 0.001f && shown > 0.01f;
         if (beam.enabled != showBeam) beam.enabled = showBeam;
         if (showBeam) DrawBeam(beam, shown, width, flashValue, alpha, post * flowSpeed);

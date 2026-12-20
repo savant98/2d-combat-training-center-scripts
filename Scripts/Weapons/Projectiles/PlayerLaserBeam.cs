@@ -7,7 +7,11 @@ using UnityEngine;
 // 사용자 요청: "차지 시간은 1초고, 이때 공격 방향으로 직선 예고선이 나온다. Player의 다른 무장(StarShot·StarSpear 등)을 참고해 레이저·예고선까지 모두 새로 작업."
 // 이어서: 작은 레이저 없이 예고 뒤 바로 큰 레이저를 쏘고, 지속시간은 2초, 시작·끝에 Admin LaserRain과 같은 임팩트를 넣는다.
 // - 흐름: LaserWeaponSO가 준비 시작에 BeginCharge(예고선·충전), 실행 시작에 Fire를 부르고, 실행 시간(executeTime)이 끝나면 스스로 사라진다.
-// - 위치·방향: 준비가 시작될 때 Player가 보는 쪽으로 방향을 고정하고, 포구는 매 고정 단계 Player를 따라간다(반동으로 밀려도 레이저가 본체에서 떨어지지 않는다).
+// - 위치·방향: 포구는 매 고정 단계 Player를 따라간다(반동으로 밀려도 레이저가 본체에서 떨어지지 않는다).
+//   조준(2026-12-20, 사용자 요청 "레이저는 발사하면서 조준점을 변경할 수도 있게 — 회전 속도 초당 20도, 키를 떼도 원상태로 돌아오지 않고 그 자리를 계속 공격,
+//   파괴 광선은 자동조준과 무관"): 준비·발사 내내 초당 aimTurnSpeed도까지 방향을 돌릴 수 있다. 키보드는 ↑↓를 누르는 동안만 앙각이 움직이고
+//   (한계 aimLimit도) 놓으면 그 각도에 머문다. 마우스는 커서 방향으로 같은 속도 한계 안에서 따라간다. 자동조준 보정·조준점 재설정은 하지 않는다.
+//   시작 방향은 마우스면 커서 방향, 키보드면 총신이 들려 있던 각도(기본 사격의 ↑↓ 조준)다.
 // - 판정(규칙: RaycastMotor2D 기반): 벽은 모터의 RaycastEnvironment로, 피해 범위는 모터의 OverlapAttackBox로 찾는다.
 //   벽 검사는 Player 중심에서 중심선 하나만 쏜다. 굵은 레이저를 원으로 검사하면 바닥에 서 있을 때 바로 바닥에 막힌다.
 //   피해는 tickInterval마다 적마다 한 번이다.
@@ -24,6 +28,9 @@ using UnityEngine;
 //   조준선을 먼저 그은 뒤, 본 레이저가 지금 맞히는 적(가장 앞, 없으면 조준 방향의 가장 가까운 적, 없으면 본 레이저 끝)으로 모이듯 쏜다.
 //   판정은 RailEcho.Cast(모터 경로, 관통, 쏘는 순간 적마다 한 번), 피해 = 한 틱 피해 × miniLaserDamageScale, 쏠 때 RailCross 큐, 맞으면 RailEchoHit 큐.
 //   본 레이저가 꺼지면(끝·취소) 남은 미니 레이저는 쏘지 않는다.
+// - 레일건 연출 '안 C 전류 수렴'(2026-12-20 사용자 확정 — "G3도 C, 발광은 기존 인게임 방식"): 레일건으로 쏘면 예고선부터 광선 · 접촉점 · 종료까지의 그림을
+//   RailBeamFx가 사격실 시안과 같은 식으로 그린다. 그때 이 개체는 판정 · 조준 · 반동 · 소리 · 흔들림만 맡고 제 그림(예고선 · 조준 표식 · 광선 · 포구 별 ·
+//   벽 임팩트 · 입자)은 켜지 않는다(fxDraws). 연출을 붙일 수 없으면(레일건 무기 에셋에 연출 재질이 없음 등) 예전 모습 그대로 그린다.
 // Player 이동(FixedUpdate) 뒤에 자리를 잡도록 실행 순서를 늦춘다.
 [DefaultExecutionOrder(125)]
 public class PlayerLaserBeam : WorldEntityBase
@@ -70,6 +77,10 @@ public class PlayerLaserBeam : WorldEntityBase
     [SerializeField, Min(0f)] private float firstTickDelay = 0.05f;
     [SerializeField, Min(0f)] private float blockedOverlap = 0.15f;           // 벽에 닿으면 벽 속으로 조금 더 그려 틈을 없앤다
     [SerializeField, Min(0.01f)] private float beamMargin = 1.2f, beamEndMargin = 2f;
+
+    [Header("Aim (준비·발사 내내 조준을 돌린다 — 키보드 ↑↓·마우스 공통 속도)")]
+    [SerializeField, Min(0f)] private float aimTurnSpeed = 20f;               // 조준 회전 속도(도/초)
+    [SerializeField, Range(0f, 90f)] private float aimLimit = 60f;            // 키보드 앙각 한계(도)
 
     [Header("Muzzle")]
     [SerializeField, Min(0f)] private float muzzleChargeStart = 0.35f, muzzleChargeEnd = 1f;
@@ -124,11 +135,16 @@ public class PlayerLaserBeam : WorldEntityBase
 
     private Vector2 origin;
     private Vector2 direction = Vector2.right;
+    private float aimElevation;            // 키보드 앙각(도, 보는 쪽 기준 위가 양수). 키를 놓아도 유지한다
+    private int aimSide = 1;               // 키보드: 준비를 시작할 때 보던 쪽
     private float forwardOffset;
     private Transform barrelMuzzle;
     private float blockedDistance;
     private float halfWidth, judgeHalfWidth;
     private float flash;
+    private Vector2 blockNormal;           // 막힌 면의 바깥 방향(막히지 않았으면 0)
+    private RailBeamFx fx;                 // 레일건 파괴 광선 연출(안 C)
+    private bool fxDraws;                  // 그 연출이 대신 그리는 중인가(제 예고선 · 광선 · 포구 · 벽 효과 · 입자는 켜지 않는다)
 
     // 읽기 전용 상태(검증·디버그용)
     public bool IsCharging => phase == Phase.Charge && !isReturning;
@@ -136,9 +152,19 @@ public class PlayerLaserBeam : WorldEntityBase
     public float StageAge => phaseAge;
     public Vector2 Origin => origin;
     public Vector2 Direction => direction;
+    public float AimElevation => aimElevation;
+    public float AimTurnSpeed => aimTurnSpeed;
     public float BlockedDistance => blockedDistance;
     public bool HasBlock => hasBlock;
     public float Length => blockedDistance;
+    public Vector2 BlockNormal => blockNormal;        // 막힌 면의 바깥 방향(막히지 않았으면 0)
+    public float BurstWidthMultiplier => burstWidthMultiplier;
+    public float BurstDuration => burstDuration;
+    public float SettleDuration => settleDuration;
+    public float FadeOutDuration => fadeOutDuration;
+    public float FirstTickDelay => firstTickDelay;
+    public float CancelFade => cancelFade;
+    public bool DrawnByFx => fxDraws;                 // 레일건 연출(RailBeamFx)이 대신 그리는 중인가
     public float HalfWidth => halfWidth;              // 보이는 반폭
     public float JudgeHalfWidth => judgeHalfWidth;    // 판정 반폭(터지는 폭은 뺀다)
     public int TickCount { get; private set; }
@@ -174,6 +200,10 @@ public class PlayerLaserBeam : WorldEntityBase
 
     private void ResetState()
     {
+        if (fx != null) fx.Released(this);
+        fx = null;
+        fxDraws = false;
+        blockNormal = Vector2.zero;
         StopLoop();
         StopHeldShake();
         phase = exitFrom = Phase.None;
@@ -209,20 +239,25 @@ public class PlayerLaserBeam : WorldEntityBase
         this.weapon = weapon;
         this.onHitEnemy = onHitEnemy;
         player = owner as PlayerController;
-        direction = Vector2.right * (owner != null && owner.Facing < 0 ? -1f : 1f);
+        aimSide = owner != null && owner.Facing < 0 ? -1 : 1;
+        aimElevation = 0f;
+        direction = Vector2.right * aimSide;
         var railgun = player != null ? player.model.transform.Find(RailgunWeaponSO.ModelPath) : null;
         barrelMuzzle = railgun != null ? railgun.Find(RailgunWeaponSO.MuzzleName) : null;
-        UpdateMouseChargeAim(false);
+        BeginAim();
         transform.rotation = Quaternion.Euler(0f, 0f, PlayerController.AimAngle(direction));
         phase = Phase.Charge;
         phaseAge = 0f;
         UpdateOrigin();
         UpdateBlock();
-        SetRenderers(true, false);
-        if (reticle != null) reticle.gameObject.SetActive(true);
-        if (muzzle != null) muzzle.gameObject.SetActive(true);
+        // 레일건 연출이 붙으면 준비 그림은 그쪽이 그린다.
+        fx = RailBeamFx.Ensure(owner);
+        fxDraws = fx != null && fx.Begin(this, weapon);
+        SetRenderers(!fxDraws, false);
+        if (reticle != null) reticle.gameObject.SetActive(!fxDraws);
+        if (muzzle != null) muzzle.gameObject.SetActive(!fxDraws);
         if (muzzleStar != null) muzzleStar.gameObject.SetActive(false);   // 충전 중에는 Player의 코어가 포구에 나와 있다(발사 때 코어가 사라지며 이 별로 바뀐다)
-        if (chargeMotes != null)
+        if (chargeMotes != null && !fxDraws)
         {
             chargeMotes.Clear();
             chargeMotes.Play();
@@ -234,7 +269,6 @@ public class PlayerLaserBeam : WorldEntityBase
     public void Fire()
     {
         if (phase != Phase.Charge || weapon == null) return;
-        UpdateMouseChargeAim(true);
         ClearParticles(chargeMotes);
         var traits = WeaponTraitEffects.Attack(owner)?.Traits;
         railCharged = traits != null && traits.IsRailCharged;
@@ -253,15 +287,19 @@ public class PlayerLaserBeam : WorldEntityBase
         owner.AddRecoil(weapon.recoilPower, owner.Facing);
         UpdateOrigin();
         UpdateBlock();
-        SetRenderers(false, true);
+        SetRenderers(false, !fxDraws);
         if (reticle != null) reticle.gameObject.SetActive(false);
-        if (muzzle != null) muzzle.gameObject.SetActive(true);
-        if (muzzleStar != null) muzzleStar.gameObject.SetActive(true);
-        if (sparks != null) sparks.Play();
-        if (smoke != null) smoke.Play();
+        if (muzzle != null) muzzle.gameObject.SetActive(!fxDraws);
+        if (muzzleStar != null) muzzleStar.gameObject.SetActive(!fxDraws);
+        if (!fxDraws)
+        {
+            if (sparks != null) sparks.Play();
+            if (smoke != null) smoke.Play();
+        }
         StartLoop(loopSound);
         StartHeldShake();
         PlayImpact();
+        if (fxDraws && fx != null) fx.Fired(this);
         ApplyVisuals();
     }
 
@@ -286,12 +324,13 @@ public class PlayerLaserBeam : WorldEntityBase
         switch (phase)
         {
             case Phase.Charge:
-                UpdateMouseChargeAim(false);
+                UpdateAim(dt);
                 UpdateOrigin();
                 UpdateBlock();
                 break;
 
             case Phase.Fire:
+                UpdateAim(dt);
                 UpdateOrigin();
                 UpdateBlock();
                 EvaluateBeam();
@@ -301,6 +340,7 @@ public class PlayerLaserBeam : WorldEntityBase
                 {
                     endImpactPlayed = true;
                     PlayImpact();
+                    if (fxDraws && fx != null) fx.Fading(this);   // 여기서부터 폭이 줄어든다 — 연출의 종료 그림이 시작한다
                 }
                 if (phaseAge >= weapon.executeTime - Epsilon) BeginExit(true);
                 break;
@@ -313,14 +353,54 @@ public class PlayerLaserBeam : WorldEntityBase
 
     private bool IsAttackAlive() => player != null && player.IsPerformingAttack;
 
-    private void UpdateMouseChargeAim(bool firing)
+    private Vector2 AimPivot(PlayerRailgunAim aim) => aim != null ? (Vector2)aim.transform.position
+        : (Vector2)player.transform.position + Vector2.up * weapon.spawnOffset.y;
+
+    private Vector2 KeyboardAxis()
+    {
+        float radians = aimElevation * Mathf.Deg2Rad;
+        return new Vector2(aimSide * Mathf.Cos(radians), Mathf.Sin(radians));
+    }
+
+    // 시작 방향: 마우스 조준이면 커서 방향, 키보드면 총신이 이미 들려 있던 각도(기본 사격의 ↑↓ 조준)에서 이어 간다.
+    private void BeginAim()
     {
         if (player == null) return;
         var aim = RailgunWeaponSO.FindAim(player);
-        Vector2 pivot = aim != null ? aim.transform.position
-            : player.transform.position + Vector3.up * weapon.spawnOffset.y;
-        if (!player.TryGetMouseAim(pivot, out var mouseDirection)) return;
-        direction = firing ? mouseDirection : PlayerController.SmoothAim(direction, mouseDirection);
+        if (player.UsesMouseAim)
+        {
+            if (player.TryGetMouseAim(AimPivot(aim), out var mouseDirection)) direction = mouseDirection;
+        }
+        else if (aim != null && aim.IsAiming && aim.Direction.x * aimSide > 0.0001f)
+        {
+            aimElevation = Mathf.Clamp(Mathf.Atan2(aim.Direction.y, Mathf.Abs(aim.Direction.x)) * Mathf.Rad2Deg, -aimLimit, aimLimit);
+            direction = KeyboardAxis();
+        }
+        aim?.Aim(direction, true);
+    }
+
+    // 준비·발사 내내 조준을 돌린다(고정 단계마다 aimTurnSpeed × dt도까지). 자동조준과 무관하다.
+    // 키보드: ↑↓를 누르는 동안만 앙각이 움직인다. 놓으면 그 각도에 머물러 같은 자리를 계속 쏜다.
+    // 마우스: 커서 방향으로 같은 속도 한계 안에서 따라간다(커서가 멈추면 광선도 그 방향에서 멈춘다).
+    private void UpdateAim(float dt)
+    {
+        if (player == null) return;
+        var aim = RailgunWeaponSO.FindAim(player);
+        float turn = aimTurnSpeed * dt;
+        if (player.UsesMouseAim)
+        {
+            if (player.TryGetMouseAim(AimPivot(aim), out var mouseDirection))
+            {
+                float angle = Mathf.MoveTowardsAngle(PlayerController.AimAngle(direction), PlayerController.AimAngle(mouseDirection), turn);
+                direction = Quaternion.Euler(0f, 0f, angle) * Vector3.right;
+            }
+        }
+        else
+        {
+            int vertical = player.CanReceiveInput ? PlayerSectorAim.AimInput(player.MoveInput.y) : 0;
+            if (vertical != 0) aimElevation = Mathf.MoveTowards(aimElevation, vertical * aimLimit, turn);
+            direction = KeyboardAxis();
+        }
         aim?.Aim(direction, true);
         transform.rotation = Quaternion.Euler(0f, 0f, PlayerController.AimAngle(direction));
     }
@@ -342,6 +422,7 @@ public class PlayerLaserBeam : WorldEntityBase
         float reach = weapon.laserLength + forwardOffset;
         RaycastHit2D hit = owner.Motor.RaycastEnvironment(from, direction, reach, weapon.platformLayer);
         hasBlock = hit.collider != null;
+        blockNormal = hasBlock ? hit.normal : Vector2.zero;
         blockedDistance = hasBlock ? Mathf.Max(0f, hit.distance - forwardOffset) : weapon.laserLength;
     }
 
@@ -364,6 +445,7 @@ public class PlayerLaserBeam : WorldEntityBase
         StopLoop();
         StopHeldShake();
         ClearParticles(chargeMotes);
+        if (fxDraws && fx != null) fx.Ended(this, natural);
         if (natural)
         {
             EmitTrailSmoke();
@@ -427,6 +509,7 @@ public class PlayerLaserBeam : WorldEntityBase
             WeaponTraitEffects.ApplyEnemyHit(enemy, damageInfo, hitPoint);
             onHitEnemy?.Invoke(owner, hitPoint);
             if (hitFeedback != null && FeedbackPlayer.Instance != null) FeedbackPlayer.Instance.Play(hitFeedback, hitPoint);
+            if (fxDraws && fx != null) fx.Hit(this, enemy, hit);   // 접촉점(용융 비산 · 연기 · 자국)
         }
         lastTarget = nearest;
     }
@@ -438,7 +521,7 @@ public class PlayerLaserBeam : WorldEntityBase
 
     private void BeginMiniLasers()
     {
-        int serial = fireSerial;
+        int serial = fireSerial, tick = TickCount;
         var info = damageInfo;
         info.damage *= rail.miniLaserDamageScale;
         info.knockbackFacing = 0;
@@ -463,11 +546,22 @@ public class PlayerLaserBeam : WorldEntityBase
             platformLayer = weapon.platformLayer,
             damageMask = weapon.damageMask,
             guard = () => CanFireMiniLaser(serial),
+            // 연출이 그릴 때는 시안처럼 미니 레이저의 빛줄기를 낮춘다(2초 동안 스무 발이 겹쳐 화면을 덮지 않게).
+            beamPowerHold = fxDraws ? RailBeamFx.MiniPowerHold : 1f,
+            beamPowerBurst = fxDraws ? RailBeamFx.MiniPowerBurst : 1f,
+            // 발사 큐의 화면 섬광 · 비네트 · 번짐 증폭은 2초 동안 스무 번 이어져 화면을 하얗게 띄운다 — 연출이 그릴 때는 그것만 뺀 사본으로 낸다.
+            fireFeedback = fxDraws ? rail.beamMiniFireFeedback : null,
+            // 연출: 미니 레이저가 맞힌 자리(적마다)와 쏜 순간을 알려 덧그림 · 적중 소리 층을 붙인다.
+            onHit = (enemy, point) =>
+            {
+                if (serial == fireSerial && fxDraws && fx != null) fx.MiniHit(enemy, point);
+            },
             onFired = (shot, hits) =>
             {
                 if (serial != fireSerial) return;
                 MiniLaserCount++;
                 MiniLaserHits += hits;
+                if (fxDraws && fx != null) fx.MiniFired(this, shot, tick);
             },
         });
     }
@@ -503,6 +597,7 @@ public class PlayerLaserBeam : WorldEntityBase
 
     private void ApplyVisuals()
     {
+        if (fxDraws) return;   // 레일건 연출이 대신 그린다
         float dt = Time.deltaTime;
         switch (phase)
         {
@@ -657,7 +752,7 @@ public class PlayerLaserBeam : WorldEntityBase
     // ===== 입자 =====
     private void EmitSparks(float dt)
     {
-        if (sparks == null || halfWidth <= 0.01f) return;
+        if (sparks == null || fxDraws || halfWidth <= 0.01f) return;
         float length = blockedDistance;
         Vector2 side = new Vector2(-direction.y, direction.x);
 
@@ -702,7 +797,7 @@ public class PlayerLaserBeam : WorldEntityBase
     // 레이저가 지나간 길을 따라 연기를 남긴다.
     private void EmitTrailSmoke()
     {
-        if (smoke == null) return;
+        if (smoke == null || fxDraws) return;
         float length = blockedDistance;
         Vector2 side = new Vector2(-direction.y, direction.x);
         float spread = weapon.laserWidth * 0.4f;

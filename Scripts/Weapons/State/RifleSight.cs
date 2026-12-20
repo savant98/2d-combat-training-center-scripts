@@ -14,6 +14,7 @@ public sealed class RifleSight : MonoBehaviour
     private const float FadeInSeconds = .06f, HoldSeconds = .06f, FadeOutSeconds = .12f;
     private float opacity, idleTime;
     private bool fullCircle;
+    private float halfAngle = RifleBullet.HalfAngle;   // 부채꼴 반각(도). 무기마다 다르다(라이플 20, 레일건 10)
 
     private Collider2D tracked;
     private float scanStart, lockStart;
@@ -27,8 +28,10 @@ public sealed class RifleSight : MonoBehaviour
     }
 
     // 사격이 끝나면 마지막 조준경 모양을 유지한 채 사라진다.
-    public void Show(Vector3 pivot, Vector2 axis, float range, Vector2? point, bool omni = false, Collider2D target = null)
+    public void Show(Vector3 pivot, Vector2 axis, float range, Vector2? point, bool omni = false, Collider2D target = null,
+        float sectorHalfAngle = RifleBullet.HalfAngle)
     {
+        halfAngle = sectorHalfAngle;
         // 같은 적의 움직임과 기관총의 개별 발사에는 조준틀을 다시 열지 않는다.
         if (omni && !fullCircle) scanStart = Time.time;
         if (omni && target != tracked) lockStart = Time.time;
@@ -59,7 +62,7 @@ public sealed class RifleSight : MonoBehaviour
         if (!gameObject.activeSelf) gameObject.SetActive(true);
         // 사거리 경계에서 포착해도 바깥 괄호와 화살표가 잘리지 않게 여백을 둔다.
         float margin = fullCircle ? 1.4f : .55f;
-        float angle = fullCircle ? Mathf.PI : RifleBullet.HalfAngle * Mathf.Deg2Rad;
+        float angle = fullCircle ? Mathf.PI : halfAngle * Mathf.Deg2Rad;
         float width = (fullCircle ? 2f : 1f) * range + 2f * margin;
         float height = fullCircle ? width : 2f * (range * Mathf.Sin(angle) + margin);
         // 전방위 원은 월드에 고정해 마우스 이동이나 방향 전환 때 점선이 회전하지 않는다.

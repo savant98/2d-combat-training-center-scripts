@@ -7,6 +7,9 @@ using UnityEngine;
 // 소환·유지·조준·발사 순서는 StarSpearVolley가 맡고, 이 무기는 실행 단계 첫 프레임에 일제 사격 하나를 시작한다.
 // Player의 공격 단계(준비·실행·회수)는 짧게 끝나고, 소환된 창은 Player를 조금 늦게 따라다니므로 그동안 이동·다른 행동을 할 수 있다.
 // 주변(targetSearchRadius)에 적이 없으면 바로 쏘지 않고 noTargetWaitTime까지 기다리다가, 적이 나타나면 그 적을, 끝까지 없으면 보는 쪽으로 쏜다.
+// 2026-12-20(사용자 확정 "G2도 C", 이름 '자동추적 발사'): 준비 · 추적탄 · 발사점 · 궤적 · 폭발의 그림은 사격실 시안 '안 C 전류 유도'를 옮긴 RailSpearFx가 그린다
+// (준비 시작에 연출을 시작하고, 일제 사격이 시작될 때 StarSpearVolley가 연출에 붙는다). 판정과 시간은 그대로다.
+// 모형 동작 Clip(Player_StarSpearRailgun_*)은 시안의 자세로 다시 굽는다(tools/Unity/PlayerRailgunOverhaulSetup.cs).
 [CreateAssetMenu(menuName = "Weapon/StarSpear")]
 [UnityEngine.Scripting.APIUpdating.MovedFrom(false, sourceNamespace: "", sourceAssembly: "Assembly-CSharp", sourceClassName: "StarCannonWeaponSO")]
 public class StarSpearWeaponSO : WeaponBaseSO
@@ -41,6 +44,13 @@ public class StarSpearWeaponSO : WeaponBaseSO
 
     [Header("Explosion")]
     [Min(0f)] public float explosionRadius = 3.75f;    // Player 크기(충돌체 지름 1.5칸) × 2.5
+
+    public override void OnWindupStarted(CharacterController2D controller)
+    {
+        if (controller == null) return;
+        RailSpearFx fx = RailSpearFx.Ensure(controller);
+        if (fx != null) fx.Begin(windupTime);
+    }
 
     public override IEnumerator WeaponUseSequence(CharacterController2D controller, Action forceRecover = null)
     {

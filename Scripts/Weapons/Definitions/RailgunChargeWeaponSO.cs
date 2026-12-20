@@ -9,6 +9,9 @@ using UnityEngine;
 // - 모형 동작은 전용 Clip(Player_RailgunCharge_*, tools/Unity/RailgunTraitSetup.cs)이 맡는다. 실행 순간의 짧은 섬광·흔들림은 RailCharge 큐(표)다.
 // - 4차(2026-11-21, 사용자 요청 "레일건 충전 지속시간도 이펙트로 표시"): 준비 시작에 Player 몸 둘레의 충전 지속 표시(RailChargeAura)를
 //   없으면 붙여 둔다. 충전이 걸리면 그 표시가 궤도를 펼치고 남은 초만큼의 칸으로 남은 시간을 보여 준다.
+// - 2026-12-20(사용자 확정 "g1은 C"): 준비 · 완료 · 충전 상태의 그림은 사격실 시안 '안 C 과급 방전'을 옮긴 RailChargeFx가 그린다
+//   (조여드는 방전 고리 · 레일로 뛰어드는 아크 · 완료 순간의 바닥 방전). chargeUpFeedback과 RailCharge 큐의 파티클은 그 연출이 대신하므로 비워 둔다.
+//   모형 동작 Clip은 시안의 자세(안 A + 커지는 떨림 · 빠른 코어 회전)로 다시 굽는다(tools/Unity/PlayerRailgunOverhaulSetup.cs).
 public sealed class RailgunChargeWeaponSO : WeaponBaseSO
 {
     public override string PresentationWeaponName => "Railgun";
@@ -25,6 +28,8 @@ public sealed class RailgunChargeWeaponSO : WeaponBaseSO
             FeedbackPlayer.Instance.PlayExact(chargeUpFeedback, core, Quaternion.Euler(0f, 0f, controller.Facing < 0 ? 180f : 0f));
         if (aim != null) aim.Barrel.BeginChargeUp(windupTime);
         RailChargeAura.Ensure(controller);
+        RailChargeFx fx = RailChargeFx.Ensure(controller);
+        if (fx != null) fx.Begin(windupTime);
     }
 
     public override IEnumerator WeaponUseSequence(CharacterController2D controller, Action forceRecover = null)

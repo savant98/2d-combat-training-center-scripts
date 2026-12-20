@@ -50,9 +50,11 @@ public sealed class RailgunBarrelVisual : MonoBehaviour
     private float heat, lockShown, charge, chargeUp, pulse, echo, lastTraitHeat;
     private float chargeLeft = 1f, chargeBlink = 1f, chargeBlinkPhase;
     private bool auraReady;   // 몸 둘레 충전 표시(RailChargeAura)를 붙였는가
+    private bool chargeFxAsked;   // 충전 연출(RailChargeFx)을 붙여 보았는가
     private float chargeUpStart, chargeUpDuration = -1f;
     private float steamClock, smokeClock, emberClock, hissClock, arcClock;
     private bool snap = true, wasLocked;
+    private RailBarrelFx realFx;   // 실사풍 덧그림(레일 백열 하이라이트·열 아지랑이·작은 아크) — 무기 에셋에 연출 재질이 있을 때만
 
     public SpriteRenderer Overlay => overlay;
     public bool IsShowing => overlay != null && overlay.enabled;
@@ -64,18 +66,27 @@ public sealed class RailgunBarrelVisual : MonoBehaviour
     public float ShownChargeLeft => chargeLeft;
     public bool IsChargeBlinking => chargeBlink < 1f;
 
-    /// <summary>기본 사격 순간(RailgunWeaponSO.Fire): 총구 쪽이 잠깐 더 달아오르고, 뜨거우면 불티가 튄다.</summary>
-    public void Shot()
+    /// <summary>기본 사격 순간(RailgunWeaponSO.Fire): 총구 쪽이 잠깐 더 달아오르고, 뜨거우면 불티가 튄다. overheated = 이 사격으로 과열 잠금이 걸렸다.</summary>
+    public void Shot(bool laser = false, bool overheated = false)
     {
         pulse = 1f;
+        if (Bind() && EnsureRealFx()) realFx.Shot(overheated);
+        if (laser) return;
         if (heat >= 0.45f && Bind() && EnsureParticles())
             EmitSparks(Muzzle(), Heading(), 2, HotSpark(), 1.4f, 0.04f);
     }
 
+    /// <summary>파괴 광선이 꺼지기 시작한 순간(RailBeamFx): 총열 덧그림에 잔열과 작은 아크를 남긴다.</summary>
+    public void BeamEnded()
+    {
+        if (Bind() && EnsureRealFx()) realFx.BeamEnded();
+    }
+
     /// <summary>충전 추가타를 쏜 순간(RailEchoShot): 코일·레일 안쪽 면이 분홍으로 번쩍, 총구에 전류 불꽃.</summary>
-    public void Echo()
+    public void Echo(bool laser = false)
     {
         echo = 1f;
+        if (laser) return;
         if (Bind() && EnsureParticles())
             EmitSparks(Muzzle(), Heading(), 3, ChargeSpark(), 2.2f, 0.05f);
     }
@@ -94,12 +105,18 @@ public sealed class RailgunBarrelVisual : MonoBehaviour
         if (!Bind())
         {
             Hide();
+            realFx?.Hide();
             return;
         }
         var traits = attack.Traits;
         float dt = Time.deltaTime;
         // 기술을 거치지 않고 충전이 걸린 경우(검증 도구 등)에도 몸 둘레 충전 표시가 있게 한다
         if (!auraReady && traits.IsRailCharged) auraReady = RailChargeAura.Ensure(player) != null;
+        if (!chargeFxAsked && traits.IsRailCharged)
+        {
+            chargeFxAsked = true;   // 충전 상태 그림(RailChargeFx)도 같은 경우에 한 번 붙인다
+            RailChargeFx.Ensure(player);
+        }
         bool locked = traits.OverheatRemaining > 0f;
         float traitHeat = locked ? 1f : traits.Heat;
         bool cooling = !locked && traitHeat < lastTraitHeat - 1e-5f && traitHeat > 0.01f;
@@ -147,6 +164,7 @@ public sealed class RailgunBarrelVisual : MonoBehaviour
 
         DrawOverlay();
         if (EnsureParticles()) EmitStateFx(locked, cooling, dt);
+        if (EnsureRealFx()) realFx.Draw(traits.Heat, gunRenderer.enabled);
     }
 
     private void DrawOverlay()
@@ -326,6 +344,15 @@ public sealed class RailgunBarrelVisual : MonoBehaviour
         return true;
     }
 
+    private bool EnsureRealFx()
+    {
+        if (realFx != null) return true;
+        var material = rail != null ? rail.shotFxMaterial : null;
+        if (material == null) return false;
+        realFx = new RailBarrelFx(transform, material);
+        return true;
+    }
+
     private bool EnsureParticles()
     {
         if (steam != null && sparks != null && smoke != null) return true;
@@ -433,10 +460,12 @@ public sealed class RailgunBarrelVisual : MonoBehaviour
         pulse = echo = chargeUp = 0f;
         chargeUpDuration = -1f;
         Hide();
+        realFx?.Hide();
     }
 
     private void OnDestroy()
     {
+        realFx?.Dispose();
         if (overlay != null) Destroy(overlay.gameObject);
         if (fxRoot != null) Destroy(fxRoot.gameObject);
     }

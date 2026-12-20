@@ -150,6 +150,21 @@ public sealed class PlayerGearVisual : MonoBehaviour
     }
 
     internal void BeginRifleReload(IncendiaryMountWeaponSO mount) => Rifle(mount)?.Reload(mount);
+
+    // 레일건 기어 유지 연출(사격실 시안 '안 C 전류 수렴'). 실사풍 재질이 있는 레일건을 든 자리에서만 붙는다.
+    private RailGearVisual rail;
+    private FeedbackDataSO lockWithoutParticles;
+    public bool IsRailStanceVisible => rail != null && rail.Charging;
+
+    private RailGearVisual Rail(RailgunWeaponSO weapon)
+    {
+        if (rail == null && owner != null && owner.model != null && weapon != null && weapon.shotFxMaterial != null)
+        {
+            rail = gameObject.AddComponent<RailGearVisual>();
+            rail.Bind(owner, weaponAbility);
+        }
+        return rail;
+    }
     internal void SeatRifleMagazine(IncendiaryMountWeaponSO mount) => rifle?.SeatMagazine(mount);
 
     internal bool RifleMountPose(out Vector2 offset, out Vector2 axis)
@@ -298,6 +313,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
         {
             sword?.Hide();
             rifle?.Cancel();
+            rail?.Cancel();
             if (weaponAbility != null && weaponAbility.ActiveArmamentId == "Sword")
             {
                 sword ??= SwordGearChargeVisual.Create(transform, owner, data, swordChargeShader);
@@ -322,6 +338,11 @@ public sealed class PlayerGearVisual : MonoBehaviour
         {
             var mount = weaponAbility.GetWeaponSet(weaponAbility.CurrentSetIndex)?.gearStage2 as IncendiaryMountWeaponSO;
             Rifle(mount)?.Charge(clampedStage, isAtCap);
+        }
+        else if (weaponAbility != null && weaponAbility.ActiveArmamentId == RailChargeAura.RailgunArmamentId
+            && weaponAbility.GetWeaponSet(weaponAbility.CurrentSetIndex)?.normal is RailgunWeaponSO railgun)
+        {
+            Rail(railgun)?.Charge(railgun, clampedStage);
         }
 
         if (freshStart || stageJustReached || stage != clampedStage)
@@ -356,6 +377,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
     {
         if (phase != Phase.Charging || stored || firedStage != stage) return;
         if (IsRifleStanceVisible) rifle.Release(weapon);
+        if (IsRailStanceVisible) rail.Release();
         if (!IsSwordStanceVisible) return;
         if (weapon is SwordDashWeaponSO or SwordWaveWeaponSO or SwordFinisherWeaponSO
             || weapon is SwordPursuitWeaponSO { charged: true })
@@ -383,6 +405,12 @@ public sealed class PlayerGearVisual : MonoBehaviour
     public void End(EndReason reason)
     {
         if (IsRifleStanceVisible) rifle.Cancel();
+        // 레일건: 기술이 나갔으면 OnGearSkillStarted에서 이미 여운으로 넘어갔다. 아직 누르는 중이면 발동 없는 종료다(가득 찬 4단계를 떼면 여운, 그 밖에는 바로 지운다).
+        if (IsRailStanceVisible)
+        {
+            if (reason == EndReason.Fired) rail.Release();
+            else rail.Cancel();
+        }
         if (reason != EndReason.Disengaged && !(reason == EndReason.Fired && IsSwordLinkVisible))
             sword?.Hide();
         if (!IsSwordStanceVisible) StopCameraShake();
@@ -408,6 +436,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
 
     private void OnDisable()
     {
+        rail?.Cancel();
         if (IsSwordStanceVisible || IsSwordLinkVisible || IsRifleStanceVisible)
         {
             Hide();
@@ -425,6 +454,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
     {
         if (weaponAbility != null) weaponAbility.GearSkillStarted -= OnGearSkillStarted;
         sword?.Dispose();
+        if (lockWithoutParticles != null) Destroy(lockWithoutParticles);
         StopCameraShake();
         StopLoops();
         RestoreIdleHammer();
@@ -445,6 +475,17 @@ public sealed class PlayerGearVisual : MonoBehaviour
         ApplyStageColor();
 
         GearStagePresentation presentation = GetPresentation(stage);
+        if (IsRailStanceVisible)
+        {
+            // 레일건: 체결 파티클·빛 알갱이·지면 파티클은 RailGearVisual이 대신 그린다. 체결음·차징 루프와 화면 킥·단계별 지속 진동은 공용 그대로 쓴다.
+            PlayLockWithoutParticles(presentation?.lockFeedback);
+            StartStageLoopSound(stage, isAtCap);
+            FeedbackPlayer shaker = feedbackPlayer != null ? feedbackPlayer : FeedbackPlayer.Instance;
+            if (shaker != null && CameraRumbleByStage[s] > 0f)
+                activeHeldShake = shaker.BeginHeldShake(CameraRumbleByStage[s], transform.position);
+            if (motes != null) motes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            return;
+        }
         if (IsRifleStanceVisible || IsSwordStanceVisible)
         {
             // 체결음과 차징 루프는 같은 원본을 쓰고 공용 파티클·진동의 중복 재생은 막는다.
@@ -489,6 +530,27 @@ public sealed class PlayerGearVisual : MonoBehaviour
             emission.rateOverTime = moteRatesByStage[idx];
             if (!motes.isPlaying) motes.Play(true);
         }
+    }
+
+    // 체결 Feedback에서 파티클만 뺀 재생(소리·화면 킥·히트스톱·화면 효과는 원본 값 그대로). 체결 그림을 따로 그리는 연출이 쓴다.
+    private void PlayLockWithoutParticles(FeedbackDataSO source)
+    {
+        if (source == null || feedbackPlayer == null) return;
+        if (lockWithoutParticles == null)
+        {
+            lockWithoutParticles = ScriptableObject.CreateInstance<FeedbackDataSO>();
+            lockWithoutParticles.hideFlags = HideFlags.DontSave;
+            lockWithoutParticles.particlePrefabs = System.Array.Empty<GameObject>();
+        }
+        lockWithoutParticles.sound = source.sound;
+        lockWithoutParticles.shakeIntensity = source.shakeIntensity;
+        lockWithoutParticles.shakeDuration = source.shakeDuration;
+        lockWithoutParticles.offset = source.offset;
+        lockWithoutParticles.useHitStop = source.useHitStop;
+        lockWithoutParticles.hitStopScale = source.hitStopScale;
+        lockWithoutParticles.hitStopDuration = source.hitStopDuration;
+        lockWithoutParticles.postFX = source.postFX;
+        feedbackPlayer.Play(lockWithoutParticles, transform);
     }
 
     private void StartStageLoopSound(int forStage, bool isAtCap)
@@ -536,7 +598,7 @@ public sealed class PlayerGearVisual : MonoBehaviour
         phaseAge += dt;
         recoil = Mathf.MoveTowards(recoil, 0f, dt / recoilTime);
 
-        if (IsRifleStanceVisible) return;
+        if (IsRifleStanceVisible || IsRailStanceVisible) return;
         if (IsSwordStanceVisible)
         {
             bool ending = phase == Phase.Ending;

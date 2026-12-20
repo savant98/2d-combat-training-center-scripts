@@ -31,6 +31,10 @@ public sealed class RailEchoRequest
 
     // 판정(기본 사격·파괴 광선): 쏘는 자리에서 목표 쪽으로 관통하는 직선
     public float range, halfWidth;
+    // 빛줄기(미니 레이저) 세기 배율: 유지 · 쏘는 순간. 파괴 광선 연출(RailBeamFx)이 그릴 때는 스무 발이 겹쳐 화면을 덮지 않게 낮춘다(기본 1 = 원래 세기).
+    public float beamPowerHold = 1f, beamPowerBurst = 1f;
+    // 발사 큐(RailCross — 소리 · 흔들림 · 입자 · 화면 효과) 대신 재생할 Feedback(미니 레이저). 소리는 fireSound로 바꿔 낸다. 없으면 큐 그대로.
+    public FeedbackDataSO fireFeedback;
     public LayerMask platformLayer, damageMask;
 
     // 별창: 미니 별창(StarSpear Variant)과 그 비행 값
@@ -38,8 +42,11 @@ public sealed class RailEchoRequest
     public StarSpear spearPrefab;
     public float spearRadiusScale = 1f;
     public int spearIndex;
+    public RailSpearFx spearFx;                 // 자동추적 발사 연출(붙었으면 소환한 미니 별창을 넘겨 덧그리게 한다)
+    public int spearFxCast;                     // 그 연출이 일제 사격에 준 번호
 
     public Func<bool> guard;                    // false가 되면 아직 쏘지 않은 추가타를 버린다(파괴 광선: 본 레이저가 꺼짐)
+    public Action<EnemyHealth, Vector2> onHit;  // 빛줄기가 피해를 준 적마다(쏘는 순간, onFired 바로 앞 — 파괴 광선 연출이 적중 자리를 받는다)
     public Action<RailEchoShot, int> onFired;   // 쏜 순간(빛줄기가 피해를 준 적 수 — 별창은 0)
     public Action<RailEchoShot> onDropped;      // 쏘기 전에 버려짐
 }
@@ -79,6 +86,8 @@ public static class RailEcho
         if (request.fireSound?.clip != null)
         {
             request.fireSound = request.fireSound.WithPitchMultiplier(1.2f);
+            if (request.kind == RailEchoKind.Rail && request.rail != null && request.rail.laserMaterial != null)
+                request.fireSound.volume *= .58f;
             // 본타와 같은 클립을 짧게 연달아 쓰므로 추가타에만 중복 제한을 완화한다.
             request.fireSound.minInterval = 0f;
             int voices = request.kind == RailEchoKind.Laser ? 24 : 16;
@@ -150,21 +159,23 @@ public static class RailEcho
     /// <summary>
     /// 쏘는 자리(muzzle)에서 direction으로 한 줄을 쏜다. 벽은 몸 쪽으로 back만큼 물린 점에서 모터의 RaycastEnvironment로 찾고(통과 발판은 지나간다),
     /// 그 점에서 벽(또는 range)까지 덮는 회전 상자를 모터의 OverlapAttackBox로 찾아 겹친 적마다 한 번 피해를 준다(관통).
-    /// 피해가 실제로 들어간 적마다 RailEchoHit 큐를 맞은 곳에서 재생하고 onHit을 부른다.
+    /// 피해가 실제로 들어간 적마다 onHit을 부른다. 광선이 직접 섬광을 그리면 기본 피격 큐는 생략한다.
     /// length = 쏘는 자리에서 끝까지(보이는 빛줄기), blocked = 벽에 막혔는지. 돌려주는 값 = 피해가 들어간 적 수.
     /// </summary>
     public static int Cast(CharacterController2D owner, Vector2 muzzle, Vector2 direction, float back, float range, float halfWidth,
         LayerMask platformLayer, LayerMask damageMask, WeaponBaseSO.DamageInfo info, out float length, out bool blocked,
-        Action<EnemyHealth, Vector2> onHit = null)
+        out Vector2 wallNormal, Action<EnemyHealth, Vector2> onHit = null, bool playHitCue = true)
     {
         length = 0f;
         blocked = false;
+        wallNormal = Vector2.zero;
         if (owner == null || owner.Motor == null) return 0;
         direction = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector2.right;
         back = Mathf.Max(0f, back);
         Vector2 from = muzzle - direction * back;
         RaycastHit2D wall = owner.Motor.RaycastEnvironment(from, direction, range + back, platformLayer);
         blocked = wall.collider != null;
+        wallNormal = wall.normal;
         float reach = blocked ? wall.distance : range + back;
         length = Mathf.Max(0f, reach - back);
         if (reach <= 0f || info.damage <= 0f) return 0;
@@ -189,7 +200,7 @@ public static class RailEcho
             Vector2 point = muzzle + direction * along;
             if (!WeaponTraitEffects.ApplyEnemyHit(enemy, info, point)) continue;
             hits++;
-            WeaponTraitFeedbackSO.Play(WeaponTraitCue.RailEchoHit, point, direction);
+            if (playHitCue) WeaponTraitFeedbackSO.Play(WeaponTraitCue.RailEchoHit, point, direction);
             onHit?.Invoke(enemy, point);
         }
         Damaged.Clear();

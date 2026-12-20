@@ -55,7 +55,7 @@ public static class PlayerAutoAim
     /// </summary>
     public static bool TryFind(CharacterController2D owner, Vector2 origin, float range, LayerMask targets, LayerMask blockLayer,
         float probeRadius, out Vector2 direction, out Collider2D target)
-        => TryFind(owner, origin, range, targets, blockLayer, probeRadius, default, out direction, out target, out _);
+        => TryFind(owner, origin, range, targets, blockLayer, probeRadius, default, null, out direction, out target, out _);
 
     /// <summary>조준 보정 전의 총신 축과 탐색 반경. 기본값은 기존 전방위 탐색이다.</summary>
     public readonly struct Sector
@@ -84,10 +84,18 @@ public static class PlayerAutoAim
     /// <summary>부채꼴을 지정하면 총신 기준으로 후보 중심과 실제 조준점을 모두 제한한다.</summary>
     public static bool TryFind(CharacterController2D owner, Vector2 origin, Sector sector, LayerMask targets, LayerMask blockLayer,
         float probeRadius, out Vector2 direction, out Collider2D target, out Vector2 aimPoint)
-        => TryFind(owner, origin, sector.Radius, targets, blockLayer, probeRadius, sector, out direction, out target, out aimPoint);
+        => TryFind(owner, origin, sector.Radius, targets, blockLayer, probeRadius, sector, null, out direction, out target, out aimPoint);
+
+    /// <summary>
+    /// prefer = 쏘던 표적(조준점 재설정, 2026-12-20): 아직 표적이고 부채꼴 안에서 트인 조준점이 있으면 더 가까운 후보보다 먼저 고른다.
+    /// 그렇지 않으면 가까운 순서의 보통 규칙으로 고른다.
+    /// </summary>
+    public static bool TryFind(CharacterController2D owner, Vector2 origin, Sector sector, LayerMask targets, LayerMask blockLayer,
+        float probeRadius, Collider2D prefer, out Vector2 direction, out Collider2D target, out Vector2 aimPoint)
+        => TryFind(owner, origin, sector.Radius, targets, blockLayer, probeRadius, sector, prefer, out direction, out target, out aimPoint);
 
     private static bool TryFind(CharacterController2D owner, Vector2 origin, float range, LayerMask targets, LayerMask blockLayer,
-        float probeRadius, Sector sector, out Vector2 direction, out Collider2D target, out Vector2 aimPoint)
+        float probeRadius, Sector sector, Collider2D prefer, out Vector2 direction, out Collider2D target, out Vector2 aimPoint)
     {
         aimPoint = default;
         direction = default;
@@ -117,6 +125,16 @@ public static class PlayerAutoAim
         int count = Collect(owner, from, range, targets, sector);
         try
         {
+            // 쏘던 표적: 후보 질의(위 Collect)가 이 프레임의 Transform을 판정에 반영한 뒤에 본다.
+            if (prefer != null && sector.Enabled && prefer.isActiveAndEnabled && (targets.value & (1 << prefer.gameObject.layer)) != 0
+                && RailEcho.IsTarget(prefer) && sector.Contains((Vector2)prefer.bounds.center - from)
+                && TryCandidate(prefer.bounds, origin, blockLayer, probeRadius, sector, out direction, out var keptPoint, out var keptPosition))
+            {
+                aimPoint = keptPosition;
+                target = prefer;
+                LastPoint = keptPoint;
+                return true;
+            }
             for (int i = 0; i < count; i++)
             {
                 Collider2D candidate = Nearest[i];
