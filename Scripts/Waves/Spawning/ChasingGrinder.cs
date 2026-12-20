@@ -357,8 +357,9 @@ public sealed class ChasingGrinder : WorldEntityBase, IWaveDeviceSettings
                 if (enemy == null || !enemy.gameObject.activeInHierarchy) continue;
                 // 보스로 나온 적은 갈지 않는다(그대로 지나간다).
                 if (enemy.Health != null && enemy.Health.IsBossEnemy) continue;
-                Vector2 core = hit.bounds.center;
-                // 몸 가운데가 분쇄선에 닿으면 갈린다. 그 전까지는 날에 물린 채 움직인다.
+                Vector2 core = PropShredder.ShredPoint(enemy, hit);
+                // 몸 가운데(주 피격 판정 중심 — 집게 크레인의 훅·집게 같은 매달린 부품 판정은 빼고)가 분쇄선에 닿으면 갈린다.
+                // 그 전까지는 날에 물린 채 움직인다.
                 if (Vector2.Dot(core - origin, forward) > edge) continue;
                 Shred(enemy, core);
             }

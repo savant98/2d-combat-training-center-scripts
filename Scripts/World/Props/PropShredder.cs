@@ -282,12 +282,23 @@ public sealed class PropShredder : MonoBehaviour, IDungeonPropPart, IDungeonProp
                 var enemy = hit.GetComponentInParent<EnemyController>();
                 if (enemy == null || !enemy.gameObject.activeInHierarchy || !shredded.Add(enemy)) continue;
                 if (!CanShred(enemy)) continue;
-                Vector2 core = hit.bounds.center;
+                Vector2 core = ShredPoint(enemy, hit);
                 Vector3 local = transform.InverseTransformPoint(core);
                 if (local.y > TopLocal - shredDepth) continue;   // 아직 날에 닿지 않았다(구덩이 위를 스침)
                 Shred(enemy, core);
             }
         }
+    }
+
+    /// <summary>
+    /// 분쇄 깊이를 재는 몸 가운데: 적의 주 피격 판정(EnemyHealth가 있는 오브젝트의 Collider) 중심. 매달린 부품 판정(집게 크레인의 훅·집게)이
+    /// 날에 닿아도 몸이 들어오지 않았으면 갈지 않는다(2026-12-20 — 케이블 끝 집게만 닿아 높이 뜬 크레인이 통째로 사라지던 문제).
+    /// 주 판정이 없거나 꺼져 있으면(땅파기 중 등) 닿은 Collider 중심.
+    /// </summary>
+    internal static Vector2 ShredPoint(EnemyController enemy, Collider2D hit)
+    {
+        var body = enemy != null && enemy.Health != null ? enemy.Health.GetComponent<Collider2D>() : null;
+        return body != null && body.enabled && body.gameObject.activeInHierarchy ? (Vector2)body.bounds.center : (Vector2)hit.bounds.center;
     }
 
     /// <summary>분쇄 장치(분쇄 투입구·폐광 분쇄기 바닥)가 이 적을 갈 수 있는지 — 이미 쓰러진 적·보스로 나온 적·Prop 표적·등장 중인 적은 뺀다.</summary>

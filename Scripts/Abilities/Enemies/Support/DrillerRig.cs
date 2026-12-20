@@ -8,7 +8,7 @@ using UnityEngine.Rendering;
 // - 땅파기 Mask: 바닥선 위만 보이게 해 몸이 땅속으로 들어가고 나오는 모습을 자른다.
 // 패턴은 목표 값만 정하고 실제 Transform은 Animator 다음(LateUpdate)에 이 컴포넌트가 쓴다. 이동·충돌은 모터가 그대로 맡는다.
 [DefaultExecutionOrder(250)]
-public sealed class DrillerRig : MonoBehaviour
+public sealed class DrillerRig : MonoBehaviour, IEnemyConcealment
 {
     public enum PosePivot { Center, Body }
 
@@ -91,6 +91,8 @@ public sealed class DrillerRig : MonoBehaviour
         }
     }
     public bool IsMaskActive => maskActive;
+    /// <summary>땅파기 Mask가 켜져 있고 point가 바닥선 아래면 숨은 쪽이다(Mask는 바닥선 위만 보이게 한다).</summary>
+    public bool Conceals(Vector2 point) => maskActive && point.y < maskGroundY;
     public bool IsHittable => hitBox == null || hitBox.enabled;
     public Transform Arm => arm;
     public Transform Drill => drill;

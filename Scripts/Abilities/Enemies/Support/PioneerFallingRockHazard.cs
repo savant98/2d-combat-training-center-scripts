@@ -116,14 +116,14 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
     }
 
     public void Initialize(EnemyController boss, PioneerPhase2ScrapRainDataSO data,
-        Vector2 landingPoint, float startHeight, Action<PioneerFallingRockHazard> shatteredCallback)
+        Vector2 landingPoint, float startHeight, Action<PioneerFallingRockHazard> shatteredCallback, float minStartHeight = 4f)
     {
         ResolveReferences();
         owner = boss;
         settings = data;
         onShattered = shatteredCallback;
         floorY = landingPoint.y;
-        spawnY = landingPoint.y + Mathf.Max(4f, startHeight);
+        spawnY = landingPoint.y + Mathf.Max(minStartHeight, startHeight);   // 집게 크레인은 쥔 스크랩 자리에서 떨어뜨린다(더 낮은 최소값)
         fallSpeed = 0f;
         spinRate = (Mathf.Abs(Mathf.RoundToInt(landingPoint.x)) % 2 == 0 ? 1f : -1f) * 145f;
         size = data != null && data.rockSize.x > 0.3f && data.rockSize.y > 0.3f ? data.rockSize : new Vector2(1.25f, 1.35f);
@@ -300,13 +300,12 @@ public sealed class PioneerFallingRockHazard : MonoBehaviour
         int count = owner.Motor.OverlapAttackBox(center, boxSize, 0f, hits, playerLayer);
         for (int i = 0; i < count; i++)
         {
-            var health = hits[i] != null ? hits[i].GetComponentInParent<PlayerHealth>() : null;
-            if (health != null && !health.IsDead)
-            {
-                hitPlayer = true;
-                health.TakeDamage(EnemyEliteAffix.Scaled(owner, settings.rockDamageInfo), center);
-                break;
-            }
+            // Player 또는 ServerHealth(폐광 적재 광차·서버 코어 — 집게 크레인 스크랩이 광차를 노릴 때, 2026-12-19)
+            var health = EnemyAttackTargets.Of(hits[i]);
+            if (health == null || health is PlayerHealth player && player.IsDead) continue;
+            hitPlayer = true;
+            health.TakeDamage(EnemyEliteAffix.Scaled(owner, settings.rockDamageInfo), center);
+            break;
         }
     }
 

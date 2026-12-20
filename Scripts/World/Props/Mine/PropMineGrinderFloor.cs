@@ -327,7 +327,7 @@ public sealed class PropMineGrinderFloor : MonoBehaviour, IDungeonPropPart, IDun
                 var enemy = hit.GetComponentInParent<EnemyController>();
                 if (enemy == null || !enemy.gameObject.activeInHierarchy || !shredded.Add(enemy)) continue;
                 if (!PropShredder.CanShred(enemy)) continue;
-                Vector2 core = hit.bounds.center;
+                Vector2 core = PropShredder.ShredPoint(enemy, hit);
                 if (transform.InverseTransformPoint(core).y > TopLocal - shredDepth) continue;   // 아직 날에 닿지 않았다(띠 위를 스침)
                 ShredCount++;
                 PropHazardKit.PlayFeedback(enemyFeedback, core);

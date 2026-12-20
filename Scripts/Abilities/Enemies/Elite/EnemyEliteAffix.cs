@@ -40,6 +40,8 @@ public sealed class EnemyEliteAffix : MonoBehaviour
     private Transform core;
     private float bodyRadius = .6f;
     private bool bodyResolved;
+    private IEnemyConcealment concealment;
+    private bool concealmentResolved;
     private float laidRadius = -1f;
     private EliteAffixFlags laidAffixes;
     private float seed;
@@ -59,7 +61,23 @@ public sealed class EnemyEliteAffix : MonoBehaviour
     /// <summary>속성 동작이 지금 도는지(살아 있고, 등장 중이 아니고, 행동이 멈추지 않았음).</summary>
     public bool AffixesActive => IsElite && isActiveAndEnabled && controller != null && controller.Health != null
         && controller.Health.currentHP > 0f && !controller.IsHeavyStaggered && (controller.Brain == null || !controller.Brain.isPaused)
-        && (EnemyPool.Instance == null || !EnemyPool.Instance.IsSpawning(controller));
+        && (EnemyPool.Instance == null || !EnemyPool.Instance.IsSpawning(controller)) && !IsConcealed;
+    /// <summary>
+    /// 몸 가운데(BodyCenter)가 지형 속에 숨어 있는지(땅파기 Mask — IEnemyConcealment, 2026-12-20). 숨은 동안은 오오라·범위 표시를 끄고
+    /// 속성도 멈춘다(보이지 않는 폭발 경고·치유 구역·과전하 자기장을 만들지 않는다). 숨기는 부품이 없는 적은 늘 false.
+    /// </summary>
+    public bool IsConcealed
+    {
+        get
+        {
+            if (!concealmentResolved && controller != null)
+            {
+                concealment = controller.GetComponentInChildren<IEnemyConcealment>(true);
+                concealmentResolved = true;
+            }
+            return concealment != null && concealment.Conceals(BodyCenter);
+        }
+    }
     // 검사용 기록(이번 등장 동안).
     public int Explosions { get; private set; }
     public int HealZonesDeployed { get; private set; }
@@ -540,7 +558,7 @@ public sealed class EnemyEliteAffix : MonoBehaviour
         if (!IsElite || auraRoot == null) return;
         bool alive = controller.Health != null && controller.Health.currentHP > 0f;
         bool spawning = EnemyPool.Instance != null && EnemyPool.Instance.IsSpawning(controller);
-        if (!alive || spawning)
+        if (!alive || spawning || IsConcealed)
         {
             HideVisuals();
             return;

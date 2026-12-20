@@ -73,6 +73,13 @@ public static class EnemyBalanceVisuals
         else if (kind.Contains("eruption")) DrawWave(canvas, color);
         else if (kind.Contains("mortar") || kind.Contains("barrage")) DrawBomb(canvas, color);
         else if (kind.Contains("breach")) DrawBurrow(canvas, color);
+        // BurrowWheel(굴착 휠): 타입 이름에 'burrow'가 들어 있어 땅파기 외 패턴(순찰·칼날 돌진·도약 강습)을 먼저 가린다.
+        else if (kind.Contains("burrowwheel") && !kind.Contains("burrowwheelburrow"))
+        {
+            if (kind.Contains("leap")) DrawLeapSlam(canvas, color);
+            else if (kind.Contains("charge")) DrawDash(canvas, color, false);
+            else DrawOrbit(canvas, color, false);
+        }
         // Driller: 땅파기는 'jump'·'patrol'보다, 드릴 발사는 'shot'보다 먼저 판정한다.
         else if (kind.Contains("burrow")) DrawBurrow(canvas, color);
         else if (kind.Contains("drillshot") || kind.Contains("drillthrust")) DrawDrillShot(canvas, color);
@@ -84,7 +91,9 @@ public static class EnemyBalanceVisuals
         else if (kind.Contains("mine")) DrawMine(canvas, color);
         else if (kind.Contains("blackhole")) DrawOrbit(canvas, color, true);
         else if (kind.Contains("trilaser")) DrawTriLaser(canvas, color);
-        else if (kind.Contains("cubebomb") || kind.Contains("bomb")) DrawBomb(canvas, color);
+        // ClawCrane(집게 크레인): 스크랩 투하는 Bomber 폭탄 투하와 같은 폭탄 그림, 진자 휘두르기는 근접 그림.
+        else if (kind.Contains("cubebomb") || kind.Contains("bomb") || kind.Contains("clawcrane.scrap")) DrawBomb(canvas, color);
+        else if (kind.Contains("clawcrane.swing")) DrawMelee(canvas, color);
         else if (kind.Contains("cubebounce") || kind.Contains("bounce")) DrawBounce(canvas, color);
         else if (kind.Contains("shockwave") || kind.Contains("groundwave") || kind.Contains("centralarea")) DrawWave(canvas, color);
         else if (kind.Contains("leapslam")) DrawLeapSlam(canvas, color);
