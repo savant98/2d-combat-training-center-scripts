@@ -129,6 +129,12 @@ public sealed class RailEchoShot : WorldEntityBase
     public float Length => length;
     public int HitCount { get; private set; }
     public float PeakHalfWidth => peakHalfWidth;              // 쏘는 순간의 반폭(파괴 광선 연출의 덧그림이 읽는다)
+    internal float ThinHalfWidth => thinHalfWidth;
+    internal float SettleTime => settleTime;
+    internal float BurstTime => burstTime;
+    internal bool Blocked => blocked;
+    internal float SummonProgress => Mathf.Clamp01((age - summonAt) / Mathf.Max(.01f, fireAt - summonAt));
+    public bool UsesSkillFx { get; private set; }
     public float HoldTime => holdTime;
     public float FadeTime => fadeTime;
     public float BeamPowerHold => powerHold;                  // 빛줄기 세기 배율(유지 · 쏘는 순간) — 요청이 낮췄는지 검증이 읽는다
@@ -197,6 +203,7 @@ public sealed class RailEchoShot : WorldEntityBase
         shotFx?.Reset();
         fxRecording = false;
         useLaser = false;
+        UsesSkillFx = false;
         powerHold = powerBurst = 1f;
         phase = Phase.Idle;
         age = summonAt = fireAt = endAge = dropAge = 0f;
@@ -343,13 +350,21 @@ public sealed class RailEchoShot : WorldEntityBase
         Vector2 at = PresentedPlayer() + offset;
         transform.SetPositionAndRotation(at, Quaternion.Euler(0f, 0f, AngleTo(at, CurrentAimPoint())));
         if (useLaser) return;
+        // 연출이 실제로 등록된 경우에만 기존 별 문양과 빛줄기를 끈다. 풀 재사용과 미연결 무기는 기존 경로를 유지한다.
+        if (kind == RailEchoKind.Spear)
+        {
+            SpawnSpear(at);
+            UsesSkillFx = heldSpear != null && heldSpear.FxShot != 0;
+        }
+        else if (kind == RailEchoKind.Laser && request.beamFx != null)
+            UsesSkillFx = request.beamFx.ShowMiniPreview(this);
+        if (UsesSkillFx) return;
         ShowGate(true);
         if (motes != null)
         {
             motes.Clear();
             motes.Play();
         }
-        if (kind == RailEchoKind.Spear) SpawnSpear(at);
     }
 
     private void SpawnSpear(Vector2 at)
@@ -378,14 +393,17 @@ public sealed class RailEchoShot : WorldEntityBase
                 Vector2 at = PresentedPlayer() + offset;
                 float angle = AngleTo(at, CurrentAimPoint());
                 transform.SetPositionAndRotation(at, Quaternion.Euler(0f, 0f, angle));
-                float s = Mathf.Clamp01((age - summonAt) / Mathf.Max(0.01f, fireAt - summonAt));
+                float s = SummonProgress;
                 if (useLaser)
                 {
                     laser.Gate(s);
                     break;
                 }
-                DrawGate(s, dt);
-                DrawPreview(s, at);
+                if (!UsesSkillFx)
+                {
+                    DrawGate(s, dt);
+                    DrawPreview(s, at);
+                }
                 if (heldSpear != null)
                 {
                     if (heldSpear.IsHeld) heldSpear.Hold(at, angle);
@@ -399,12 +417,13 @@ public sealed class RailEchoShot : WorldEntityBase
                     if (shotFx != null && shotFx.Active) shotFx.Draw(age - laserStart);
                     break;
                 }
+                if (UsesSkillFx) break;
                 float post = age - fireAt;
                 DrawGateAfterFire(post, dt);
                 DrawBeamParts(post, dt);
                 break;
             case Phase.Dropped:
-                DrawGateDrop(dt);
+                if (!UsesSkillFx) DrawGateDrop(dt);
                 break;
         }
     }
@@ -455,7 +474,7 @@ public sealed class RailEchoShot : WorldEntityBase
             HitCount = RailEcho.Cast(player, emitter, direction, 0f, range, request.halfWidth, request.platformLayer, request.damageMask,
                 request.damage, out length, out blocked, out var wallNormal, useLaser ? RecordHit : request.onHit, !useLaser);
             if (useLaser && blocked) laser.SetWall(wallNormal);
-            if (!useLaser) EmitSparks();
+            if (!useLaser && !UsesSkillFx) EmitSparks();
             if (fxRecording)
             {
                 fxRecording = false;

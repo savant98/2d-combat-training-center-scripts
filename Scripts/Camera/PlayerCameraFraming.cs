@@ -53,6 +53,11 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     private float weight, lastLens;
     private float floorLift, floorVelocity;
     private Vector2 current, velocity, lastBody, aim, aimVelocity;
+    private PlayerController aimOwner;
+    private PlayerStarShotAim rifle;
+    private PlayerRailgunAim railgun;
+    private Vector2 lead, leadVelocity, leadGoal;
+    private float holdLeft;
     private int lookSign;
     private float look, lookVelocity, lookHeld;
 
@@ -156,6 +161,7 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         {
             current = output;
             velocity = aim = aimVelocity = Vector2.zero;
+            ResetFireAim();
             approachingFloor = false;
             floorLift = floorVelocity = 0f;
             look = lookVelocity = lookHeld = 0f;
@@ -165,7 +171,6 @@ public sealed class PlayerCameraFraming : CinemachineExtension
 
         // 방의 FollowOffset은 시설·컷씬용 원본에만 남긴다. 일반 추적은 점프 높이·속도·착지와 관계없이 같은 기준을 쓴다.
         bool lockedY = LockedBottomY.HasValue;
-        UpdateLook(player, settings, follows && !lockedY, scale, dt, cut);
         // 세로 고정과 Pioneer 결투가 우선이다. 발판 끝과 이륙 순간에는 보정량만 부드럽게 푼다.
         float lift = 0f;
         bool landing = !player.IsGrounded && player.Velocity.y < 0f;
@@ -188,6 +193,10 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         else if (dt > 0f)
             floorLift = Mathf.SmoothDamp(floorLift, lift, ref floorVelocity, .2f, Mathf.Infinity, dt);
 
+        // 마우스 거리와 위쪽 한계는 바닥 보정 후의 구도로 계산한다. 이미 움직인 카메라가 다시 이동량을 키우지 않는다.
+        bool input = follows && player.isActiveAndEnabled && player.CanReceiveInput && CanUseInput();
+        bool firing = UpdateFireAim(player, settings, input && !duel, lockedY, ortho, dt, cut);
+        UpdateLook(player, settings, input && !lockedY && !firing, scale, dt, cut);
         Vector2 target = body + aim;
         target.y = lockedY ? LockedBottomY.Value + ortho : target.y + floorLift + look;
         if (cut)
@@ -207,14 +216,85 @@ public sealed class PlayerCameraFraming : CinemachineExtension
         lastState = new State
         {
             frame = frame, weight = weight, lockedY = lockedY, ortho = ortho, body = body,
-            look = look, aim = aim, target = target, framed = state.RawPosition, output = output,
+            look = look, aim = aim + lead, target = target + lead, framed = state.RawPosition, output = output,
         };
     }
 
-    // 제자리에서 의도적으로 누른 위·아래 입력과 선택한 마우스 조준만 중앙 구도에서 벗어날 수 있다.
-    private void UpdateLook(PlayerController player, CameraFramingSO settings, bool enabledForPlayer, float scale, float dt, bool cut)
+    private void ResetFireAim()
     {
-        bool input = enabledForPlayer && CanUseInput();
+        lead = leadVelocity = leadGoal = Vector2.zero;
+        holdLeft = 0f;
+    }
+
+    // 평상시의 총신 회전과 사격을 구분한다. G3는 커서 대신 회전 속도가 적용된 광선의 실제 축을 따른다.
+    private Vector2 FireDirection(PlayerController player, out bool beam)
+    {
+        beam = false;
+        var attack = player.AbilityManager != null ? player.AbilityManager.AttackAbility : null;
+        if (attack == null || !attack.isActiveAndEnabled || attack.IsStoringSkill) return default;
+        if (aimOwner != player)
+        {
+            aimOwner = player;
+            rifle = attack.GetComponent<PlayerStarShotAim>();
+            railgun = RailgunWeaponSO.FindAim(player);
+        }
+        if (railgun != null && railgun.isActiveAndEnabled)
+        {
+            beam = attack.SelectedWeaponView is LaserWeaponSO && railgun.IsAiming
+                && attack.AttackPhase is AbilityState.Windup or AbilityState.Execute;
+            if (beam) return railgun.Direction;
+            if (attack.IsRailgunPrimaryActive || !attack.IsActive) return railgun.Sector.FiringDirection;
+        }
+        return rifle != null && rifle.isActiveAndEnabled && (attack.IsStarShotActive || !attack.IsActive)
+            ? rifle.Sector.FiringDirection : default;
+    }
+
+    private bool UpdateFireAim(PlayerController player, CameraFramingSO settings, bool input, bool lockedY, float ortho, float dt, bool cut)
+    {
+        if (cut || !input || settings.fireAimLead == Vector2.zero) ResetFireAim();
+        if (!input || settings.fireAimLead == Vector2.zero) return false;
+
+        Vector2 direction = FireDirection(player, out bool beam);
+        bool firing = direction.sqrMagnitude > .0001f;
+        if (firing)
+        {
+            float amount = 1f;
+            if (!beam && settings.scaleFireAimByCursor && player.UsesMouseAim && Mouse.current != null && Camera.main is Camera view)
+            {
+                Vector2 cursor = view.ScreenToViewportPoint(Mouse.current.position.ReadValue());
+                Vector2 offset = new((cursor.x - .5f) * view.aspect, cursor.y - .5f);
+                float distance = (offset * (2f * ortho) + Vector2.up * floorLift).magnitude;
+                amount = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.6f, 7f, distance));
+            }
+            leadGoal = Vector2.Scale(direction, settings.fireAimLead) * (amount * ortho / Mathf.Max(.1f, settings.playerOrthographicSize));
+            holdLeft = settings.fireAimHold;
+        }
+        else holdLeft = Mathf.Max(0f, holdLeft - dt);
+
+        bool returning = !firing && holdLeft <= 0f;
+        if (returning) leadGoal = default;
+        // 사격실 표준 전환과 같은 임계 감쇠. 몸을 따라가는 감쇠와 분리해 두 번 보간하지 않는다.
+        float time = (returning ? settings.fireAimReturn : settings.fireAimEnter) * .43f;
+        if (time <= 0f) { lead = leadGoal; leadVelocity = default; }
+        else if (dt > 0f)
+        {
+            lead.x = Mathf.SmoothDamp(lead.x, leadGoal.x, ref leadVelocity.x, time, Mathf.Infinity, dt);
+            lead.y = Mathf.SmoothDamp(lead.y, leadGoal.y, ref leadVelocity.y, time, Mathf.Infinity, dt);
+        }
+        // 위를 겨눠도 몸 아래에 화면 높이의 12%를 남긴다. 세로 고정 방에서는 가로만 이동한다.
+        float upper = Mathf.Max(0f, .76f * ortho - floorLift);
+        if (lockedY || lead.y > upper)
+        {
+            lead.y = leadGoal.y = lockedY ? 0f : upper;
+            leadVelocity.y = 0f;
+        }
+        if (returning && lead.sqrMagnitude < .00000025f && leadVelocity.sqrMagnitude < .0001f) ResetFireAim();
+        return !returning;
+    }
+
+    // 사격 중에는 제자리 둘러보기와 별도 마우스 이동량을 중첩하지 않는다.
+    private void UpdateLook(PlayerController player, CameraFramingSO settings, bool input, float scale, float dt, bool cut)
+    {
         bool standing = input && player.IsGrounded && player.Velocity.sqrMagnitude < .25f;
         float y = standing && InputManager.Instance != null ? InputManager.Instance.Move.y : 0f;
         int sign = y > .5f ? 1 : y < -.5f ? -1 : 0;
@@ -262,7 +342,7 @@ public sealed class PlayerCameraFraming : CinemachineExtension
     private Vector3 Place(Vector3 output)
     {
         float w = weight >= 1f ? 1f : weight * weight * (3f - 2f * weight);
-        return new Vector3(Mathf.Lerp(output.x, current.x, w), Mathf.Lerp(output.y, current.y, w), output.z);
+        return new Vector3(Mathf.Lerp(output.x, current.x + lead.x, w), Mathf.Lerp(output.y, current.y + lead.y, w), output.z);
     }
 
     private static bool CanUseInput()

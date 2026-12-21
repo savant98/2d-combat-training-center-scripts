@@ -15,7 +15,7 @@ internal sealed class RailBarrelFx
     private const float GunScale = 1.3f;                  // 레일건 모형 배율(Player.prefab RailgunModel)
     private const float Linger = 3.08f, LingerFade = .4f;  // 마지막 공격 뒤 그리는 시간과 끝의 옅어짐(초)
     private const float Trigger = 120f;                   // 시안의 사격 시각(ms) — 깜박임 무늬의 위상을 시안과 맞춘다
-    private const float BeamStop = 3000f;                 // 시안에서 파괴 광선이 꺼지는 시각(ms, 준비 1초 + 광선 2초)
+    private const float BeamStop = 3500f;                 // 시안에서 파괴 광선이 꺼지는 시각(ms, 준비 0.5초 + 광선 3초)
     private const float BeamHeat = .85f, BeamCool = 900f, BeamArc = 300f;   // 광선 잔열(세기 · 식는 시간 ms)과 아크가 이는 시간(ms)
     private const float D = 1f, L = 1f, Z = 1f;
 

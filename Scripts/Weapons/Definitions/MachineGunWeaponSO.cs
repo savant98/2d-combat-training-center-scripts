@@ -13,6 +13,9 @@ using UnityEngine;
 [CreateAssetMenu(menuName = "Weapon/Machine Gun")]
 public class MachineGunWeaponSO : RangedWeaponSO
 {
+    // 기관총의 전방위 탐색과 장착 연출은 라이플의 부채꼴 반경과 별도로 유지한다.
+    public const float OmniAimRange = 8f;
+
     // 실제 탄이 나간 시각이 기준이다. 첫 발은 몸으로 받고 이후에는 짧게 버티며 총열을 되돌린다.
     public const float SustainedKick = 1.2f;
     public const float KickTravel = .21f;

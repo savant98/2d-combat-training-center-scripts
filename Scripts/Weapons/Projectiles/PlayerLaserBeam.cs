@@ -5,7 +5,7 @@ using UnityEngine;
 
 // PlayerLaser(Star 세트 기어 3단계 '파괴 광선')의 예고선부터 레이저 끝까지를 맡는 개체(2026-11-08 재디자인).
 // 사용자 요청: "차지 시간은 1초고, 이때 공격 방향으로 직선 예고선이 나온다. Player의 다른 무장(StarShot·StarSpear 등)을 참고해 레이저·예고선까지 모두 새로 작업."
-// 이어서: 작은 레이저 없이 예고 뒤 바로 큰 레이저를 쏘고, 지속시간은 2초, 시작·끝에 Admin LaserRain과 같은 임팩트를 넣는다.
+// 이어서: 작은 레이저 없이 예고 뒤 바로 큰 레이저를 쏘고, 지속시간은 3초, 시작·끝에 Admin LaserRain과 같은 임팩트를 넣는다.
 // - 흐름: LaserWeaponSO가 준비 시작에 BeginCharge(예고선·충전), 실행 시작에 Fire를 부르고, 실행 시간(executeTime)이 끝나면 스스로 사라진다.
 // - 위치·방향: 포구는 매 고정 단계 Player를 따라간다(반동으로 밀려도 레이저가 본체에서 떨어지지 않는다).
 //   조준(2026-12-20, 사용자 요청 "레이저는 발사하면서 조준점을 변경할 수도 있게 — 회전 속도 초당 20도, 키를 떼도 원상태로 돌아오지 않고 그 자리를 계속 공격,
@@ -546,10 +546,11 @@ public class PlayerLaserBeam : WorldEntityBase
             platformLayer = weapon.platformLayer,
             damageMask = weapon.damageMask,
             guard = () => CanFireMiniLaser(serial),
-            // 연출이 그릴 때는 시안처럼 미니 레이저의 빛줄기를 낮춘다(2초 동안 스무 발이 겹쳐 화면을 덮지 않게).
+            // 연출이 그릴 때는 시안처럼 미니 레이저의 빛줄기를 낮춘다(3초 동안 서른 발이 겹쳐 화면을 덮지 않게).
+            beamFx = fxDraws ? fx : null,
             beamPowerHold = fxDraws ? RailBeamFx.MiniPowerHold : 1f,
             beamPowerBurst = fxDraws ? RailBeamFx.MiniPowerBurst : 1f,
-            // 발사 큐의 화면 섬광 · 비네트 · 번짐 증폭은 2초 동안 스무 번 이어져 화면을 하얗게 띄운다 — 연출이 그릴 때는 그것만 뺀 사본으로 낸다.
+            // 발사 큐의 화면 섬광 · 비네트 · 번짐 증폭은 3초 동안 서른 번 이어져 화면을 하얗게 띄운다 — 연출이 그릴 때는 그것만 뺀 사본으로 낸다.
             fireFeedback = fxDraws ? rail.beamMiniFireFeedback : null,
             // 연출: 미니 레이저가 맞힌 자리(적마다)와 쏜 순간을 알려 덧그림 · 적중 소리 층을 붙인다.
             onHit = (enemy, point) =>

@@ -78,8 +78,8 @@ public class StarSpear : ProjectileBase
     public ParticleSystem SmokeTrail => smoke;
     public ParticleSystem SparkTrail => sparks;
 
-    // 레일건 자동추적 발사 연출(RailSpearFx, 2026-12-20): 본 추적탄은 연출이 대신 그리고(이 Prefab의 몸체 · 비행 자국은 숨긴다),
-    // 충전 소형 추적탄은 덧그림만 더한다. 발사 · 폭발 순간을 연출에 알린다. 풀에서 다시 나올 때 원래대로 돌아간다.
+    // 레일건 자동추적 발사 연출(RailSpearFx, 2026-12-20): 본탄과 소형 추적탄 모두 연출이 대신 그리고
+    // 이 Prefab의 몸체와 비행 자국은 숨긴다. 발사 · 폭발 순간을 연출에 알린다. 풀에서 다시 나올 때 원래대로 돌아간다.
     // fire · hit = 연출이 그리는 탄의 발사 · 폭발 Feedback(파티클 없는 사본). 없으면 이 Prefab의 Feedback을 그대로 쓴다
     // (폭발 Feedback은 창 드론과, 발사 Feedback의 파티클은 창 드론 설정 도구와 같이 쓰므로 원본은 고치지 않는다).
     private RailSpearFx fx;
@@ -329,7 +329,8 @@ public class StarSpear : ProjectileBase
                 DamageTarget(health, hit.ClosestPoint(center));
             }
         }
-        FeedbackDataSO hitFeedback = fxHitFeedback != null ? fxHitFeedback : hitFeedbackData;
+        // 소형 추적탄의 기존 폭발 Feedback은 입자 전용이다. 시안의 고리와 겹쳐서 재생하지 않는다.
+        FeedbackDataSO hitFeedback = fxDrawn && RailEcho ? null : fxHitFeedback != null ? fxHitFeedback : hitFeedbackData;
         if (hitFeedback != null && FeedbackPlayer.Instance != null)
             FeedbackPlayer.Instance.Play(hitFeedback, center);
         if (fx != null) fx.Detonated(fxShot, center, cause == DetonationCause.Wall, swept ? queryHits : null);

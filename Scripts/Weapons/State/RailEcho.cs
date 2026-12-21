@@ -31,7 +31,8 @@ public sealed class RailEchoRequest
 
     // 판정(기본 사격·파괴 광선): 쏘는 자리에서 목표 쪽으로 관통하는 직선
     public float range, halfWidth;
-    // 빛줄기(미니 레이저) 세기 배율: 유지 · 쏘는 순간. 파괴 광선 연출(RailBeamFx)이 그릴 때는 스무 발이 겹쳐 화면을 덮지 않게 낮춘다(기본 1 = 원래 세기).
+    // 빛줄기(미니 레이저) 세기 배율: 유지 · 쏘는 순간. 파괴 광선 연출(RailBeamFx)이 그릴 때는 여러 발이 겹쳐 화면을 덮지 않게 낮춘다(기본 1 = 원래 세기).
+    internal RailBeamFx beamFx;               // 파괴 광선 연출이 소형 광선의 조준선과 본체도 함께 그린다.
     public float beamPowerHold = 1f, beamPowerBurst = 1f;
     // 발사 큐(RailCross — 소리 · 흔들림 · 입자 · 화면 효과) 대신 재생할 Feedback(미니 레이저). 소리는 fireSound로 바꿔 낸다. 없으면 큐 그대로.
     public FeedbackDataSO fireFeedback;
@@ -42,7 +43,7 @@ public sealed class RailEchoRequest
     public StarSpear spearPrefab;
     public float spearRadiusScale = 1f;
     public int spearIndex;
-    public RailSpearFx spearFx;                 // 자동추적 발사 연출(붙었으면 소환한 미니 별창을 넘겨 덧그리게 한다)
+    public RailSpearFx spearFx;                 // 자동추적 발사 연출(붙었으면 소환한 미니 별창을 넘겨 그리게 한다)
     public int spearFxCast;                     // 그 연출이 일제 사격에 준 번호
 
     public Func<bool> guard;                    // false가 되면 아직 쏘지 않은 추가타를 버린다(파괴 광선: 본 레이저가 꺼짐)

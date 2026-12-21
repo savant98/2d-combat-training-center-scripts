@@ -10,6 +10,7 @@ internal static class RailFxKit
 {
     internal const float TAU = 2f * PI;
     internal const uint HOT = 0xfff3d6, ORANGE = 0xffb060, EMBER = 0xc8401a;
+    internal const uint RoseLight = 0xfff2fd, RoseEdge = 0xff99d1, RoseAura = 0xc055b5;
     // 식어 가는 금속 온도(백열 → 주황 → 암적)
     private static readonly uint[] TEMP = { 0xfff3d6, 0xffe0a6, 0xffb060, 0xf08038, 0xd85524, 0xc8401a, 0x8f2c14 };
     // 달아오른 파편이 식어 회색 금속이 되는 색
@@ -51,6 +52,19 @@ internal static class RailFxKit
         float u = 1f - Clamp01(t);
         return 1f - u * u * u;
     }
+    // 시안 coils: 마주 보는 두 쌍의 호(옆에서 본 납작한 고리)
+    internal static void Coils(RailFxCanvas c, float r, float rotation, float p, float aspect, uint aura, uint edge, uint light)
+    {
+        for (int k = 0; k < 2; k++)
+        {
+            float a = rotation + k * PI;
+            c.Ring(0f, 0f, r, .075f, aura, p * .83f, aspect, a - .95f, a + .95f);
+            c.Ring(0f, 0f, r, .03f, edge, p, aspect, a - .92f, a + .92f);
+            c.Ring(0f, 0f, r * 1.12f, .024f, light, p, aspect, a - .8f, a - .28f);
+            c.Ring(0f, 0f, r * 1.12f, .024f, light, p, aspect, a + .28f, a + .8f);
+        }
+    }
+
     internal static float Bump(float x, float c, float w)
     {
         float d = (x - c) / w;

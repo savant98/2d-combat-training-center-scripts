@@ -42,4 +42,16 @@ public sealed class CameraFramingSO : ScriptableObject
     public float lookSmoothTime = .45f;
     [Tooltip("마우스 조준 중 커서 쪽으로 보는 최대 거리(칸). 기본값 0은 몸 중심을 유지한다.")]
     public Vector2 mouseAimLead;
+
+    [Header("사격 중 조준 카메라")]
+    [Tooltip("기본 렌즈에서 조준 방향으로 더 보는 최대 거리(가로·세로 칸). 두 값이 0이면 끈다.")]
+    public Vector2 fireAimLead = new(3.4f, 2f);
+    [Min(0f), Tooltip("조준 방향으로 이동하는 시간(초).")]
+    public float fireAimEnter = .26f;
+    [Min(0f), Tooltip("사격이 멈춘 뒤 마지막 방향을 유지하는 시간(초).")]
+    public float fireAimHold = .12f;
+    [Min(0f), Tooltip("조준이 끝나고 몸 중심으로 돌아오는 시간(초).")]
+    public float fireAimReturn = .36f;
+    [Tooltip("마우스 기본 사격은 커서가 몸 가까이 있을수록 카메라를 덜 이동한다.")]
+    public bool scaleFireAimByCursor = true;
 }

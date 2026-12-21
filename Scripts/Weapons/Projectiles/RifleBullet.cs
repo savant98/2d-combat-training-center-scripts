@@ -4,7 +4,7 @@ using UnityEngine;
 public sealed class RifleBullet : StarShot
 {
     public const float HalfAngle = 20f;
-    [SerializeField, Min(.1f)] private float autoAimRange = 8f;
+    [SerializeField, Min(.1f)] private float autoAimRange = 12f;
     [SerializeField] private RifleSight sightPrefab;
 
     [Header("키보드 조준")]

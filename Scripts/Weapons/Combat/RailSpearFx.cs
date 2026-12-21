@@ -21,7 +21,7 @@ using Tint = RailFxCanvas.Tint;
 // 준비 · 방출 · 발사점 등장 · 소환 Feedback의 파티클은 쓰지 않는다(tools/Unity/PlayerRailgunOverhaulSetup.cs가 비운다).
 // 발사 · 폭발 Feedback은 창 드론과 같이 쓰는 에셋이라 고치지 않고, 파티클만 뺀 레일건용 사본(RailgunWeaponSO.spearFireFeedback ·
 // spearExplosionFeedback)을 본 추적탄에 넘겨 대신 재생하게 한다.
-// 충전 추가타(소형 추적탄)는 탄과 폭발 파티클을 그대로 두고 시안의 덧그림(창끝 충격파 · 폭발의 불꽃과 연기 · 바닥 빛 · 표적의 불씨)과 소리 층만 더한다.
+// 충전 추가타는 사격실의 분홍색 소형 추적탄과 두 겹의 폭발 고리 위에 창끝 충격파 · 불꽃 · 연기 · 바닥 빛과 소리 층을 더한다.
 // 시안과 다른 점(인게임 규칙에 맞춘 것):
 // - 시간과 자리는 실제 일제 사격(StarSpearVolley)을 따른다: 적이 없어 발사를 미루면 마디와 붙든 전류가 그동안 이어지고, 추적탄은 실제 탄의 자리에 그린다.
 //   폭발 자리 · 순간도 실제 판정을 따른다(적 · 벽 · 비행 시간 끝). 대기 중인 추적탄은 시안처럼 발사점에서 제자리로 0.165초에 걸쳐 나온다(판정 자리는 그대로).
@@ -36,6 +36,8 @@ using Tint = RailFxCanvas.Tint;
 public sealed class RailSpearFx : MonoBehaviour
 {
     private const int MaxCasts = 2, MaxMains = 8, MaxMinis = 16, MaxLocks = 6, MaxHits = 6;
+    // 소환·대기 중인 본탄 그림만 축소한다. 비행과 폭발 판정은 원래 크기다.
+    private const float HeldScale = .64f;
     private const int Held = 1, Flying = 2, Burst = 3, Gone = 4;
     private const float FloorReach = 6f;                 // 몸 아래 바닥을 찾는 깊이(칸)
     private const float TrailFloorReach = 14f;           // 발사 자리 아래 바닥을 찾는 깊이(칸)
@@ -49,7 +51,7 @@ public sealed class RailSpearFx : MonoBehaviour
     private const float LockLead = .07f;                 // 걸림 틱: 발사 이만큼 전(초, 시안 값)
     private const float StaticDelay = .06f, StaticRise = .08f, StaticFall = .12f;   // 대기 정전기: 방출 뒤 시작 · 커지는 시간 · 줄어드는 시간(초, 시안 값)
     private const float D = 1f, L = 1f, S = 1f, Z = 1f, N = .35f;   // 시안 조절값(확정): 디테일 · 광량 · 연기 · 아지랑이 100%, 불꽃 35%
-    private const uint BlueLight = 0xe6fcff, BlueEdge = 0x5edaff, BlueAura = 0x227fff, RoseEdge = 0xff99d1;
+    private const uint BlueLight = 0xe6fcff, BlueEdge = 0x5edaff, BlueAura = 0x227fff;
     private const uint White = 0xffffff, Flare = 0xffe0ae, LockColor = 0xff871b;
     private static readonly float[] MoteBorn = { 0f, 80f };
     private static readonly int[] MoteCount = { 12, 10 };
@@ -168,7 +170,7 @@ public sealed class RailSpearFx : MonoBehaviour
     /// <summary>검증용: 준비를 시작한 횟수 · 일제 사격이 붙은 횟수.</summary>
     public int Begun { get; private set; }
     public int Releases { get; private set; }
-    /// <summary>검증용: 이 연출이 그리는 본 추적탄 · 덧그리는 소형 추적탄을 맡은 누적 수.</summary>
+    /// <summary>검증용: 이 연출이 그리는 본 추적탄 · 소형 추적탄을 맡은 누적 수.</summary>
     public int MainsRegistered { get; private set; }
     public int MinisRegistered { get; private set; }
     /// <summary>검증용: 발사 · 폭발을 받은 누적 수(본 추적탄 / 소형 추적탄).</summary>
@@ -266,7 +268,7 @@ public sealed class RailSpearFx : MonoBehaviour
 
     /// <summary>
     /// 소환한 추적탄을 맡는다(StarSpearVolley.Summon · RailEchoShot.SpawnSpear). index = 본 추적탄 차례, mini = 0 본 추적탄 · 1부터 소형 추적탄.
-    /// 본 추적탄은 이 연출이 대신 그리고(탄의 몸체 · 비행 자국을 숨긴다), 소형 추적탄은 덧그림만 더한다.
+    /// 본탄과 소형 추적탄 모두 이 연출이 대신 그린다. 탄의 몸체와 비행 자국은 숨긴다.
     /// </summary>
     internal void Register(int token, StarSpear spear, int index, int mini)
     {
@@ -296,7 +298,7 @@ public sealed class RailSpearFx : MonoBehaviour
         s.tip = spear.transform.position;
         s.radius = spear.ExplosionRadius;
         if (mini <= 0) spear.UseFx(this, s.id, true, rail.spearFireFeedback, rail.spearExplosionFeedback);
-        else spear.UseFx(this, s.id, false);
+        else spear.UseFx(this, s.id, true);
     }
 
     /// <summary>추적탄을 쏜 순간(StarSpear.Launch). position = 쏜 자리, direction = 쏜 방향.</summary>
@@ -1102,27 +1104,28 @@ public sealed class RailSpearFx : MonoBehaviour
 
     // ---------- 그림: 추적탄 ----------
     // 시안 lance(원본 창): 넓은 빛 위에 흰 창날과 두 날개(번짐 없는 원본 그리기).
-    private static void Lance(RailFxCanvas c, float scale, float power, float locked)
+    private static void Lance(RailFxCanvas c, float scale, float power, float locked, bool mini = false)
     {
+        uint light = mini ? RoseLight : BlueLight, edge = mini ? RoseEdge : BlueEdge, aura = mini ? RoseAura : BlueAura;
         c.Save();
         c.Scale(scale, scale);
-        c.Glow(-.04f, 0f, 1.84f, .53f, BlueAura, .87f * power);
-        c.Glow(.28f, 0f, 1.35f, .19f, BlueEdge, .82f * power);
+        c.Glow(-.04f, 0f, 1.84f, .53f, aura, .87f * power);
+        c.Glow(.28f, 0f, 1.35f, .19f, edge, .82f * power);
         poly[0] = -1.24f; poly[1] = 0f; poly[2] = -.32f; poly[3] = -.082f; poly[4] = .75f; poly[5] = -.04f;
         poly[6] = 1.49f; poly[7] = 0f; poly[8] = .75f; poly[9] = .04f; poly[10] = -.32f; poly[11] = .082f;
-        c.Polygon(BlueLight, power, poly);
+        c.Polygon(light, power, poly);
         for (int side = -1; side <= 1; side += 2)
         {
             float h = side * (.25f - .09f * locked);
             poly[0] = -1.26f; poly[1] = h; poly[2] = -.69f; poly[3] = h * 1.12f; poly[4] = .37f; poly[5] = h * .52f;
             poly[6] = 1.15f; poly[7] = 0f; poly[8] = -.4f; poly[9] = h * .43f;
-            c.Polygon(BlueEdge, power, new System.ReadOnlySpan<float>(poly, 0, 10));
-            c.Streak(-1.36f, h, .7f, h * .1f, .026f, BlueLight, power);
-            c.Streak(-1.84f, h * .53f, .81f, 0f, .028f, BlueEdge, power * .72f);
+            c.Polygon(edge, power, new System.ReadOnlySpan<float>(poly, 0, 10));
+            c.Streak(-1.36f, h, .7f, h * .1f, .026f, light, power);
+            c.Streak(-1.84f, h * .53f, .81f, 0f, .028f, edge, power * .72f);
             poly[0] = -.4f; poly[1] = 0f; poly[2] = -.35f; poly[3] = h * 1.75f; poly[4] = -.295f; poly[5] = 0f;
-            c.Polygon(BlueLight, power, new System.ReadOnlySpan<float>(poly, 0, 6));
+            c.Polygon(light, power, new System.ReadOnlySpan<float>(poly, 0, 6));
         }
-        c.Glow(-.34f, 0f, .46f, .46f, BlueLight, power);
+        c.Glow(-.34f, 0f, .46f, .46f, light, power);
         c.Restore();
     }
 
@@ -1169,8 +1172,8 @@ public sealed class RailSpearFx : MonoBehaviour
             c.Save();
             c.Translate(s.drawn.x, s.drawn.y);
             c.Rotate(s.angle);
-            Plasma(c, emerge, emerge, s.focus, ms, s.j);
-            Crawl(c, s.j, ms, 1f, emerge);
+            Plasma(c, HeldScale * emerge, emerge, s.focus, ms, s.j);
+            Crawl(c, s.j, ms, HeldScale, emerge);
             c.Restore();
             return;
         }
@@ -1206,15 +1209,80 @@ public sealed class RailSpearFx : MonoBehaviour
         if (!flying) BurstC(c, k, s, since);
     }
 
-    // 충전 소형 추적탄 한 발: 탄과 폭발 파티클은 그대로 두고 창끝 충격파와 폭발의 불꽃 · 연기만 덧그린다.
+    // 사격실 skills.js의 소형 lance · spearBurst. 소환 중에는 분홍 레일이 닫히고 발사 후에는 88ms 동안 꼬리부터 사라진다.
+    private const float MiniScale = .46f;
+
+    private static void MiniBurst(RailFxCanvas c, float age, float radius, Vector2 point, float theta)
+    {
+        if (age < 0f || age >= 158f) return;
+        float u = age / 158f, fade = (1f - u) * (1f - u), r = radius * Ease(u), w = radius * .68f;
+        c.Save();
+        c.Translate(point.x, point.y);
+        c.Glow(0f, 0f, r * .95f, r * .95f, RoseAura, fade * .78f);
+        c.Glow(0f, 0f, radius * .56f, radius * .3f, 0xffb067, fade * .89f);
+        c.Ring(0f, 0f, r, .115f - .109f * u, RoseEdge, fade * .63f);
+        c.Ring(0f, 0f, r * .94f, .028f, RoseLight, fade * .8f);
+        c.Rotate(theta);
+        c.Polygon(RoseLight, fade, stackalloc float[] { -w, 0f, 0f, -.075f, w, 0f, 0f, .075f });
+        c.Polygon(Flare, fade, stackalloc float[] { 0f, -w * .82f, .04f, 0f, 0f, w * .82f, -.04f, 0f });
+        for (int sign = -1; sign <= 1; sign += 2)
+            for (int j = 0; j < 2; j++)
+            {
+                float a = sign * (j == 0 ? .35f : .92f), x = Cos(a), y = Sin(a);
+                c.Streak(x * r * .73f, y * r * .73f, x * w * .29f, y * w * .29f, .033f, 0xffba68, fade * .93f);
+            }
+        c.Restore();
+    }
+
+    // 실제 소형 탄이 알려 주는 대기·비행·폭발 위치와 시각을 쓴다.
     private void DrawMini(RailFxCanvas c, Cast k, Shot s, float ms, float now)
     {
-        if (s.id == 0 || (s.state != Flying && s.state != Burst)) return;
+        if (s.id == 0 || s.state == Gone) return;
+        c.Neon = 0;
+        c.RoundCap = false;
+        if (s.state == Held)
+        {
+            if (s.spear == null) return;
+            Vector2 at = Local(k, s.tip);
+            float age = now - s.heldAt;
+            float show = Ease(age / .052f), focus = Smooth(0f, Max(.01f, rail.echoInterval * s.i), age);
+            c.Save();
+            c.Translate(at.x, at.y);
+            c.Rotate(LocalAngle(k, Quaternion.Euler(0f, 0f, s.spear.VisualAngle) * Vector3.right));
+            if (focus > .14f)
+            {
+                c.Streak(.75f * MiniScale, 0f, 1.25f * MiniScale * focus, 0f, .022f, RoseEdge, focus);
+                Coils(c, .41f * MiniScale, 0f, focus, .46f, RoseAura, RoseEdge, RoseLight);
+            }
+            Lance(c, MiniScale * show, show, focus, true);
+            c.Restore();
+            return;
+        }
         bool flying = s.state == Flying;
         float t = (now - s.firedAt) * 1000f, since = flying ? -1f : (now - s.arrivedAt) * 1000f;
         if (!flying && since >= MiniLife) return;
         Vector2 o = Local(k, s.origin), e = Local(k, flying ? s.tip : s.point);
         float theta0 = LocalAngle(k, s.direction), len = (e - o).magnitude, theta = len > .01f ? Atan2(e.y - o.y, e.x - o.x) : theta0;
+        float tail = flying ? 0f : Smooth(0f, 88f, since);
+        if (tail < 1f)
+        {
+            float width = MiniScale * (1f - .86f * tail), fade = (1f - tail) * (1f - tail);
+            float x = tail * len, length = len - x;
+            c.Save();
+            c.Translate(o.x, o.y);
+            c.Rotate(theta);
+            c.Streak(x, 0f, length, 0f, width * .53f, RoseAura, .35f * fade);
+            c.Streak(x, 0f, length, 0f, width * .2f, RoseEdge, .82f * fade);
+            c.Streak(x, 0f, length, 0f, width * .085f, RoseLight, fade);
+            c.Glow(0f, 0f, 1.12f * MiniScale, .52f * MiniScale, RoseEdge, 1f - UnitT(t / 116f));
+            if (flying)
+            {
+                c.Translate(len, 0f);
+                Lance(c, MiniScale, 1f, 1f, true);
+            }
+            c.Restore();
+        }
+        MiniBurst(c, since, s.radius, e, theta0);
         Trail(c, k, s, ms, t, since, o, theta0, theta, len);
         if (flying) return;
         // 시안 spearBlast의 소형 부분
@@ -1233,7 +1301,7 @@ public sealed class RailSpearFx : MonoBehaviour
     {
         if (t < 0f) return;
         bool flying = since < 0f, mini = s.i > 0;
-        float sc = mini ? .46f : 1f;
+        float sc = mini ? MiniScale : 1f;
         c.Neon = 1;
         c.RoundCap = true;
         if (!mini && t < 760f)

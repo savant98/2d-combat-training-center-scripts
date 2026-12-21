@@ -52,8 +52,12 @@ public sealed class PlayerSectorAim
     public float MouseOffset => mouseOffset;
     public RifleSight Sight => sight;
 
+    // 카메라는 탄을 보낸 방향을 읽는다. 사격 전 앙각과 사격 뒤 사라지는 조준경은 제외한다.
+    internal Vector2 FiringDirection { get; private set; }
+
     public void Reset()
     {
+        FiringDirection = default;
         elevation = correction = mouseOffset = 0f;
         locked = centering = false;
         tracked = null;
@@ -138,6 +142,7 @@ public sealed class PlayerSectorAim
             correction = 0f;
             if (target == null) direction = axis;
             lastDirection = direction;
+            FiringDirection = firing ? direction : default;
             return firing || (!mouse && elevation != 0f);
         }
         if (target != null && centering)
@@ -183,6 +188,7 @@ public sealed class PlayerSectorAim
         if (mouse && target == null)
             mouseOffset = Mathf.MoveTowards(mouseOffset, 0f, s.halfAngle / ReturnDuration * Time.deltaTime);
         lastDirection = direction;
+        FiringDirection = firing ? direction : default;
         return firing || (!mouse && (elevation != 0f || correction != 0f));
     }
 

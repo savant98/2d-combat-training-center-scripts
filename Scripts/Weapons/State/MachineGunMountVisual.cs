@@ -88,7 +88,7 @@ public class MachineGunMountVisual : WorldEntityBase
     private SoundOptions pendingBoot;
     private const float LensSeat = .507f;
     private MachineGunMountWeaponSO preparing;
-    private float startedAt, sightRange;
+    private float startedAt;
     private float KitTime => preparing != null
         ? Mathf.Min(MachineGunAssembly.Latch, .01f + Time.time - startedAt)
         : MachineGunAssembly.Latch + age;
@@ -175,8 +175,6 @@ public class MachineGunMountVisual : WorldEntityBase
         health = owner != null ? owner.Health : null;
         gun = owner != null && owner.model != null ? owner.model.transform.Find(GunPath) : null;
         side = owner != null && owner.Facing < 0 ? -1f : 1f;
-        var rifle = source?.GetWeaponSet(overrideSet)?.normal as RangedWeaponSO;
-        sightRange = rifle != null && rifle.projectilePrefab is RifleBullet bullet ? bullet.AutoAimRange : 0f;
         // GearVisual에서 참조하는 공용 도형 셰이더가 없는 환경에서는 프리팹의 기존 총열과 오라를 유지한다.
         if (assembly == null && mount != null)
         {
@@ -453,7 +451,7 @@ public class MachineGunMountVisual : WorldEntityBase
 
         if (assembly != null)
         {
-            assembly.Draw(KitTime, gunPosition - bodyPosition, axis, size, sightRange, barrels, spinPhase,
+            assembly.Draw(KitTime, gunPosition - bodyPosition, axis, size, MachineGunWeaponSO.OmniAimRange, barrels, spinPhase,
                 mountForward, barrelRadius, frontSortingOrder, backSortingOrder);
             return;
         }

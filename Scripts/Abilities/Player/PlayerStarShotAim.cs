@@ -112,16 +112,17 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         }
 
         // 부채꼴 조준(키보드 앙각·표적 고정·보정·조준점 재설정)은 공용 규칙이 맡는다. 무기마다 다른 값만 넘긴다.
+        bool omni = weapon is MachineGunWeaponSO;
         return rifle.Resolve(owner, transform, new PlayerSectorAim.Settings
         {
             halfAngle = RifleBullet.HalfAngle,
-            range = bullet.AutoAimRange,
+            range = omni ? MachineGunWeaponSO.OmniAimRange : bullet.AutoAimRange,
             keyboardLimit = bullet.KeyboardAimLimit,
             keyboardSpeed = bullet.KeyboardAimSpeed,
             targets = enemies,
             blockLayer = weapon.platformLayer,
             probeRadius = PlayerAutoAim.ProbeRadius(weapon.projectilePrefab),
-            omni = weapon is MachineGunWeaponSO,
+            omni = omni,
             sightPrefab = bullet.SightPrefab,
         }, origin, firing, pending.Count > 0, out direction, out target);
     }

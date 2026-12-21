@@ -3,13 +3,13 @@ using static UnityEngine.Mathf;
 using static RailFxKit;
 using Tint = RailFxCanvas.Tint;
 
-// 레일건 파괴 광선(Gear 3) 연출 '안 C 전류 수렴'(2026-12-20 사용자 확정안 — "G3도 C").
+// 레일건 파괴 광선(Gear 3). '안 C 전류 수렴'의 본 광선에 사격실 실사형(Review/effects.js의 spine · focused)을 겹친다.
 // 사격실 시안(tools/Art/RailgunPreview/styles/real_g3.js의 preview · previewC · windupC · floorC · fluxC · outletC · bodyC · 흔들림 · 소리,
 // styles/real.js의 beamBody · backLightA · dummyMarks · wallMarks · gunDetail · miniBeamDetail, skills.js의 flux · beamOutlet · coils,
-// laser.js의 railPressure)을 같은 식 · 같은 시드로 옮겼다. 판정 · 시간(준비 1초 · 광선 2초 · 폭 2칸 · 0.1초마다 타격) · 조준은 PlayerLaserBeam 그대로다.
-// - 준비(1초): 코어는 제자리에서 과급되고(푸른 빛), 앞쪽 공기와 바닥에서 총구로 뛰어드는 아크가 점점 잦아진다. 레일 사이로 사다리 아크가 달리고
-//   0.35 · 0.55 · 0.75초에는 굵게 한 번씩 친다. 총구 앞에는 들쭉날쭉한 방전 고리가 조여들고 예고선이 뻗는다. 0.85초부터 방전이 멎고 총구의 백열점만 남는다.
-// - 광선(2초): 곧고 깨끗한 푸른 광선 몸통(가장자리를 따라 흐르는 짧은 빛줄), 총구의 방전 고리, 방출 순간 총구 테두리에서 뒤 · 바깥으로 터지는 방전 관,
+// laser.js의 railPressure)을 같은 식 · 같은 시드로 옮겼다. 판정 · 시간(준비 0.5초 · 광선 3초 · 폭 2칸 · 0.1초마다 타격) · 조준은 PlayerLaserBeam 그대로다.
+// - 준비(0.5초): 코어는 제자리에서 과급되고(푸른 빛), 앞쪽 공기와 바닥에서 총구로 뛰어드는 아크가 점점 잦아진다. 레일 사이로 사다리 아크가 달리고
+//   0.175 · 0.275 · 0.375초에는 굵게 한 번씩 친다. 총구 앞에는 들쭉날쭉한 방전 고리가 조여들고 예고선이 뻗는다. 0.425초부터 방전이 멎고 총구의 백열점만 남는다.
+// - 광선(3초): 타격마다 두꺼워지는 흰 중심광과 푸른 외곽을 따라 흐르는 세 줄의 섬광, 총구의 방전 고리, 방출 순간 총구 테두리에서 뒤 · 바깥으로 터지는 방전 관,
 //   광선 가장자리의 불씨와 열 아지랑이, 뒤쪽 배기 증기, 바닥에 드리우는 푸른 빛. 맞는 표적 · 벽에는 용융 비산 · 녹은 방울 · 연기 기둥 · 달아오른 자국 ·
 //   튀는 전류가 생기고, 타격(0.1초)마다 표적 자리에서 세로 섬광이 번쩍인다.
 // - 종료: 광선이 가늘어지며 꺼지고 축을 따라 열선이 식는다. 가는 연기, 배기구의 큰 증기, 레일 끝에서 떨어지는 식은 방울, 총과 바닥에 남은 방전이 잦아든다.
@@ -20,11 +20,11 @@ using Tint = RailFxCanvas.Tint;
 // - 흔들림: 기존 흔들림(방출 Feedback · 임팩트 · 유지 흔들림)은 그대로 두고 시안의 짧은 흔들림(준비 중 세 번 · 방출 한 번)을 그 위에 더한다.
 // 이 연출이 대신 그리므로 PlayerLaserBeam의 예고선 · 조준 표식 · 광선 · 포구 별 · 벽 임팩트 · 입자는 켜지 않고,
 // 방출 · 임팩트 · 적중 Feedback의 파티클은 쓰지 않는다(tools/Unity/PlayerRailgunOverhaulSetup.cs가 비운다).
-// 충전 추가타(소형 광선)는 제 모습 그대로 두고 시안의 덧그림(열 아지랑이 · 출발점과 적중점의 불꽃 · 식는 열선)과 적중 소리 층만 더한다.
-// 다만 2초 동안 스무 발이 이어지므로 빛줄기 세기는 시안 값(유지 0.47 · 쏘는 순간 0.95)으로 낮추고, 발사 큐(RailCross)는 화면 섬광 · 비네트 · 번짐 증폭을 뺀
+// 충전 추가타는 시안의 분홍 조준 코일과 빛줄기에 열 아지랑이 · 출발점과 적중점의 불꽃 · 식는 열선을 겹친다.
+// 다만 3초 동안 서른 발이 이어지므로 빛줄기 세기는 시안 값(유지 0.47 · 쏘는 순간 0.95)으로 낮추고, 발사 큐(RailCross)는 화면 섬광 · 비네트 · 번짐 증폭을 뺀
 // 사본 Feedback(RailgunWeaponSO.beamMiniFireFeedback — 소리 · 흔들림 · 입자는 그대로)으로 낸다. 원본 큐는 건드리지 않는다.
 // 시안과 다른 점(인게임 규칙에 맞춘 것):
-// - 꺼지는 때: 시안은 2초를 다 쏜 뒤 0.15초에 걸쳐 가늘어지지만, 실제 판정은 마지막 0.15초 동안 가늘어져 2초에 끝난다. 그림은 판정을 따른다
+// - 꺼지는 때: 시안은 3초를 다 쏜 뒤 0.15초에 걸쳐 가늘어지지만, 실제 판정은 마지막 0.15초 동안 가늘어져 3초에 끝난다. 그림은 판정을 따른다
 //   (종료 그림 · 종료 층이 시작하는 '멈춤' = 끝나기 0.15초 전, 기존 종료 임팩트가 나는 순간).
 // - 축 · 길이 · 벽은 실제 광선(PlayerLaserBeam)을 따른다: 쏘는 동안 조준을 돌리면 그림도 함께 돌고, 꺼진 뒤에는 멈춘 자리에 남는다.
 // - 접촉점은 실제로 피해를 받은 적(최대 6)과 광선이 막힌 벽이다. 적이 광선에 들어오면 생기고, 벗어나거나 쓰러지면 그때부터 식는다(적마다 제 시계).
@@ -41,7 +41,7 @@ using Tint = RailFxCanvas.Tint;
 [DefaultExecutionOrder(124)]
 public sealed class RailBeamFx : MonoBehaviour
 {
-    private const int MaxContacts = 6, WallSlot = MaxContacts, MaxMinis = 8, MaxMiniHits = 4, PoolDrops = 4, EndDrops = 4;
+    private const int MaxContacts = 6, WallSlot = MaxContacts, MaxMinis = 10, MaxMiniHits = 4, PoolDrops = 4, EndDrops = 4;
     private const int TrackSize = 64;
     private const float TrackStep = 30f;                 // 방출 자리 기록 간격(ms) — 64칸이면 1.9초
     private const float FloorReach = 6f;                 // 바닥을 찾는 깊이(칸)
@@ -50,16 +50,19 @@ public sealed class RailBeamFx : MonoBehaviour
     private const float AfterLife = 1350f, CutLife = 300f;   // 광선이 꺼진 뒤 총 둘레 그림이 이어지는 시간(ms): 끝까지 쏨 · 끊김
     private const float VoiceFade = .06f;                // 끊길 때 준비 층 · 유지 층이 줄어드는 시간(초)
     private const float D = 1f, L = 1f, S = 1f, Z = 1f, N = .35f;   // 시안 조절값(확정): 디테일 · 광량 · 연기 · 아지랑이 100%, 불꽃 35%
-    private const float BeamDim = .6f;                   // 광선 몸통 세기(시안 BEAM_DIM — 2초 동안 화면을 가로지르는 빛이라 한 번 더 낮춘다)
+    private const float BeamDim = .6f;                   // 광선 몸통 세기(시안 BEAM_DIM — 3초 동안 화면을 가로지르는 빛이라 한 번 더 낮춘다)
     // 충전 소형 광선(RailEchoShot)의 빛줄기 세기: 유지 · 쏘는 순간. 시안 drawBeam은 소형 광선 몸통을 p × (.47 + .48 × 터짐)으로 긋는다
     // (같은 축의 앞선 발이 겹쳐도 흰 막으로 덮이지 않게). PlayerLaserBeam이 이 연출이 그릴 때 요청에 실어 보낸다.
     internal const float MiniPowerHold = .47f, MiniPowerBurst = .95f;
     private const uint BlueLight = 0xe6fcff, BlueEdge = 0x5edaff, BlueAura = 0x227fff, White = 0xffffff;
-    private static readonly float[] IgniteAt = { 350f, 550f, 750f };
+    private static readonly float[] IgniteAt = { 175f, 275f, 375f };
     // 광선 몸통 번짐의 세로 그라디언트(시안 flux): 위치(0~1)와 불투명도(00 · 36 · 90 · b2 · ff)
     private static readonly float[] FluxStops = { 0f, .27f, .34f, .41f, .5f, .59f, .66f, .73f, 1f };
     private static readonly float[] FluxAlphas = { 0f, .2118f, .5647f, .698f, 1f, .698f, .5647f, .2118f, 0f };
-    private static readonly float[] bandY = new float[9];
+    // 실사형의 푸른 외곽. 중심에서 양쪽으로 원래 광선 폭의 0.48배 떨어진 곳이 가장 밝다.
+    private static readonly float[] FocusStops = { -1f, -.56f, -.48f, -.35f, 0f, .35f, .48f, .56f, 1f };
+    private static readonly float[] FocusAlphas = { 0f, 56f / 255f, 192f / 255f, .4f, 0f, .4f, 192f / 255f, 56f / 255f, 0f };
+    private static readonly float[] bandY = new float[FluxStops.Length];
     private static readonly float[] poly = new float[8];
 
     // 광선(또는 소형 광선) 축: 연출 좌표
@@ -126,12 +129,13 @@ public sealed class RailBeamFx : MonoBehaviour
         }
     }
 
-    // 충전 소형 광선 한 발(덧그림용)
+    // 충전 소형 광선 한 발. 발사 뒤에는 풀로 돌아간 투사체를 참조하지 않는다.
     private sealed class Mini
     {
         internal bool used;
         internal int n, i;                     // 묶음 번호(쏜 타격 차례) · 묶음 안 차례(1부터)
-        internal float firedAt, holdOnly, hold, peak;
+        internal bool drawCore;
+        internal float firedAt, holdOnly, hold, peak, thin, settle, burst, powerHold, powerBurst;
         internal Axis ax;
         internal float floor = float.NaN;
         internal int hitCount;
@@ -152,6 +156,7 @@ public sealed class RailBeamFx : MonoBehaviour
     private RailFxCanvas ground, body, top;
     private readonly Contact[] contacts = new Contact[MaxContacts + 1];
     private readonly Mini[] minis = new Mini[MaxMinis];
+    private readonly RailEchoShot[] previews = new RailEchoShot[4];
     private readonly Voice windupVoice = new(), sustainVoice = new();
     private readonly Track[] ventTrack = { new(TrackSize, TrackStep), new(TrackSize, TrackStep) };
     private readonly Track dustTrack = new(TrackSize, TrackStep);
@@ -384,6 +389,19 @@ public sealed class RailBeamFx : MonoBehaviour
         else if (stopAt < 0f && cutAt < 0f) Cut(Time.time);
     }
 
+    internal bool ShowMiniPreview(RailEchoShot shot)
+    {
+        if (!active || !isActiveAndEnabled || shot == null) return false;
+        for (int i = 0; i < previews.Length; i++)
+        {
+            RailEchoShot old = previews[i];
+            if (old != null && old != shot && old.isActiveAndEnabled && old.IsSummoning) continue;
+            previews[i] = shot;
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>충전 소형 광선이 피해를 준 적(RailEcho.Cast — 쏘는 순간, MiniFired 바로 앞에 온다). point = 그 적의 빛줄기 위 자리.</summary>
     internal void MiniHit(EnemyHealth enemy, Vector2 point)
     {
@@ -419,10 +437,16 @@ public sealed class RailBeamFx : MonoBehaviour
         e.n = tick;
         e.i = shot.Index + 1;
         e.firedAt = Time.time;
-        e.ax = MakeAxis(Local(shot.Origin), LocalDir(shot.Direction), shot.Length, false);
+        e.ax = MakeAxis(Local(shot.Origin), LocalDir(shot.Direction), shot.Length, shot.Blocked);
         e.holdOnly = shot.HoldTime * 1000f;
         e.hold = (shot.HoldTime + shot.FadeTime) * 1000f;
         e.peak = shot.PeakHalfWidth;
+        e.drawCore = shot.UsesSkillFx;
+        e.thin = shot.ThinHalfWidth;
+        e.settle = shot.SettleTime * 1000f;
+        e.burst = shot.BurstTime * 1000f;
+        e.powerHold = shot.BeamPowerHold;
+        e.powerBurst = shot.BeamPowerBurst;
         e.floor = FloorBelow(World(e.ax.P(.1f, 0f)));
         e.hitCount = 0;
         for (int n = 0; n < hits; n++)
@@ -485,6 +509,7 @@ public sealed class RailBeamFx : MonoBehaviour
         source = null;
         weapon = null;
         foreach (Contact k in contacts) k?.Free();
+        System.Array.Clear(previews, 0, previews.Length);
         foreach (Mini e in minis)
             if (e != null)
                 e.used = false;
@@ -769,7 +794,7 @@ public sealed class RailBeamFx : MonoBehaviour
                 EndCast(false);
                 return;
             }
-            // 굵은 레일 방전마다 짧게 흔든다(시안 0.35 · 0.55 · 0.75초)
+            // 굵은 레일 방전마다 짧게 흔든다(시안 0.175 · 0.275 · 0.375초)
             while (ignited < IgniteAt.Length && ms >= IgniteAt[ignited])
             {
                 Kick(Pick(rail.beamIgniteKickFeedbacks, ignited));
@@ -949,6 +974,7 @@ public sealed class RailBeamFx : MonoBehaviour
             BeamBody(body, ms, t, q, on, stopT, natural, now);
             BodyC(body, ms, t, q, on, natural, now);
         }
+        DrawMiniPreviews(body);
         foreach (Mini e in minis)
             if (e.used)
                 DrawMini(body, e, now);
@@ -961,7 +987,7 @@ public sealed class RailBeamFx : MonoBehaviour
     }
 
     // 타격 박자(0.1초마다 1 → 0으로 꺼지는 값). t = 방출 뒤 ms.
-    private float BeatAt(float t) => Exp(-((t + tickMs - firstTickMs) % tickMs) / 33f);
+    private float BeatAt(float t, float decayMs = 33f) => Exp(-((t + tickMs - firstTickMs) % tickMs) / decayMs);
 
     // 시안 drawBeam의 광선 폭: 방출 순간 터졌다가 제 폭으로 돌아오고 타격마다 살짝 부푼다.
     private float Width(float t, float fade)
@@ -1065,7 +1091,7 @@ public sealed class RailBeamFx : MonoBehaviour
         c.ArcRing(0f, 0f, 1.41f - 1.05f * u, b + 800f, p * (.35f + .65f * calm), .018f, 8, .62f);
         c.ArcRing(0f, 0f, .57f + .48f * u, b + 850f, p * (.35f + .65f * calm), .014f, 6, .54f);
         c.Neon = 0;
-        if (calm < 1f) Coils(c, .57f + .48f * u, -4f * u, p * (1f - calm), .54f);
+        if (calm < 1f) Coils(c, .57f + .48f * u, -4f * u, p * (1f - calm), .54f, BlueAura, BlueEdge, BlueLight);
         c.RoundCap = false;
         for (int sign = -1; sign <= 1; sign += 2)
         {
@@ -1083,24 +1109,11 @@ public sealed class RailBeamFx : MonoBehaviour
         c.Restore();
     }
 
-    // 시안 coils: 마주 보는 두 쌍의 호(옆에서 본 납작한 고리)
-    private static void Coils(RailFxCanvas c, float r, float rotation, float p, float aspect)
-    {
-        for (int k = 0; k < 2; k++)
-        {
-            float a = rotation + k * PI;
-            c.Ring(0f, 0f, r, .075f, BlueAura, p * .83f, aspect, a - .95f, a + .95f);
-            c.Ring(0f, 0f, r, .03f, BlueEdge, p, aspect, a - .92f, a + .92f);
-            c.Ring(0f, 0f, r * 1.12f, .024f, BlueLight, p, aspect, a - .8f, a - .28f);
-            c.Ring(0f, 0f, r * 1.12f, .024f, BlueLight, p, aspect, a + .28f, a + .8f);
-        }
-    }
-
     // 앞쪽 공기와 바닥에서 총구로 뛰어드는 아크, 레일 사다리 아크, 코어 과급, 총구의 백열점.
     private void WindupC(RailFxCanvas c, float ms)
     {
         float u = UnitT(ms / first), F = muzzleFloor, calm = 1f - Smooth(.85f, .93f, u), bucket = Floor(ms / 22f);
-        float mx = ax.o.x, my = ax.o.y, p = Smooth(150f, 850f, ms) * calm, sx = ax.sx;
+        float mx = ax.o.x, my = ax.o.y, p = Smooth(.15f, .85f, u) * calm, sx = ax.sx;
         c.Neon = 1;
         c.RoundCap = true;
         for (int j = 0; j < 4; j++)
@@ -1116,8 +1129,8 @@ public sealed class RailBeamFx : MonoBehaviour
         {
             EnterGun(c);
             // 레일 사다리 아크(뒤에서 앞으로, 점점 빨라진다)
-            float period = 150f - 90f * Smooth(200f, 850f, ms), x = .4f + 1.35f * (ms % period / period);
-            c.Arc(x, -.15f, x + .05f, .15f, bucket * 7f + 5f, (.35f + .65f * p) * calm * Smooth(60f, 200f, ms) * L * D, .014f);
+            float period = 150f - 90f * Smooth(.2f, .85f, u), x = .4f + 1.35f * (ms % period / period);
+            c.Arc(x, -.15f, x + .05f, .15f, bucket * 7f + 5f, (.35f + .65f * p) * calm * Smooth(.06f, .2f, u) * L * D, .014f);
             c.Dot(Tint.Blue, x, 0f, .2f, .22f, .4f * p * L);
             for (int i = 0; i < IgniteAt.Length; i++)
             {
@@ -1165,6 +1178,7 @@ public sealed class RailBeamFx : MonoBehaviour
         float width = Width(t, fade), len = ax.len, beat = BeatAt(t), w = width * .54f;
         Enter(c, ax);
         Flux(c, len, width, fade * BeamDim, t);
+        FocusedBeam(c, len, width, fade, t);
         // 총구: 도는 코일 대신 깜박이는 방전 고리(옆에서 본 납작한 타원)
         c.Neon = 0;
         c.Glow(0f, 0f, w * 1.6f, w * 1.77f, BlueEdge, fade);
@@ -1187,31 +1201,75 @@ public sealed class RailBeamFx : MonoBehaviour
     }
 
     // 시안 flux: 광선 몸통. 세로로 번지는 띠 위에 네 겹의 빛줄, 위아래 가장자리 선과 가장자리를 따라 흐르는 짧은 빛줄.
-    private static void Flux(RailFxCanvas c, float len, float width, float power, float age)
+    private static void Flux(RailFxCanvas c, float len, float width, float power, float age, bool mini = false)
     {
         if (power < .002f || width <= .001f) return;
+        uint edge = mini ? RoseEdge : BlueEdge, light = mini ? RoseLight : BlueLight, aura = mini ? RoseAura : BlueAura;
         c.Neon = 0;
         c.RoundCap = false;
         for (int i = 0; i < FluxStops.Length; i++) bandY[i] = width * (2.7f * FluxStops[i] - 1.35f);
-        c.Band(0f, len, bandY, FluxAlphas, BlueAura, .82f * power);
-        c.Streak(0f, 0f, len, 0f, width * .78f, BlueAura, power * .42f);
-        c.Streak(0f, 0f, len, 0f, width * .53f, BlueEdge, power * .68f);
-        c.Streak(0f, 0f, len, 0f, width * .31f, BlueLight, power);
+        c.Band(0f, len, bandY, FluxAlphas, aura, .82f * power);
+        c.Streak(0f, 0f, len, 0f, width * .78f, aura, power * .42f);
+        c.Streak(0f, 0f, len, 0f, width * .53f, edge, power * .68f);
+        c.Streak(0f, 0f, len, 0f, width * .31f, light, power);
         c.Streak(0f, 0f, len, 0f, width * .12f, White, power);
         for (int sign = -1; sign <= 1; sign += 2)
         {
             float y = width * .5f * sign;
-            c.Streak(0f, y, len, 0f, .033f * width, BlueEdge, power * .91f);
-            c.Streak(0f, y * .79f, len, 0f, .015f * width, BlueLight, power * .72f);
+            c.Streak(0f, y, len, 0f, .033f * width, edge, power * .91f);
+            c.Streak(0f, y * .79f, len, 0f, .015f * width, light, power * .72f);
+            if (mini) continue;
             for (int j = 0; j < 5; j++)
             {
                 float x = (age * .031f + 3.47f * j + (sign > 0 ? 1.74f : 0f)) % 17.35f;
                 if (x >= len) continue;
                 float d = Min(1.74f + .37f * Sin(j + sign), len - x);
-                c.Streak(x, y * 1.08f, d, 0f, .027f, BlueLight, .71f * power);
-                c.Streak(x, y * .63f, d * .57f, 0f, .049f, BlueLight, .45f * power);
+                c.Streak(x, y * 1.08f, d, 0f, .027f, light, .71f * power);
+                c.Streak(x, y * .63f, d * .57f, 0f, .049f, light, .45f * power);
             }
         }
+    }
+
+    // 사격실 실사형. 기존 광선에만 더하고 분홍색 추가타와 총구·착탄 효과의 광량은 유지한다.
+    private void FocusedBeam(RailFxCanvas c, float len, float width, float fade, float t)
+    {
+        if (len <= 0f || width < .01f || fade < .005f) return;
+        const uint blueFire = 0x125cff, edge = 0x499cff, ice = 0xacf2ff;
+        float pulse = BeatAt(t, 34f) * .04f;
+        for (int i = 0; i < FocusStops.Length; i++) bandY[i] = width * FocusStops[i];
+        c.Band(0f, len, bandY, FocusAlphas, blueFire, .89f * fade);
+        c.Streak(0f, 0f, len, 0f, width * (.39f + pulse), edge, .36f * fade);
+        c.Streak(0f, 0f, len, 0f, width * (.21f + pulse), White, .89f * fade);
+
+        // 총구보다 뒤에서 시작하는 섬광과 벽에 닿은 섬광만큼은 광선 양 끝에서 잘라 낸다.
+        c.Save();
+        c.Clip(1f, 0f, 0f);
+        c.Clip(-1f, 0f, len);
+        for (int sign = -1; sign <= 1; sign += 2)
+        {
+            float side = sign * width;
+            c.Streak(0f, side * .43f, len, 0f, width * .055f, edge, .66f * fade);
+            c.Streak(0f, side * .49f, len, 0f, width * .018f, ice, .86f * fade);
+            c.Streak(0f, side * .32f, len, 0f, width * .055f, ice, .79f * fade);
+            c.Streak(0f, side * .555f, len, 0f, width * .028f, edge, .91f * fade);
+            for (int j = 0; j < 3; j++)
+            {
+                float span = 4.1f + 1.65f * j, speed = .049f - .008f * j;
+                float y = side * (.245f + .136f * j), d = span * (.4f + .12f * Sin(2.7f * j + t * .009f + sign));
+                float start = (t * speed + 2.3f * j + sign * .81f + span) % span - span;
+                for (float x = start; x < len; x += span)
+                {
+                    poly[0] = x; poly[1] = y;
+                    poly[2] = x + d; poly[3] = y + side * .058f;
+                    poly[4] = x + d + .36f; poly[5] = y;
+                    poly[6] = x + d; poly[7] = y - side * .026f;
+                    c.Polygon(ice, .8f * fade, poly);
+                    c.Streak(x + d * .61f, y, d * .43f, 0f, width * .022f, White, .97f * fade);
+                    if (j == 2) c.Glow(x + d, y, width * .51f, width * .14f, edge, .85f * fade);
+                }
+            }
+        }
+        c.Restore();
     }
 
     // 세로로 긴 마름모 섬광(x를 중심으로 위아래 tall, 좌우 thin)
@@ -1235,7 +1293,7 @@ public sealed class RailBeamFx : MonoBehaviour
         c.Glow(0f, 0f, w * 1.6f, w * 1.77f, BlueEdge, power);
         c.Glow(0f, 0f, w * .78f, w * 1.44f, BlueLight, power);
         c.RoundCap = true;
-        Coils(c, w * 1.12f, age * .004f, power, .31f);
+        Coils(c, w * 1.12f, age * .004f, power, .31f, BlueAura, BlueEdge, BlueLight);
         if (width > 1f)
         {
             for (int i = 0; i < 2; i++)
@@ -1543,8 +1601,41 @@ public sealed class RailBeamFx : MonoBehaviour
             }
     }
 
-    // ---------- 그림: 충전 소형 광선의 덧그림(시안 miniBeamDetail) ----------
-    // 소형 광선은 제 모습(RailEchoShot) 그대로 두고 열 아지랑이, 출발점과 적중점의 불꽃, 식는 열선만 더한다.
+    // ---------- 그림: 충전 소형 광선(시안 drawBeam · miniBeamDetail) ----------
+    private void DrawMiniPreviews(RailFxCanvas c)
+    {
+        for (int i = 0; i < previews.Length; i++)
+        {
+            RailEchoShot shot = previews[i];
+            if (shot == null || !shot.isActiveAndEnabled || !shot.IsSummoning || !shot.UsesSkillFx)
+            {
+                previews[i] = null;
+                continue;
+            }
+            float u = Smooth(0f, 1f, shot.SummonProgress);
+            Axis ax = MakeAxis(Local(shot.Emitter), LocalDir(shot.transform.right), 7f, false);
+            Enter(c, ax);
+            c.Neon = 0;
+            c.RoundCap = false;
+            Coils(c, .42f - .19f * u, 0f, u, .59f, RoseAura, RoseEdge, RoseLight);
+            c.Streak(0f, 0f, ax.len * u, 0f, .024f, RoseEdge, .73f * u);
+            c.Glow(0f, 0f, .47f, .47f, RoseEdge, u);
+            c.Restore();
+        }
+    }
+
+    private static void MiniOutlet(RailFxCanvas c, float x, float width, float age, float power)
+    {
+        float w = .54f * width;
+        c.Save();
+        c.Translate(x, 0f);
+        if (x > 0f) c.Scale(-1f, 1f);
+        c.Glow(0f, 0f, w * 1.6f, w * 1.77f, RoseEdge, power);
+        c.Glow(0f, 0f, w * .78f, w * 1.44f, RoseLight, power);
+        Coils(c, w * 1.12f, age * .004f, power, .31f, RoseAura, RoseEdge, RoseLight);
+        c.Restore();
+    }
+
     private void DrawMini(RailFxCanvas c, Mini e, float now)
     {
         float age = (now - e.firedAt) * 1000f;
@@ -1559,6 +1650,15 @@ public sealed class RailBeamFx : MonoBehaviour
         {
             float p = 1f - Smooth(e.holdOnly, hold, age);
             Enter(c, e.ax);
+            if (e.drawCore)
+            {
+                float width = 2f * Lerp(e.peak, e.thin, Smooth(0f, e.settle, age));
+                float power = p * Lerp(e.powerBurst, e.powerHold, Smooth(0f, e.burst, age));
+                Flux(c, e.ax.len, width, power, age, true);
+                MiniOutlet(c, 0f, width, age, p);
+                if (e.ax.blocked) MiniOutlet(c, e.ax.len, width, age, p);
+                c.RoundCap = true;
+            }
             for (int side = -1; side <= 1; side += 2) c.Haze(.3f, view - .3f, side * w * .78f, .02f, 2.4f, age * .016f + side, .2f * p * Z, 0xffe2f2, .011f);
             c.Restore();
         }
