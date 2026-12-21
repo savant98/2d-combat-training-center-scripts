@@ -25,6 +25,17 @@ public class RoomTrigger : MonoBehaviour, IInteractable
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() => Interacted = null;
 
+    private RecoveryPadView recoveryPad;
+    private bool entrancePowered = true;
+
+    // 설비의 OnEnable과 입구의 Awake 호출 순서와 무관하게 전원 상태를 적용한다.
+    internal bool SetSelfTrainingPower(bool powered)
+    {
+        if (selfTrainingPanel == null) return false;
+        entrancePowered = powered;
+        if (recoveryPad != null) recoveryPad.gameObject.SetActive(powered);
+        return true;
+    }
     private bool playerInside;
     // Lobby 안내가 입구를 잠가 둔 동안에는 상호작용 표시를 띄우지 않는다(LobbyInteractionLock).
     private bool blocked;
@@ -41,6 +52,19 @@ public class RoomTrigger : MonoBehaviour, IInteractable
     }
     private void Awake()
     {
+        // 목적지와 상호작용 UI는 기존 트리거가 계속 담당한다.
+        if (selfTrainingPanel != null)
+        {
+            selfTrainingPanel.transform.Find("Model")?.gameObject.SetActive(false);
+            recoveryPad = RecoveryPadView.Create(transform, selfTrainingPanel.transform.localPosition, true);
+            recoveryPad.gameObject.SetActive(entrancePowered);
+        }
+        else if (transform.Find("StagePortal") is Transform stage)
+        {
+            stage.gameObject.SetActive(false);
+            transform.Find("PanelParticle")?.gameObject.SetActive(false);
+            recoveryPad = RecoveryPadView.Create(transform, Vector3.down, false);
+        }
         WorldInteractionBindingHint.Bind(interactUI);
         if (interactUI != null)
             interactUI.alpha = 0;
@@ -60,6 +84,7 @@ public class RoomTrigger : MonoBehaviour, IInteractable
             return;
 
         playerInside = true;
+        if (recoveryPad != null) recoveryPad.Focus(true);
         blocked = LobbyInteractionLock.IsBlocked(this);
 
         if (interactUI != null && !blocked)
@@ -74,6 +99,7 @@ public class RoomTrigger : MonoBehaviour, IInteractable
             return;
 
         playerInside = false;
+        if (recoveryPad != null) recoveryPad.Focus(false);
 
         if (interactUI != null)
         {
@@ -100,6 +126,11 @@ public class RoomTrigger : MonoBehaviour, IInteractable
             interactUI.DOFade(0f, 0.3f);
 
         Interacted?.Invoke(this);
+        if (TryGetComponent<TrainingAscent>(out var ascent) && ascent.isActiveAndEnabled)
+        {
+            ascent.RequestReturn(player);
+            return;
+        }
 
         // Menu를 연다면
         if (selfTrainingPanel != null)
@@ -144,8 +175,9 @@ public class RoomTrigger : MonoBehaviour, IInteractable
         TrainingRoomHost host = room != null ? room.GetComponent<TrainingRoomHost>() : null;
         return host != null && host.entryPoint != null ? host.entryPoint : teleportPoint;
     }
-    private void EnterRoom()
+    internal void EnterRoom()
     {
+        if (recoveryPad != null) recoveryPad.Charge();
         RoomTransitionManager.Instance.RequestTransition(
                 new RoomTransitionRequest
                 {

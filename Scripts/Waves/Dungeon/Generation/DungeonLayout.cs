@@ -121,6 +121,9 @@ public sealed class DungeonLayout
     public int bossRoom = -1;
     /// <summary>짝지은 텔레포트(생성 규칙 v2). padA·padB는 각 방 템플릿 맵 층에서 읽은 텔레포트 항목 순번(0부터).</summary>
     public readonly System.Collections.Generic.List<DungeonTeleportLink> teleports = new();
+    /// <summary>필수 목표 수에 포함하지 않는 별도 수행판 슬롯.</summary>
+    public readonly Dictionary<int, int> missionSlots = new();
+
     /// <summary>
     /// 목표 배치(생성 규칙 v3-12). 목표 SO(<see cref="DungeonObjectiveSO.TryPlace"/>)가 텔레포트 뒤 별도 난수로 고른 방·슬롯·진행 번호.
     /// 목표가 없는 던전이면 비어 있다.

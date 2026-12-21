@@ -1044,7 +1044,9 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
     }
 
     /// <summary>7차: 배율 단계를 바꾼다(0 전체 · 1 중간 · 2 확대 — 쓸 수 있는 단계로 자른다). 보이던 가운데를 유지한다. 바뀌었으면 true.</summary>
-    public bool SetZoom(int level)
+    public bool SetZoom(int level) => SetZoom(level, null);
+
+    private bool SetZoom(int level, Vector2? anchor)
     {
         EnsureInit();
         if (model == null || mapGraphic == null)
@@ -1054,14 +1056,18 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
         }
         ComputeZoom();
         level = Mathf.Clamp(level, 0, zoomCount - 1);
-        if (level == zoomLevel)
+        if (level == zoomLevel && (level != 0 || pan == Vector2.zero))
         {
             UpdateControls();
             return false;
         }
         var keep = view.center;
         zoomLevel = level;
-        pan = keep - DungeonMapMesh.FitFloor(model, CurrentRoom, MapArea, mapPadding, minPitch, maxPitch, Vector2.zero, false, PitchForLevel(level)).center;
+        var fitted = DungeonMapMesh.FitFloor(model, CurrentRoom, MapArea, mapPadding, minPitch, maxPitch, Vector2.zero, false, PitchForLevel(level));
+        // 전체 보기에서는 편향을 없애고, 휠 확대 중에는 가리키던 지형을 고정한다.
+        if (anchor.HasValue && view.pitch > 0)
+            keep += (anchor.Value - MapArea.center) * (1f/view.pitch - 1f/fitted.pitch);
+        pan = level == 0 ? Vector2.zero : keep - fitted.center;
         RefitView();
         return true;
     }
@@ -1108,15 +1114,35 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
     }
 
     /// <summary>휠 한 칸 = 한 단계(위 = 확대). wheelCooldown 안의 다음 칸은 무시한다. 바뀌었으면 true.</summary>
-    public bool PointerScroll(float delta)
+    public bool PointerScroll(float delta) => PointerScrollAt(delta, null);
+
+    public bool PointerScrollAt(float delta, Vector2? local)
     {
         if (!AcceptsPointer || state == TerminalState.ConfirmPopup || state == TerminalState.Cctv || IsWaveMode || Mathf.Abs(delta) < 1e-3f) return false;
         if (state == TerminalState.Menu) EnterMapDetail(false);
         if (clock - lastWheel < wheelCooldown) return false;
         lastWheel = clock;
-        bool changed = delta > 0f ? SetZoom(zoomLevel + 1) : SetZoom(zoomLevel - 1);
+        bool changed = SetZoom(zoomLevel + (delta > 0 ? 1 : -1), local);
         if (changed) PlayUiFeedback(moveFeedback);
         return changed;
+    }
+
+    /// <summary>알려진 방을 누르면 같은 지도에서 그 방의 지형까지 확대한 상태로 맞춘다.</summary>
+    public void FocusMapRoom(Vector2 local)
+    {
+        if (!AcceptsPointer || model == null || state != TerminalState.MapDetail || IsWaveMode) return;
+        var area = MapArea;
+        foreach (var room in model.rooms)
+        {
+            if (!DungeonMapMesh.IsDrawable(room.room, false) || room.silhouette == null
+                || !view.RoomViewFor(area, room).CellRect(room.silhouette.bounds).Contains(local)) continue;
+            zoomLevel = zoomCount - 1;
+            var fitted = DungeonMapMesh.FitFloor(model, CurrentRoom, area, mapPadding, minPitch, maxPitch,
+                Vector2.zero, false, PitchForLevel(zoomLevel));
+            pan = room.unitBounds.center - fitted.center;
+            RefitView();
+            return;
+        }
     }
 
     /// <summary>끌기 시작(지도 영역 로컬 점).</summary>
@@ -1491,10 +1517,26 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
             var levers = ObjectiveAlive() && objectiveSource.HasObjective ? objectiveSource.ObjectiveMarkers : null;
             if (levers == null || levers.Count == 0) mask &= ~(1 << DungeonMapMesh.LegendLever);
         }
+        if (!IsWaveMode && FloorActive())
+            foreach (var room in source.Rooms)
+                if (room.leverDistance > 0)
+                {
+                    mask |= 1 << DungeonMapMesh.LegendMission;
+                    break;
+                }
         mask = ApplyMineLegend(mask);   // 폐광 3차: 광차·소환 지점·경유지·하역장 칸
         legendGraphic.LegendMask = mask;
         var root = legendGraphic.rectTransform;
         float spacing = legendGraphic.LegendSpacing;
+        const string mission = "LegendLabel15";
+        // 기존 현장 단말기에도 동일한 폭과 글꼴의 범례를 붙인다.
+        if ((mask & (1 << DungeonMapMesh.LegendMission)) != 0 && root.Find(mission) == null
+            && root.Find("LegendLabel7") is RectTransform sourceLabel)
+        {
+            var label = Instantiate(sourceLabel, root, false);
+            label.name = mission;
+            label.GetComponent<TMP_Text>().text = DungeonUiText.Static("추가 임무");
+        }
         for (int i = 0; i < DungeonMapMesh.LegendChips; i++)
         {
             if (!(root.Find("LegendLabel" + i) is RectTransform label)) continue;
@@ -1837,6 +1879,8 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
         view = DungeonMapMesh.FitFloor(model, CurrentRoom, area, mapPadding, minPitch, maxPitch, pan, false, zoom);
         // 범위 끝에서 더 밀리지 않게 실제로 적용된 이동량으로 되돌린다.
         pan = view.center - DungeonMapMesh.FitFloor(model, CurrentRoom, area, mapPadding, minPitch, maxPitch, Vector2.zero, false, zoom).center;
+        view.showTerrain = zoomCount > 1 && zoomLevel == zoomCount - 1;
+        UpdateDistances(area);
         mapGraphic.SetFloor(model, CurrentRoom, view, detailSource, ObjectiveAlive() ? objectiveSource.ObjectiveMarkers : null);
         RebuildCurrent();
         RefreshMineCarts();
@@ -1874,8 +1918,53 @@ public sealed partial class DungeonFieldTerminal : MonoBehaviour, IDungeonMapVie
         }
     }
 
+    private readonly List<TMP_Text> leverLabels = new();
+
+    // 배지 겹침 보정을 적용한 위치를 사용해야 이동·배율 변경 중에도 거리가 해당 레버를 따라간다.
+    private void UpdateDistances(Rect area)
+    {
+        if (currentLabel == null) return;
+        int used = 0;
+        float size = DungeonMapMesh.BadgeSide(view.pitch * view.cellToUnit, true);
+        bool open = DungeonMapMesh.ExitOpen(detailSource);
+        foreach (var room in model.rooms)
+        {
+            int distance = room.room.leverDistance;
+            if (distance <= 0 || !DungeonMapMesh.IsDrawable(room.room, false) || room.detail.points == null) continue;
+            var local = view.RoomViewFor(area, room);
+            DungeonMapMesh.LayoutBadges(room.detail, area, local, size, false, open);
+            for (int i = 0; i < room.detail.points.Length; i++)
+            {
+                if (room.detail.points[i].kind != DungeonDetailMarkerKind.Objective
+                    || !DungeonMapMesh.BadgeAt(room.detail, i, area, local, size*.5f, false, open, out var c)
+                    || !area.Contains(c)) continue;
+                if (used == leverLabels.Count)
+                {
+                    var label = Instantiate(currentLabel, mapGraphic.transform, false);
+                    label.name = "LeverDistance" + used;
+                    label.raycastTarget = false;
+                    label.enableAutoSizing = false;
+                    label.fontSize = 14;
+                    label.alignment = TextAlignmentOptions.Center;
+                    label.color = new Color32(255,176,33,255);
+                    label.rectTransform.sizeDelta = new Vector2(48,20);
+                    leverLabels.Add(label);
+                }
+                var target = leverLabels[used++];
+                target.text = distance switch { 3 => "3칸", 4 => "4칸", 5 => "5칸", _ => distance + "칸" };
+                target.enabled = true;
+                float dy = size*.5f+10;
+                c.y += c.y + dy + 10 < area.yMax ? dy : -dy;
+                c.x = Mathf.Clamp(c.x,area.xMin+16,area.xMax-16);
+                target.rectTransform.anchoredPosition = c - area.center;
+            }
+        }
+        for (int i = used; i < leverLabels.Count; i++) leverLabels[i].enabled = false;
+    }
+
     private void ClearCurrent()
     {
+        foreach (var label in leverLabels) if (label != null) label.enabled = false;
         if (currentGraphic != null && currentGraphic.HasCurrent) currentGraphic.SetCurrent(default, false);
         currentLabelVisible = false;
         if (currentLabel != null && currentLabel.enabled) currentLabel.enabled = false;

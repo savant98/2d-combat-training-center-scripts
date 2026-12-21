@@ -1305,7 +1305,8 @@ public static partial class DungeonMapMesh
                 if (!IsBadge(point.kind))
                 {
                     // 7차 V2: 크레인은 지도에 그리지 않는다('그 밖의 시설' 점으로도 떨어지지 않게 한다). 그 밖의 시설은 작은 점(원래 자리).
-                    if (point.kind == DungeonDetailMarkerKind.CranePath || point.kind == DungeonDetailMarkerKind.CraneAnchor) continue;
+                    if (point.kind == DungeonDetailMarkerKind.CranePath || point.kind == DungeonDetailMarkerKind.CraneAnchor
+                        || point.kind == DungeonDetailMarkerKind.JumpPad) continue;
                     float f = Mathf.Max(2.5f, cell * .9f);
                     if (AddClipped(ref ctx, CenteredRect(view.ToScreen(point.local), f), style.facility)) stats.facilities++;
                     continue;
@@ -1361,10 +1362,6 @@ public static partial class DungeonMapMesh
                             stats.exits++;
                             if (open) stats.exitsOpen++;
                         }
-                        break;
-                    case DungeonDetailMarkerKind.JumpPad:
-                        drawn = JumpPadBadge(ref ctx, c, side, style);
-                        if (drawn) stats.jumpPads++;
                         break;
                     // 폐광 3차 G7b: 소환 지점·경유지·하역장(상태는 원본 IDungeonMineMapSource — DungeonMapMesh.Mine)
                     case DungeonDetailMarkerKind.MineSummon:
@@ -1719,7 +1716,6 @@ public static partial class DungeonMapMesh
             case DungeonDetailMarkerKind.Repair:
             case DungeonDetailMarkerKind.Objective:
             case DungeonDetailMarkerKind.Exit:
-            case DungeonDetailMarkerKind.JumpPad:
             case DungeonDetailMarkerKind.ServerCore:
             case DungeonDetailMarkerKind.RemoteConsole:
             case DungeonDetailMarkerKind.DefenseWeapon:
@@ -1928,6 +1924,50 @@ public static partial class DungeonMapMesh
     }
 
     // 수리대: 바깥 어두운 테두리 + 흰 원 배지 + 굵은 초록 십자.
+    private static bool MissionBadge(ref Ctx ctx, Vector2 c, float side, Style style)
+    {
+        var cyan = new Color32(158,234,250,255);
+        if (!BadgeBase(ref ctx,c,side,cyan,style)) return false;
+        float u = side / 22f;
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x-6*u,c.y-7*u,c.x+6*u,c.y+7*u),cyan);
+        AddClipped(ref ctx, Rect.MinMaxRect(c.x-4.5f*u,c.y-5.5f*u,c.x+4.5f*u,c.y+5.5f*u),style.badgeBack);
+        for (int i = 0; i < 3; i++)
+        {
+            var from = c + new Vector2(-3,3-i*3)*u;
+            Line(ref ctx, from, from + Vector2.right * ((i == 2 ? 4 : 6)*u), 1.4f*u, cyan);
+        }
+        return true;
+    }
+
+    private static void DoorDirection(ref Ctx ctx, Vector2 at, DungeonDoorSide side)
+    {
+        var cyan = new Color32(143,244,255,255);
+        float sign = side == DungeonDoorSide.Left ? -1 : 1;
+        var end = at + Vector2.right * (2*sign);
+        Line(ref ctx, at + new Vector2(-5*sign,6), end, 2, cyan);
+        Line(ref ctx, at + new Vector2(-5*sign,-6), end, 2, cyan);
+    }
+
+    // 확대해도 별도 배지나 선택 영역을 만들지 않고 실제 배치 좌표에 지형을 덧그린다.
+    private static bool TerrainProp(ref Ctx ctx, DungeonDetailMarkerKind kind, Vector2 p, float unit)
+    {
+        var ink = new Color32(181,220,229,255);
+        var x = Vector2.right * unit;
+        var y = Vector2.up * unit;
+        if (kind == DungeonDetailMarkerKind.JumpPad)
+        {
+            var top = p + Vector2.up * 3;
+            Line(ref ctx, top - x*.65f, top + x*.65f, 1.8f, ink);
+            return Line(ref ctx, p-x, p+x, 1.8f, ink);
+        }
+        if (kind != DungeonDetailMarkerKind.CranePath && kind != DungeonDetailMarkerKind.CraneAnchor) return false;
+        var beam = p + y*3;
+        Line(ref ctx, beam-x, beam+x, 1.8f, ink);
+        Line(ref ctx, p + y*.5f, p - x*.5f, 1.8f, ink);
+        Line(ref ctx, p - x*.5f, p - x + y*.5f, 1.8f, ink);
+        return Line(ref ctx, beam, p + y*.5f, 1.8f, ink);
+    }
+
     private static bool RepairBadge(ref Ctx ctx, Vector2 c, float side, Style style)
     {
         float h = side * .5f;
@@ -2131,22 +2171,6 @@ public static partial class DungeonMapMesh
                     AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .3f, c.y + k * gap - bh * .5f, c.x + i * .9f, c.y + k * gap + bh * .5f), ink);
                 break;
         }
-    }
-
-    // 점프대: 받침 막대 + 위로 겹 꺾쇠(^^).
-    private static bool JumpPadBadge(ref Ctx ctx, Vector2 c, float side, Style style)
-    {
-        if (!BadgeBase(ref ctx, c, side, style.jumpPad, style)) return false;
-        float i = BadgeInner(side), t = Mathf.Max(1.3f, i * .3f);
-        AddClipped(ref ctx, Rect.MinMaxRect(c.x - i * .75f, c.y - i * .8f, c.x + i * .75f, c.y - i * .8f + t), style.jumpPad);
-        for (int k = 0; k < 2; k++)
-        {
-            float y = c.y - i * .35f + k * i * .5f;
-            var tip = new Vector2(c.x, y + i * .38f);
-            Line(ref ctx, new Vector2(c.x - i * .55f, y), tip, t, style.jumpPad);
-            Line(ref ctx, tip, new Vector2(c.x + i * .55f, y), t, style.jumpPad);
-        }
-        return true;
     }
 
     // 출입구 위(자리가 없으면 아래)의 이웃 방 정보 점: 클리어 = 초록, 보스(미클리어) = 빨간 마름모, 방문·미클리어 = 주황, 미방문 = 흐림.
@@ -2388,6 +2412,7 @@ public static partial class DungeonMapMesh
     [Serializable]
     public struct FloorView
     {
+        public bool showTerrain;
         public Vector2 center;
         public float pitch;
         public float cellToUnit;
@@ -2476,6 +2501,7 @@ public static partial class DungeonMapMesh
     {
         public int vertices;
         public int roomsDrawn, filledRooms, outlineOnlyRooms, currentDrawn;
+        public int missionBoards, terrainProps;
         public int connectors, lockedConnectors, teleportLinks;
         public int objectives, objectivesDone, repairs, teleports;
         /// <summary>4차: 출구 문 표식 수·그중 열린 것.</summary>
@@ -2595,6 +2621,11 @@ public static partial class DungeonMapMesh
         {
             if (!IsDrawable(e.room, revealAll)) continue;
             var roomView = view.RoomViewFor(area, e);
+            if (view.showTerrain && e.detail.doors != null)
+                foreach (var door in e.detail.doors)
+                    if (door.toRoom >= 0) DoorDirection(ref ctx, roomView.ToScreen(door.local), door.side);
+            if (e.room.missionPosition is Vector2 at && MissionBadge(ref ctx, roomView.ToScreen(at), side, style))
+                stats.missionBoards++;
             var points = e.detail.points;
             if (points != null)
             {
@@ -2602,7 +2633,8 @@ public static partial class DungeonMapMesh
                 for (int k = 0; k < points.Length; k++)
                 {
                     var p = points[k];
-                    // 7차 V2: 경로 크레인·고정 크레인(CranePath·CraneAnchor)·그 밖의 시설은 큰 지도에 그리지 않는다(배지 종류만).
+                    if (view.showTerrain && TerrainProp(ref ctx, p.kind, roomView.ToScreen(p.local), scale))
+                        stats.terrainProps++;
                     if (!IsBadge(p.kind) || !BadgeAt(e.detail, k, area, roomView, half, false, open, out var c)) continue;
                     switch (p.kind)
                     {
@@ -2614,7 +2646,7 @@ public static partial class DungeonMapMesh
                             break;
                         case DungeonDetailMarkerKind.Objective:
                             bool done = ObjectiveDone(objectives, e.room.id, p.index);
-                            bool ready = e.room.cleared || revealAll;
+                            bool ready = e.room.leverDistance > 0 || e.room.cleared || revealAll;
                             if (LeverBadge(ref ctx, c, side, done, ready, style))
                             {
                                 stats.objectives++;
@@ -2623,9 +2655,6 @@ public static partial class DungeonMapMesh
                             break;
                         case DungeonDetailMarkerKind.Exit:
                             if (ExitBadge(ref ctx, c, side, open, objectiveDone, objectiveTotal, style, ref lamps, ref lit)) { stats.exits++; if (open) stats.exitsOpen++; }
-                            break;
-                        case DungeonDetailMarkerKind.JumpPad:
-                            if (JumpPadBadge(ref ctx, c, side, style)) stats.jumpPads++;
                             break;
                         // 연구소: 서버 코어(해금 전). 3차: 원격 콘솔(종류 글리프, 다 쓴 1회 콘솔은 흐림)
                         case DungeonDetailMarkerKind.ServerCore:
@@ -2750,7 +2779,7 @@ public static partial class DungeonMapMesh
     /// 범례 칩 수(연구소 5차 11칸: 현재 방·잠긴 출입구·텔레포트·수리대·레버·출구·서버·원격 콘솔·방어 장치·방어막·현재 위치 — 3차 9칸에 방어 장치·방어막을 더했다).
     /// 폐광 3차 G7b: 15칸(광차·소환 지점·경유지·하역장 11~14). 이전 11칸 '전부'는 <see cref="LegendBase"/>이고, 한 던전이 15칸을 함께 쓰지는 않는다.
     /// </summary>
-    public const int LegendChips = 15;
+    public const int LegendMission = 15, LegendChips = 16;
 
     /// <summary>연구소 2차: 범례 칩 한 변(px) — 큰 지도 배지 최소 한 변과 같다(사용자 2차 지적 9 — 범례도 같은 크기로). 범례 사각형 높이 − 4로 자른다.</summary>
     public const float LegendChipSize = 20f;
@@ -2763,7 +2792,7 @@ public static partial class DungeonMapMesh
     // 3차: '원격 콘솔'(4자 + 여백)은 '현재 위치'와 같은 비율(1.21). 5차: '방어 장치' 1.21·'방어막'(3자) .98 — 11칸이 폭 820 안에 들게 평균 간격 72 → 68(생성 도구).
     // 폐광 3차: '광차'(2자) .83·'소환 지점'(4자 + 여백) 1.21·'경유지'·'하역장'(3자) .98.
     private static readonly float[] LegendWeights = { 1.04f, 1.35f, 1.14f, .98f, .83f, .83f, .83f, 1.21f, 1.21f, .98f, 1.21f,
-                                                       .83f, 1.21f, .98f, .98f };
+                                                       .83f, 1.21f, .98f, .98f, 1.21f };
 
     /// <summary>범례 칩 전부(비트 i = 칩 i).</summary>
     public const int LegendAll = (1 << LegendChips) - 1;
@@ -2855,6 +2884,7 @@ public static partial class DungeonMapMesh
                 case 7: drew = ConsoleBadge(ref ctx, c, s, (int)LabDefenseKind.Gatling, false, style); break;   // 원격 콘솔(대표 글리프 = 게틀링 — 바깥 깎인 사각이 콘솔 표시)
                 case 8: drew = DefenseBadge(ref ctx, c, s, (int)LabDefenseKind.Gatling, style); break;          // 방어 장치(대표 글리프 = 게틀링 — 끊긴 흰 조준경 고리가 장치 표시)
                 case 9: drew = ShieldFieldBadge(ref ctx, c, s, style); break;                                    // 방어막 장치(돔)
+                case LegendMission: drew = MissionBadge(ref ctx, c, s, style); break;
                 case LegendHere:   // 10: 현재 위치(Player 표식)
                     WritePlayerMarker(vh, c, s * .5f / 1.75f * 1.2f, style, true);
                     drew = true;

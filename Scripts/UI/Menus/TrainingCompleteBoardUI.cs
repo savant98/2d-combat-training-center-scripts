@@ -43,6 +43,7 @@ public class TrainingCompleteBoardUI : MonoBehaviour, IUIInputReceiver
     [SerializeField] private TextMeshProUGUI headerStatusText;
     [SerializeField] private Image headerAccent;
     [SerializeField] private CanvasGroup[] rows;
+    [SerializeField] private TextMeshProUGUI medalValue;
     [SerializeField] private CanvasGroup gradeGroup;
     [SerializeField] private RectTransform gradeRing;
     [SerializeField] private Image gradeRingImage;
@@ -127,6 +128,8 @@ public class TrainingCompleteBoardUI : MonoBehaviour, IUIInputReceiver
     private Grade grade;
     private int startCertificates, targetCertificates, earnedCertificates;
     // 보유 수 옆의 글자: 이번 판에 받았으면 "+1", 이미 받은 훈련이면 "수령 완료", 지급 대상이 아니면 "-"
+    private int earnedMedals;
+    private bool earnedCombatPass;
     private string certificateNote = "";
     private int shownHits = -1, shownSeconds = -1, shownCertificates = int.MinValue;
     private int page, shownPage = -1;
@@ -302,6 +305,15 @@ public class TrainingCompleteBoardUI : MonoBehaviour, IUIInputReceiver
         SetPage(page + (delta > 0 ? 1 : -1));
     }
 
+    private void RefreshRewardStatus(int index)
+    {
+        bool recorded = mode != BoardMode.DefeatNoRecord;
+        if (recorded && (index != 0 || medalValue == null) && earnedMedals > 0)
+            headerStatusText.text = earnedCombatPass ? $"<size=80%>메달 +{earnedMedals} · 수료권 +1</size>" : $"훈련 메달 +{earnedMedals}";
+        else if (recorded && earnedCombatPass) headerStatusText.text = "수료권 +1";
+        else headerStatusText.text = mode == BoardMode.Victory ? "ALL WAVES CLEAR" : "RUN TERMINATED";
+    }
+
     private void SetPage(int value)
     {
         if (mode == BoardMode.DefeatNoRecord) return;
@@ -318,6 +330,8 @@ public class TrainingCompleteBoardUI : MonoBehaviour, IUIInputReceiver
                 && tracker.LastRunResult.endedAtIso == result.endedAtIso;
             waveTimesPage.SetRecords(sameRun ? tracker.WaveTimes : null, sameRun ? tracker.WaveCount : 0, result.timeSeconds);
         }
+        earnedMedals = result.EarnedMedals;
+        earnedCombatPass = result.earnedCombatPass;
         hits = result.hitCount;
         seconds = result.timeSeconds;
         grade = result.grade;
@@ -360,7 +374,12 @@ public class TrainingCompleteBoardUI : MonoBehaviour, IUIInputReceiver
         panel.anchoredPosition = panelBase + (defeat ? defeatPanelOffset : Vector2.zero);
         headerTagText.text = defeat ? "TRAINING FAILED" : "TRAINING RESULT";
         headerTagText.color = accent;
-        headerStatusText.text = defeat ? "RUN TERMINATED" : "ALL WAVES CLEAR";
+        if (medalValue != null)
+        {
+            medalValue.transform.parent.gameObject.SetActive(!noRecord && earnedMedals > 0);
+            medalValue.text = $"+{earnedMedals}";
+        }
+        RefreshRewardStatus(0);
         headerStatusText.color = defeat ? (Color)TrainingBoardStyle.Warning : (Color)TrainingBoardStyle.Gold;
         headerAccent.color = defeat ? (Color)TrainingBoardStyle.Warning : (Color)TrainingBoardStyle.LineBright;
 
@@ -642,6 +661,7 @@ public class TrainingCompleteBoardUI : MonoBehaviour, IUIInputReceiver
 
         if (page == shownPage) return;
         shownPage = page;
+        RefreshRewardStatus(page);
         pageText.text = $"PAGE {page + 1} / {PageCount}";
         for (int i = 0; i < pagePips.Length; i++)
         {

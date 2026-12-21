@@ -106,6 +106,31 @@ public class TrainingRunTracker : MonoBehaviour
     private float lastTimeSeconds;
     private int hitCount;
     private bool ended;
+
+    /// <summary>이번 훈련에서 확보한 메달. 수료·패배가 확정되는 한 시점에 정산한다.</summary>
+    public int PendingMedals { get; private set; }
+    internal void CollectMedals(int amount)
+    {
+        if (IsRunActive && amount > 0) PendingMedals += amount;
+    }
+
+    private bool inHiddenArena;
+    private bool resumeClock;
+    internal void SetHiddenArena(bool active)
+    {
+        if (!IsRunActive || inHiddenArena == active) return;
+        inHiddenArena = active;
+        if (active)
+        {
+            resumeClock = timingRunning;
+            PauseTiming();
+        }
+        else if (resumeClock)
+        {
+            startTime = Time.time;
+            timingRunning = true;
+        }
+    }
     private bool killPending;            // 성적 미흡 확정 뒤 사망 처리 대기(피격 처리 도중을 피한다)
     private bool defeatResultPending;    // 패배 결과 화면이 아직 가져가지 않은 결과
 
@@ -126,6 +151,8 @@ public class TrainingRunTracker : MonoBehaviour
         CleanupSubscriptions();
 
         this.training = trainingDefinition;
+        inHiddenArena = false;
+        PendingMedals = 0;
         RunDifficulty = DataManager.SlotDifficulty;
         hitCount = 0;
         ended = false;
@@ -278,7 +305,7 @@ public class TrainingRunTracker : MonoBehaviour
             if (playerHealth != null) playerHealth.ForceDeath();
             return;
         }
-        if (!IsRunActive || !IsBoundWaveRunning()) return;
+        if (inHiddenArena || !IsRunActive || !IsBoundWaveRunning()) return;
         if (Evaluate(CurrentTimeSeconds) == Grade.Poor)
             Fail();
     }
@@ -318,7 +345,7 @@ public class TrainingRunTracker : MonoBehaviour
 
     private void HandlePlayerDamaged(WeaponBaseSO.DamageInfo damageInfo)
     {
-        if (ended) return;
+        if (ended || inHiddenArena) return;
         hitCount++;
         // 이 피격으로 성적이 미흡이 되면 그 자리에서 패배를 확정한다(같은 프레임에 마지막 적이 쓰러져도 훈련 완료가 되지 않는다).
         if (IsBoundWaveRunning() && Evaluate(CurrentTimeSeconds) == Grade.Poor)
@@ -392,11 +419,15 @@ public class TrainingRunTracker : MonoBehaviour
             grade = grade,
             cleared = cleared,
             endedAtIso = DateTime.UtcNow.ToString("O"),
-            earnedCertificates = awardedCertificates
+            earnedCertificates = awardedCertificates,
+            clearMedals = cleared ? training.ClearMedals(grade) : 0,
+            dropMedals = PendingMedals
         };
 
         // 결과 저장 및 기록
         LastRunResult = result;
+        PendingMedals = 0;
+        if (result.EarnedMedals > 0) DataManager.Instance.AddTrainingMedals(result.EarnedMedals);
         LastFailReason = cleared ? TrainingFailReason.None : failReason;
         defeatResultPending = !cleared;
         DataManager.Instance.UpdateTrainingRecord(result);

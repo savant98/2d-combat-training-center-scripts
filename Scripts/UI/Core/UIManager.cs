@@ -35,6 +35,7 @@ public class UIManager : MonoBehaviour
     public bool IsUIInputBlocked { get; set; }
     // Lobby 안내가 단말기 여는 키만 남기고 입력을 막아 둔 동안에는 일시정지 메뉴도 열지 않는다.
     public bool PauseInputBlocked { get; set; }
+    internal Transform CourseDialogParent => completeScoreBoardUI.transform.parent;
     public bool IsCompleteBoardOpen => completeScoreBoardUI != null && completeScoreBoardUI.IsOpen;
     public bool IsDeathUIOpen => completeScoreBoardUI != null && completeScoreBoardUI.IsDefeatOpen;
 

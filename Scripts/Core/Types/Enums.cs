@@ -80,4 +80,8 @@ public struct RunResult
     public bool cleared;
     public string endedAtIso;
     public int earnedCertificates;
+    public int clearMedals;
+    public int dropMedals;
+    public bool earnedCombatPass;
+    public int EarnedMedals => clearMedals + dropMedals;
 }

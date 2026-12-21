@@ -337,7 +337,9 @@ public sealed class FieldElevator : MonoBehaviour
     }
 
     /// <summary>탑승해 선택한 훈련장으로 출발한다(방 전환을 요청). 출발하지 못하면 false.</summary>
-    public bool RequestRide()
+    public bool RequestRide() => RequestRide(false);
+
+    internal bool RequestRide(bool skipCombat)
     {
         if (!CanBoard) return false;
         var host = targetRoom != null ? targetRoom.GetComponent<TrainingRoomHost>() : null;
@@ -347,7 +349,7 @@ public sealed class FieldElevator : MonoBehaviour
             Debug.LogError("[FieldElevator] 목적지 방(TrainingRoomHost·입장 지점)·WaveData·전환 효과 가운데 빠진 것이 있어 출발하지 못했습니다.", this);
             return false;
         }
-        ride.Arm(this);
+        ride.Arm(this, skipCombat);
         RoomTransitionManager.Instance.RequestTransition(new RoomTransitionRequest
         {
             targetRoom = targetRoom,

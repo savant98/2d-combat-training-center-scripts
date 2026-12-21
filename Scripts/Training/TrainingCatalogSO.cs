@@ -66,6 +66,18 @@ public sealed class TrainingCatalogSO : ScriptableObject
     public string certificateName = DefaultCertificateName;
     public Sprite certificateIcon;
 
+    [Header("연속 훈련")]
+    public FieldElevatorCar ascentCar;
+    public FacilityInteractPoint boardingPoint;
+    public UpgradePurchaseDialog boardingDialog;
+
+    public Entry NextCourse(string id) => id switch
+    {
+        "CombatBasic" => Find("OpticalDefense"),
+        "OpticalDefense" => Find("FinalTraining"),
+        _ => null
+    };
+
     private static TrainingCatalogSO cached;
     private static bool missingReported;
 
@@ -151,7 +163,7 @@ public sealed class TrainingCatalogSO : ScriptableObject
         for (int i = 0; i < Count; i++)
         {
             var entry = entries[i];
-            if (IsValid(entry) && entry.arrivalByElevator && entry.waveData == waveData) return entry;
+            if (IsValid(entry) && entry.listed && entry.arrivalByElevator && entry.waveData == waveData) return entry;
         }
         return null;
     }

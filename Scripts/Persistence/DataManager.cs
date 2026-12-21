@@ -67,6 +67,7 @@ public class SaveData
     // 재화 훈련 메달과 훈련전 점검표 상태(2026-12-05).
     // 점검표 항목은 훈련 메달로 영구 잠금 해제한 뒤, 별도의 훈련 메달을 투입해 체크박스 활성화(해제 시 전액 환불)한다.
     public int trainingMedals;
+    public int combatPasses;
     public bool trainingMedalsInitialized;
     public List<string> unlockedChecklistItems = new List<string>();
     public List<string> checkedChecklistItems = new List<string>();
@@ -399,12 +400,12 @@ public class DataManager : MonoBehaviour
     // 타이틀이나 MainScene의 Awake 순서와 관계없이 입력과 화면 설정에 저장값을 제공한다.
     private void EnsureSettingsLoaded()
     {
-        if (settingsFilePath == null) LoadGlobal();
+        if (string.IsNullOrEmpty(settingsFilePath)) LoadGlobal();
     }
 
     private void LoadGlobal()
     {
-        if (settingsFilePath == null)
+        if (string.IsNullOrEmpty(settingsFilePath))
         {
             saveDirectory = string.IsNullOrEmpty(DirectoryOverride) ? Application.persistentDataPath : DirectoryOverride;
             Directory.CreateDirectory(saveDirectory);
@@ -1113,6 +1114,23 @@ public class DataManager : MonoBehaviour
 
     /// <summary>훈련 메달 보유량이 바뀔 때 알린다(인자: 변경 후 보유량).</summary>
     public event Action<int> TrainingMedalsChanged;
+
+    /// <summary>전투 훈련을 마치고 복귀한 횟수에서 실제 사용한 장수를 뺀 잔량.</summary>
+    public int CombatPasses => Mathf.Max(0, CurrentSaveData?.combatPasses ?? 0);
+
+    internal void AwardCombatPass()
+    {
+        CurrentSaveData.combatPasses = CombatPasses + 1;
+        SaveGame();
+    }
+
+    internal bool TrySpendCombatPass()
+    {
+        if (CombatPasses == 0) return false;
+        CurrentSaveData.combatPasses--;
+        SaveGame();
+        return true;
+    }
 
     /// <summary>점검표 항목의 잠금 해제·체크·해제·초기화가 일어날 때 알린다(전체 초기화 시 빈 문자열).</summary>
     public event Action<string> ChecklistStateChanged;

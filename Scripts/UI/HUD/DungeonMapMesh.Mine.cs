@@ -41,7 +41,7 @@ public static partial class DungeonMapMesh
     /// <summary>범례 칩 번호(비트 자리): 현재 위치 10 · 광차 11 · 소환 지점 12 · 경유지 13 · 하역장 14(폐광 3차).</summary>
     public const int LegendHere = 10, LegendMineCart = 11, LegendMineSummon = 12, LegendMineWaypoint = 13, LegendMineUnload = 14;
     /// <summary>폐광 칸을 뺀 이전 범례 전부(11칸 — 기존 호출의 '전부' 의미).</summary>
-    public const int LegendBase = LegendAll & ~LegendMineMask;
+    public const int LegendBase = LegendAll & ~LegendMineMask & ~(1 << LegendMission);
 
     private static readonly Vector2[] CartBodyShape = { new Vector2(.8f, .3f), new Vector2(-.8f, .3f), new Vector2(-.55f, -.3f), new Vector2(.55f, -.3f) };
     private static readonly Vector2[] HopperShape = { new Vector2(.8f, .45f), new Vector2(-.8f, .45f), new Vector2(-.25f, -.35f), new Vector2(.25f, -.35f) };

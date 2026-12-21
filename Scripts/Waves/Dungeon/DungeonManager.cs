@@ -155,7 +155,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     /// <summary>6차 컷씬 감독(레버·문 컷씬 — 읽기 전용으로 쓸 것, 회귀 검사용).</summary>
     public DungeonCutsceneDirector Cutscenes => cutscenes;
     // 컷씬이 도는 동안 방 이동 감지·시설 사용을 막는다.
-    private bool CutsceneBlocking => cutscenes != null && cutscenes.BlocksDungeon;
+    private bool CutsceneBlocking => missionTransition || cutscenes != null && cutscenes.BlocksDungeon;
 
     // ── 읽기 전용 상태(IDungeonCombatSource) ──
     public DungeonRoomPhase Phase => insideSecret != null ? SecretCombatPhase : phase;
@@ -167,7 +167,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         : encounter == null || encounter.SpawningDone;
     public IReadOnlyList<EnemyController> HostileEnemies => insideSecret != null ? SecretHostileEnemies
         : (Phase == DungeonRoomPhase.Hostile || Phase == DungeonRoomPhase.Patrol) && encounter != null ? encounter.RequiredEnemies : NoEnemies;
-    public bool IsBossRoom => floor != null && currentRoom >= 0 && currentRoom == floor.layout.bossRoom;
+    public bool IsBossRoom => hiddenArena || floor != null && currentRoom >= 0 && currentRoom == floor.layout.bossRoom;
     public bool IsHalted => floor == null || WaveHalted();
 
     public event Action MapChanged;
@@ -413,6 +413,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         state.visited = state.discovered = state.cleared = true;
         state.visits = 1;
         Discover(currentRoom);
+        if (next.objective is LeverObjectiveSO { combatMissions: true })
+            foreach (var lever in next.layout.objectives) states[lever.room].discovered = true;
         // 폐광 3차 G5a: 루프 층이면 잔해 장부를 새로 만든다(시작 방을 세우기 전 — 출입구 Blocked 규칙이 장부를 읽는다). 루프가 아니면 비우기만 한다.
         BeginLoop(next);
         // 폐광 3차 G7c: 지도 지점 표(소환·경유지·하역장)를 만들고, 켜져 있으면 지점 방을 '알게 된 방'으로 둔다(목표 진행 시작 전 — 목표 표식 known에도 반영).
@@ -460,6 +462,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     /// <summary>던전을 정리한다. graceful이면 Prop·출입구·장치가 퇴장 연출을 재생하고, 아니면 바로 풀로 돌아간다.</summary>
     private void EndFloor(bool graceful)
     {
+        ResetMissions();
         LeaveSecretStage();
         UntrackSecretBoss();
         ReleaseRoomCamera();
@@ -514,7 +517,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // Stomper 처치 후 Wave 2가 종료된 상태에서도 보스 방 왼쪽 비밀 통로와 잠긴 문 방 이동을 처리한다.
         if (TickBossSecretPassage()) return;
         if (floor == null || passing || floorCleared || CutsceneBlocking || waves == null || !waves.IsWaveActive || waves.IsPreparingWave) return;
-        if (CheckSecretPassage()) return;
+        if (hiddenArena || missionFighting || CheckSecretPassage()) return;
         var state = RoomState(currentRoom);
         if (!CanWalkOut(state)) return;
         var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
@@ -699,6 +702,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var room = floor != null ? floor.Room(target) : null;
         if (room == null) return;
         if (encounter != null) { encounter.Stop(true, true); encounter = null; }
+        RemoveBeacon();
         LeaveChaseRoom(); // 최종훈련: 같은 원점이라 추적자 실물을 거둔다(떠나는 방 기준)
         EnemyDebrisSystem.ClearAll(); // 같은 원점이라 떠나는 방의 적 잔해가 새 방에 남지 않게 거둔다
         phase = DungeonRoomPhase.None;
@@ -726,6 +730,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         // 폐광: 출입구 레일 포트를 올리고 이 방에 기록된 광차를 되살린다.
         EnterMineRoom();
         WatchSecretWall(room);
+        PlaceBeacon(room);
         ApplyRoomCamera(room);
         // 출구 문은 '마지막으로 보인 진행'으로 바로 세운다. 새 풀림은 도착한 뒤(AfterArrival) 차례로 재생한다(지연 재생).
         PushExit(false);
@@ -801,10 +806,16 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         }
         // 폐광 습격형: 잠그지 않으므로 이동 시설(크레인·운반대)은 전투 시작과 함께 켠다(나머지 시설은 클리어 뒤 그대로 — RaidPowered).
         if (raid && currentRoom == room.Id) StartCoroutine(PowerUpRoom(room.Id, serial, RaidPowered));
+        yield return RunFight(room, serial, items, startDelay, pacing, raid, OnRoomCleared);
+    }
+
+    private IEnumerator RunFight(DungeonRoomData room, int serial, WaveSpawnInfo[] items, float startDelay,
+        DungeonEncounterPacing pacing, bool raid, Action<int, int, DungeonEncounter> cleared)
+    {
         var fight = new DungeonEncounter(waves, items, Origin(), startDelay, terrain != null ? terrain.transform : transform, pacing, raid);
         encounter = fight;
         int id = room.Id;
-        fight.Cleared += () => OnRoomCleared(id, serial, fight);
+        fight.Cleared += () => cleared(id, serial, fight);
         fight.RequiredChanged += (remaining, total) =>
         {
             if (serial != floorSerial || encounter != fight || phase != DungeonRoomPhase.Hostile) return;
@@ -1009,16 +1020,37 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         waves.HandleCustomTrigger(DungeonRulesSO.ClearTriggerKey);
     }
 
+    // 조기 수료권 도착은 최종 방의 지형과 두 출구만 세운다. Wave 시작·보스 처치·수료 이벤트를 보내지 않는다.
+    internal bool PrepareCombatExit()
+    {
+        var last = run?.FloorFor(FloorCount - 1);
+        var boss = last?.Room(last.layout.bossRoom);
+        if (boss == null || stage == null || terrain == null) return false;
+        EndFloor(false);
+        var player = GameManager.Instance.Player;
+        var body = new Vector2(boss.interior.center.x + 2.5f, boss.interior.yMin + .8f);
+        stage.Enter(boss, new DungeonRoomState { cleared = true }, true, body, _ => DungeonDoor.DoorState.Locked);
+        ApplyRoomCamera(boss);
+        Teleport(player, (Vector2)Origin() + body);
+        SetPortalPosition(boss);
+        return true;
+    }
+
     // 마지막 던전이면 Lobby 복귀 포탈을 지금 방에 둔다: 템플릿이 정한 위치, 없으면 그 방 시작 좌표.
     private void PlaceClearPortal()
     {
         var room = floor.Room(currentRoom);
         if (room == null) return;
+        SetPortalPosition(room);
+        CreateSecretGate();
+    }
+
+    private void SetPortalPosition(DungeonRoomData room)
+    {
         var template = room.node != null ? room.node.template : null;
         Vector2 point = template != null && template.overrideClearPortalPosition ? template.clearPortalPosition : room.entry;
         run.Data.overrideClearPortalPosition = true;
         run.Data.clearPortalPosition = point;
-        CreateSecretGate();
     }
 
     // ── 시설 접점(IDungeonFacilityHost) ──
@@ -1337,6 +1369,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     private void BuildMap()
     {
         mapRooms.Clear();
+        var distances = floor.objective is LeverObjectiveSO { combatMissions: true }
+            ? DungeonGenerator.Distances(floor.layout) : null;
         foreach (var room in floor.rooms)
         {
             var node = room.node;
@@ -1354,6 +1388,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             {
                 id = node.id,
                 kind = node.kind,
+                leverDistance = distances != null && floor.layout.objectives.Exists(o => o.room == node.id)
+                    ? distances[node.id] : 0,
                 units = node.Units.ToArray(),
                 links = links.ToArray(),
                 sizeClass = room.SizeClass,
@@ -1372,6 +1408,8 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             var map = mapRooms[i];
             var state = states[i];
             map.known = state.discovered;
+            map.missionPosition = !completedBoards.Contains(i) && floor.layout.missionSlots.TryGetValue(i, out int slot)
+                ? floor.Room(i).objectives[slot].info.spawnPosition : (Vector2?)null;
             map.visited = state.visited;
             map.cleared = state.cleared;
             map.sealedRoom = i == boss && sealedBoss;
@@ -1943,7 +1981,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
     // 폐광 3차 G5c: loop가 있으면(루프 입장 생성 — DungeonManager.MineLoop.LoopRequest가 채운 요청) 그 요청에 기본 필드를 채워 쓴다.
     // 레일 받침(railSupport)을 맵 입력에 넣고, Focus 요청이면 맵·첫 파도·생성 직전 대기의 Player 거리를 focusPlayerClearance로 두며(D74)
     // 생성 직전 다시 고르기도 같은 가중·같은 쪽 규칙으로 한다(균일 재배치 금지). loop가 null이면 기존 동작과 같다.
-    private WaveSpawnInfo[] ComposeDynamic(DungeonRoomData room, DungeonRoomState state, bool patrol, DungeonEncounterRequest loop, out DungeonEncounterPacing pacing)
+    private WaveSpawnInfo[] ComposeDynamic(DungeonRoomData room, DungeonRoomState state, bool patrol, DungeonEncounterRequest loop, out DungeonEncounterPacing pacing, DungeonThreatLevel? overrideLevel = null)
     {
         pacing = null;
         lastComposeNotes.Clear();
@@ -1968,7 +2006,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             var request = loop ?? new DungeonEncounterRequest();
             request.rules = rules;
             request.map = map;
-            request.level = threat.ThreatLevel;
+            request.level = overrideLevel ?? threat.ThreatLevel;
             request.patrol = patrol;
             request.emptyCells = empty;
             request.interiorHeight = input.interior.height;
@@ -2000,7 +2038,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var spots = focusRequest && loop.Weights != null && loop.Weights.Placement == DungeonSpawnPlacement.Focus ? loop.Weights : null;
         pacing = new DungeonEncounterPacing
         {
-            concurrentCap = rules.ConcurrentCap(threat.ThreatLevel),
+            concurrentCap = rules.ConcurrentCap(overrideLevel ?? threat.ThreatLevel),
             tooClose = clearance > 0f ? (Func<Vector3, bool>)(position => PlayerNear(position, clearance)) : null,
             closeWaitLimit = SpawnCloseWaitLimit,
             relocate = relocateMap != null
@@ -2073,7 +2111,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             if (serial != floorSerial || visit != roomVisitSerial || currentRoom != room.Id || floorCleared || WaveHalted()) yield break;
             yield return null;
         }
-        if (serial != floorSerial || visit != roomVisitSerial || currentRoom != room.Id || encounter != null || passing || floorCleared || WaveHalted()) yield break;
+        if (missionFighting || hiddenArena || missionTransition || serial != floorSerial || visit != roomVisitSerial || currentRoom != room.Id || encounter != null || passing || floorCleared || WaveHalted()) yield break;
         var items = ComposeDynamic(room, state, true, out var pacing);
         if (items.Length == 0) yield break;
         var rules = Rules;

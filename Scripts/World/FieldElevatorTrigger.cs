@@ -97,7 +97,7 @@ public sealed class FieldElevatorTrigger : MonoBehaviour, IInteractable
                 elevator.Car.SetDoors(true);
                 PlaySound(armSound);
             }
-            else if (elevator.RequestRide())
+            else if (OfferPass(player) || elevator.RequestRide())
             {
                 UpdateHint();
                 return;
@@ -107,6 +107,30 @@ public sealed class FieldElevatorTrigger : MonoBehaviour, IInteractable
         UpdateHint();
         // 문이 열린 뒤 새 입력을 받을 수 있도록 이번 상호작용을 끝낸다.
         if (player != null) player.AbilityManager?.InteractAbility?.Interrupt();
+    }
+
+    private bool OfferPass(PlayerController player)
+    {
+        var catalog = TrainingCatalogSO.Load();
+        int passes = DataManager.Instance.CombatPasses;
+        if (passes == 0 || catalog == null || catalog.boardingDialog == null
+            || catalog.FindElevatorTraining(elevator.ResolveDestination())?.TrainingId != "CombatBasic") return false;
+        var ui = UIManager.Instance;
+        var dialog = Instantiate(catalog.boardingDialog, ui.CourseDialogParent);
+        void Finish(bool? skip)
+        {
+            Destroy(dialog.gameObject);
+            ui.PopGameplayBlock();
+            if (skip.HasValue && CanInteract(player)) elevator.RequestRide(skip.Value);
+        }
+        if (!dialog.ShowBoarding(passes, () => Finish(false), () => Finish(true), () => Finish(null)))
+        {
+            Destroy(dialog.gameObject);
+            return false;
+        }
+        ui.PushGameplayBlock();
+        player.AbilityManager?.InteractAbility?.Interrupt();
+        return true;
     }
 
     public void CancelInteract(PlayerController player) { }

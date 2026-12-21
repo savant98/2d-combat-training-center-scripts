@@ -494,6 +494,8 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
         RefreshInteractable();
     }
 
+    [SerializeField] private CombatKitView combatKit;
+
     private void RefreshCatalogProgress()
     {
         if (homeDataManager == null) homeDataManager = FindFirstObjectByType<DataManager>();
@@ -511,7 +513,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
                 goals.entryButtons[index].gameObject.SetActive(available);
                 if (available) visible++;
             }
-            UpdateFilteredList(goals, visible, "과정");
+            if (combatKit == null) UpdateFilteredList(goals, visible, "과정");
         }
 
         var enemies = sections[1];
@@ -597,6 +599,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
             else PlaceEquipmentRow(row, -498f, common++);
         }
 
+        if (combatKit != null) combatKit.Refresh(homeDataManager);
         int secondaryLine = (armaments + 1) / 2 + 1;
         for (int index = 0; index < secondary.Count; index++) PlaceEquipmentRow(secondary[index], 174f, secondaryLine * 2 + index);
         if (content.Find("SupportHeading") is RectTransform supportHeading)
@@ -720,7 +723,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
             for (int index = 0; index < homeTrainingDefinitions.Length; index++)
             {
                 var training = homeTrainingDefinitions[index];
-                if (training != null && !string.IsNullOrWhiteSpace(training.trainingId) && EntryAvailable(sections[0], index))
+                if (training != null && !string.IsNullOrWhiteSpace(training.trainingId) && IsVisibleRow(sections[0], index))
                     homeKnownTrainingIds.Add(training.trainingId);
             }
         var save = homeDataManager != null ? homeDataManager.CurrentSaveData : null;
@@ -740,6 +743,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
         SetHomeText(homeTrainingText, HomeTrainingCleared.ToString(CultureInfo.InvariantCulture) + " / " + HomeTrainingTotal.ToString(CultureInfo.InvariantCulture));
         int certificates = homeDataManager != null ? homeDataManager.TrainingCertificates : 0;
         SetHomeText(homeGoldText, certificates.ToString("N0", CultureInfo.InvariantCulture));
+        if (combatKit != null) return;
         // 훈련 목표의 항목마다 실제 수료 여부를 보여 준다(위에서 모은 수료 기록 그대로).
         if (goalTrainings == null) return;
         bool pendingAssigned = false;
@@ -770,7 +774,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
     }
     private void RefreshGoalConditions()
     {
-        if (!IsActive || goalTrainings == null || sections[0].inlineDetails == null) return;
+        if (combatKit != null || !IsActive || goalTrainings == null || sections[0].inlineDetails == null) return;
         var details = sections[0].inlineDetails;
         GameDifficulty difficulty = DataManager.Difficulty;
         string name = TrainingBoardStyle.DifficultyLabel(difficulty);
@@ -883,7 +887,7 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
         nextTabInputAt = float.NegativeInfinity;
         RefreshCatalogProgress();
         for (int tab = 0; tab < sections.Length; tab++) selectedEntries[tab] = FirstAvailableEntry(sections[tab]);
-        SelectCurrentTrainingGoal();
+        if (combatKit == null) SelectCurrentTrainingGoal();
         listFocused = false;
         detailOpen = false;
         isClosing = false;
@@ -1118,6 +1122,13 @@ public sealed class InventoryTerminalMenu : SelectableMenuUI
             || index < section.entryAvailable.Length && section.entryAvailable[index];
     }
     private bool EntryAvailable(SectionBinding section, int index)
+    {
+        if (combatKit != null && section == sections[0]) return false;
+        return IsVisibleRow(section, index);
+    }
+
+    // 홈의 과정 통계는 전시 화면의 선택 가능 여부와 독립적이다.
+    private bool IsVisibleRow(SectionBinding section, int index)
     {
         if (!DeclaredEntryAvailable(section, index) || section.entryButtons[index] == null || !section.entryButtons[index].gameObject.activeSelf
             || EquipmentParent(section, index) >= 0) return false;

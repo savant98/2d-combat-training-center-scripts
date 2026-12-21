@@ -7,6 +7,10 @@ public sealed class DungeonMapRoom
 {
     public int id;
     public DungeonRoomKind kind;
+    /// <summary>시작점에서 잰 전투 훈련 레버까지의 최단 거리. 다른 방은 0.</summary>
+    public int leverDistance;
+    /// <summary>미완료 추가 임무의 실제 배치 위치(방 로컬).</summary>
+    public Vector2? missionPosition;
     /// <summary>던전 격자의 단위 칸(절대 좌표).</summary>
     public Vector2Int[] units = Array.Empty<Vector2Int>();
     /// <summary>연결된 출입구: (단위 칸, 벽 방향, 건너편 방 id).</summary>

@@ -68,7 +68,11 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         if (terminal.State == DungeonFieldTerminal.TerminalState.ConfirmPopup) return;
         if (role == Role.Map)
         {
-            if (!eventData.dragging) terminal.PressMapButton();
+            if (!eventData.dragging)
+            {
+                terminal.PressMapButton();
+                if (ToLocal(eventData, eventData.position, out var point)) terminal.FocusMapRoom(point);
+            }
             return;
         }
         if (role == Role.Restart) { terminal.PressRestart(); return; }
@@ -106,7 +110,9 @@ public sealed class DungeonFieldTerminalPointer : MonoBehaviour,
         if (eventData == null || !Alive) return;
         if (role == Role.Restart || role == Role.GiveUp || role == Role.Cctv || role == Role.ConfirmYes || role == Role.ConfirmNo) return;
         if (terminal.State == DungeonFieldTerminal.TerminalState.ConfirmPopup) return;
-        terminal.PointerScroll(eventData.scrollDelta.y);
+        if (role == Role.Map && ToLocal(eventData,eventData.position,out var point))
+            terminal.PointerScrollAt(eventData.scrollDelta.y,point);
+        else terminal.PointerScroll(eventData.scrollDelta.y);
     }
 
     public void OnBeginDrag(PointerEventData eventData)

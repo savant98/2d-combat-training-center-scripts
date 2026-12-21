@@ -393,6 +393,16 @@ public class Room : MonoBehaviour
         yield return new WaitForSeconds(2f);
         if (IsPlayerDefeated()) yield break;
 
+        var host = GetComponent<TrainingRoomHost>();
+        var catalog = TrainingCatalogSO.Load();
+        var entry = host != null ? catalog?.FindByWaveData(host.Data) : null;
+        if (entry != null && catalog.NextCourse(entry.TrainingId) != null && TrainingAscent.CanCreate(catalog))
+        {
+            ShowCompletionPortal();
+            OpenAscent(host, entry, false);
+            yield break;
+        }
+
         if (TrainingRunTracker.Instance != null && TrainingRunTracker.Instance.LastRunResult.cleared)
         {
             UIManager.Instance.ShowCompleteScoreBoard(true, TrainingRunTracker.Instance.LastRunResult);
@@ -403,6 +413,27 @@ public class Room : MonoBehaviour
         yield return new WaitForSeconds(1f);
         if (IsPlayerDefeated()) yield break;
         ShowCompletionPortal();
+    }
+
+    internal bool TryCombatPassArrival()
+    {
+        var host = GetComponent<TrainingRoomHost>();
+        var catalog = TrainingCatalogSO.Load();
+        var entry = host != null ? catalog?.FindByWaveData(host.Data) : null;
+        if (entry?.TrainingId != "CombatBasic" || host.Dungeon == null || !TrainingAscent.CanCreate(catalog) || clearPortalPrefab == null
+            || catalog.NextCourse(entry.TrainingId)?.waveData == null || DataManager.Instance.CombatPasses == 0
+            || !waveManager.TryGetComponent<DungeonManager>(out var dungeon) || !dungeon.PrepareCombatExit()) return false;
+        DataManager.Instance.TrySpendCombatPass();
+        ShowCompletionPortal();
+        OpenAscent(host, entry, true);
+        return true;
+    }
+
+    private void OpenAscent(TrainingRoomHost host, TrainingCatalogSO.Entry entry, bool skipped)
+    {
+        if (!clearPortalPrefab.TryGetComponent<TrainingAscent>(out var ascent))
+            ascent = clearPortalPrefab.gameObject.AddComponent<TrainingAscent>();
+        ascent.Setup(host, entry, skipped);
     }
 
     internal void ShowCompletionPortal()

@@ -189,7 +189,12 @@ public sealed class FieldElevatorRide : MonoBehaviour
     // ===================== 시작 =====================
 
     /// <summary>다음 Begin이 쓸 출발지(탑승을 요청한 정박대)를 정한다.</summary>
-    internal void Arm(FieldElevator from) => armed = from;
+    private bool useCombatPass;
+    internal void Arm(FieldElevator from, bool skipCombat = false)
+    {
+        armed = from;
+        useCombatPass = skipCombat;
+    }
     internal void Disarm(FieldElevator from) { if (armed == from) armed = null; }
 
     /// <summary>
@@ -537,7 +542,9 @@ public sealed class FieldElevatorRide : MonoBehaviour
         RestoreSuppress();
         if (room.WaveManager != null && RoomManager.Instance != null && RoomManager.Instance.CurrentRoom == room)
         {
-            room.WaveManager.BeginWaves();
+            // 중단·취소 때는 차감하지 않는다. 실제 착지한 뒤에만 승강장을 연다.
+            if (!useCombatPass || !room.TryCombatPassArrival()) room.WaveManager.BeginWaves();
+            useCombatPass = false;
             WavesBegun = true;
         }
         IsRiding = false;

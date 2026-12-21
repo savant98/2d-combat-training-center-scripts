@@ -28,6 +28,38 @@ public class LeverObjectiveSO : DungeonObjectiveSO
     [Tooltip("덧붙인 방(고리·추가 노드)에도 놓을지.")]
     public bool allowAppendedNodes = true;
 
+    [Header("전투 훈련 전용")]
+    public bool combatMissions;
+    public GameObject supervisor;
+    [Min(1)] public int missionMedals = 5;
+    [Min(1)] public int supervisorMedals = 25;
+
+    // 레버와 수행판은 같은 격자 목표 슬롯을 공유한다. 배치가 부족하면 생성기가 다음 시드로 다시 시도한다.
+    private bool PlaceCombat(DungeonObjectivePlanContext context, System.Random rng, List<DungeonObjectiveAssignment> result)
+    {
+        var slots = context.layout.missionSlots;
+        slots.Clear();
+        var candidates = context.layout.rooms.FindAll(room =>
+            room.kind == DungeonRoomKind.Combat && room.dynamicFight && !room.template.HasTag(DungeonRoomTags.Rest)
+            && context.slotCount(room) > 0);
+        for (int i = candidates.Count - 1; i > 0; --i)
+        {
+            int j = rng.Next(i + 1);
+            (candidates[i], candidates[j]) = (candidates[j], candidates[i]);
+        }
+        for (int distance = 3; distance <= 5; distance++)
+        {
+            var room = candidates.Find(r => context.distanceFromStart[r.id] == distance);
+            if (room == null) return false;
+            result.Add(new DungeonObjectiveAssignment { room = room.id, slot = rng.Next(context.slotCount(room)), index = result.Count });
+            candidates.Remove(room);
+        }
+        if (candidates.Count < 5) return false;
+        for (int i = 0; i < 5; i++)
+            slots.Add(candidates[i].id, rng.Next(context.slotCount(candidates[i])));
+        return true;
+    }
+
     public override bool TryPlace(DungeonObjectivePlanContext context, System.Random rng, List<DungeonObjectiveAssignment> result, StringBuilder notes)
     {
         result.Clear();
@@ -36,6 +68,7 @@ public class LeverObjectiveSO : DungeonObjectiveSO
             notes?.AppendLine($"[목표] {name}: 레버 Prefab(leverPrefab)이 비어 있어 배치하지 않았습니다.");
             return false;
         }
+        if (combatMissions) return PlaceCombat(context, rng, result);
         var picks = new List<DungeonObjectiveRoomPicker.Pick>();
         var rules = new DungeonObjectiveRoomPicker.Rules
         {

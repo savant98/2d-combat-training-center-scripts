@@ -85,6 +85,28 @@ public sealed class UpgradePurchaseDialog : SelectableMenuUI
         return true;
     }
 
+    // 별도 인스턴스에서 탑승 방식만 선택한다. 닫기 키는 어느 쪽도 실행하지 않는다.
+    private Action dismissed;
+    internal bool ShowBoarding(int passes, Action regular, Action express, Action onDismiss)
+    {
+        if (!CanShow()) return false;
+        accepted = express;
+        canceled = regular;
+        dismissed = onDismiss;
+        warningOnly = false;
+        ConfigureChoices(false);
+        cancelLabel.text = "일반 출발";
+        confirmLabel.text = "1장 사용";
+        titleText.text = "전투 훈련 조기 수료권";
+        messageText.text = $"보유 {passes}장  ·  사용 시 전투 훈련을 건너뛰고\n광학병기 대응 훈련으로 가는 승강장에 도착합니다.";
+        if (contextText != null) contextText.gameObject.SetActive(false);
+        priceText.gameObject.SetActive(false);
+        SetAccents(normalTint);
+        ShowVisual();
+        base.Open();
+        return true;
+    }
+
     public bool ShowWarning(string message, Action onClosed = null, string title = "업그레이드 안내")
     {
         if (!CanShow()) return false;
@@ -197,7 +219,11 @@ public sealed class UpgradePurchaseDialog : SelectableMenuUI
         if (CanReceiveInput) base.OnCancel();
     }
     private void HandleSelected(int index) => Complete(!warningOnly && index == 1);
-    private void HandleCanceled() => Complete(false);
+    private void HandleCanceled()
+    {
+        if (dismissed != null) canceled = dismissed;
+        Complete(false);
+    }
     private void Complete(bool confirmed)
     {
         if (!CanReceiveInput) return;
@@ -208,7 +234,13 @@ public sealed class UpgradePurchaseDialog : SelectableMenuUI
     }
     public override void Close()
     {
-        accepted = canceled = null;
+        if (dismissed != null)
+        {
+            foreach (var item in buttons) DG.Tweening.DOTween.Kill(item);
+            foreach (var item in images) DG.Tweening.DOTween.Kill(item);
+            foreach (var item in texts) DG.Tweening.DOTween.Kill(item);
+        }
+        accepted = canceled = dismissed = null;
         if (IsActive && UIManager.Instance != null) base.Close();
         HideVisual();
     }
