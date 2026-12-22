@@ -1242,11 +1242,15 @@ public static partial class DungeonTemplateValidation
 
     // 적 몸이 덮는 칸(셀 좌표). origin = 격자 Tool이 놓은 원점(spawnPosition + spawnOffset, WavePrefabVisuals.Placement 결과),
     // 모양 = WavePrefabVisuals.LocalBounds(collision: true)(Collider 범위, 없으면 Renderer 범위). 맞닿은 면은 BodyMargin만큼 빼고 센다.
+    // 바닥에 서는 높이가 정해진 적(EnemyController.BreakRecoverHeight — Supervisor)은 그 높이에 세우는 것이 맞는 배치다.
+    // 그보다 아래로 나온 Collider 모서리는 바닥에 묻힌 것으로 세지 않는다.
     // limit 밖 칸은 목록에 넣지 않고, 몸이 limit을 벗어나면 true를 돌려준다.
     private static bool EnemyBodyCells(GameObject prefab, Vector2 origin, RectInt limit, List<Vector2Int> cells, out Bounds shape)
     {
         cells.Clear();
         shape = WavePrefabVisuals.LocalBounds(prefab, true);
+        float stand = prefab.TryGetComponent(out EnemyController enemy) ? enemy.BreakRecoverHeight : 0f;
+        if (stand > 0f && shape.min.y < -stand) shape.SetMinMax(new Vector3(shape.min.x, -stand, shape.min.z), shape.max);
         Vector2 min = origin + (Vector2)shape.min, max = origin + (Vector2)shape.max;
         int x0 = Mathf.FloorToInt(min.x + BodyMargin), x1 = Mathf.FloorToInt(max.x - BodyMargin);
         int y0 = Mathf.FloorToInt(min.y + BodyMargin), y1 = Mathf.FloorToInt(max.y - BodyMargin);

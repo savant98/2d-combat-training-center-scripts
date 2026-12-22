@@ -66,6 +66,8 @@ public class WaveManager : MonoBehaviour
     // 웨이브를 처음부터 시작하거나 강제로 정리할 때 알린다. 훈련 구간은 이때 바뀐 지형·카메라를 원래대로 되돌린다.
     public event Action WavesReset;
     public bool SuppressTrainingRecording { get; set; }
+    /// <summary>훈련 정의가 연결되어 성적을 기록하는 Wave인지. 데모 훈련과 Pioneer 결투장은 연결이 없어 상황판과 제한이 없다.</summary>
+    public bool HasTraining => currentTrainingDef != null;
     public bool SuppressCompletionPortal { get; set; }
     public bool IsHalted { get; private set; }
     public bool IsWaveActive => isWaveActive;
@@ -583,7 +585,7 @@ public class WaveManager : MonoBehaviour
         activeEnemies.Clear();
     }
 
-#if UNITY_EDITOR
+    // 데모 훈련 'Stomper 처치 직후'가 마지막 Wave를 끝낸 상태로 맞출 때 쓴다(DungeonManager.TryPreviewStomperCleared).
     internal void CompleteFinalWaveForPreview()
     {
         currentWaveIndex = TotalWaveCount - 1;
@@ -592,7 +594,6 @@ public class WaveManager : MonoBehaviour
         try { CompleteWave(); }
         finally { SuppressCompletionPortal = suppressPortal; }
     }
-#endif
 
     private IEnumerator CompleteWaveAfterRevive(PlayerHealth health)
     {

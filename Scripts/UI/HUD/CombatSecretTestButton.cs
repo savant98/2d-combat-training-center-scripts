@@ -7,9 +7,9 @@ using UnityEngine.Events;
 using UnityEngine.SceneManagement;
 
 // Lobby HUD 오른쪽 위의 Editor 전용 테스트 버튼(빌드에는 들어가지 않는다). Lobby에서 조작할 수 있을 때만 보인다.
-// - 테스트 · Stomper 처치 직후: 전투 훈련을 Stomper 처치 직후 상태로 연다.
 // - 테스트 · 관리자 카드키 획득(2026-12-09 사용자 요청): 구 로비로 가는 SECTOR 02 문의 관리자 권한 카드키를 지금 세이브에 기록한다.
 //   카드키 획득 경로는 나중에 정한다(사용자 결정). 이미 가지고 있으면 숨기고, 누른 직후에는 획득 완료를 잠깐 보여 준다.
+// 'Stomper 처치 직후' 버튼은 2026-12-22 사용자 요청으로 훈련 메뉴의 데모 훈련이 되었다(CombatSecretTestTransitionSO).
 public sealed class CombatSecretTestButton : MonoBehaviour
 {
     private const float ButtonHeight = 46f, ButtonGap = 8f;
@@ -47,9 +47,8 @@ public sealed class CombatSecretTestButton : MonoBehaviour
 
     private void Build(RectTransform canvas)
     {
-        AddButton(canvas, "StomperClearedTestButton", "테스트 · Stomper 처치 직후", 0, Preview, CanPreview);
-        keycardLabel = AddButton(canvas, "AdminKeycardTestButton", KeycardText, 1, GrantKeycard,
-            () => CanPreview() && (!OldLobbyFlags.HasAdminKeycard || keycardNoticeUntil >= 0f));
+        keycardLabel = AddButton(canvas, "AdminKeycardTestButton", KeycardText, 0, GrantKeycard,
+            () => CanUse() && (!OldLobbyFlags.HasAdminKeycard || keycardNoticeUntil >= 0f));
     }
 
     // 오른쪽 위에서 row번째 줄에 버튼을 만든다. 처음에는 꺼 두고 Update가 보일 조건에 맞춰 켠다.
@@ -113,7 +112,7 @@ public sealed class CombatSecretTestButton : MonoBehaviour
         }
     }
 
-    private static bool CanPreview()
+    private static bool CanUse()
     {
         var game = GameManager.Instance;
         var ui = UIManager.Instance;
@@ -125,30 +124,10 @@ public sealed class CombatSecretTestButton : MonoBehaviour
             && GameTimeController.Instance != null && !GameTimeController.Instance.IsPaused;
     }
 
-    private static void Preview()
-    {
-        if (!CanPreview()) return;
-        var host = FindFirstObjectByType<TrainingRoomHost>(FindObjectsInactive.Include);
-        var wave = TrainingCatalogSO.Load()?.Find("CombatBasic")?.waveData;
-        if (host == null || host.entryPoint == null || !host.TryGetComponent(out Room room) || wave == null)
-        {
-            Debug.LogError("[전투 훈련 테스트] 훈련장 또는 전투 훈련 데이터를 찾지 못했습니다.");
-            return;
-        }
-
-        RoomTransitionManager.Instance.RequestTransition(new RoomTransitionRequest
-        {
-            targetRoom = room,
-            teleportPoint = host.entryPoint,
-            waveData = wave,
-            transitionEffect = ScriptableObject.CreateInstance<CombatSecretTestTransitionSO>(),
-        });
-    }
-
     // 지금 세이브에 관리자 카드키 기록을 남기고 바로 저장한다(OldLobbyFlags.DebugSet — Tools/OldLobby 메뉴와 같은 경로).
     private void GrantKeycard()
     {
-        if (!CanPreview() || OldLobbyFlags.HasAdminKeycard) return;
+        if (!CanUse() || OldLobbyFlags.HasAdminKeycard) return;
         Debug.Log("[구 로비 테스트] " + OldLobbyFlags.DebugSet(OldLobbyFlags.AdminKeycard, true));
         if (!OldLobbyFlags.Has(OldLobbyFlags.AdminKeycard)) return;
         keycardNoticeUntil = Time.unscaledTime + KeycardNoticeSeconds;

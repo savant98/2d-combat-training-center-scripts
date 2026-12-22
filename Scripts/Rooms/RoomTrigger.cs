@@ -136,7 +136,10 @@ public class RoomTrigger : MonoBehaviour, IInteractable
     {
         menuController.OnConfirmEnterRoom -= HandleEnterRoom;
         var waveData = menuController.SelectedWaveData;
-        if (TrainingCatalogSO.Load()?.FindElevatorTraining(waveData) != null)
+        // 고른 항목에 전용 입장 전환이 있으면 엘리베이터 대신 그 전환으로 들어간다.
+        // (Stomper 처치 직후 데모는 전투 훈련과 같은 WaveData를 쓴다.)
+        var arrival = menuController.SelectedEntry?.arrivalTransition;
+        if (arrival == null && TrainingCatalogSO.Load()?.FindElevatorTraining(waveData) != null)
         {
             if (GameEventManager.Instance == null || !GameEventManager.Instance.RequestTrainingElevator(waveData))
                 Debug.LogWarning("[RoomTrigger] 전투 훈련 엘리베이터를 호출할 수 없습니다.", this);
@@ -147,7 +150,7 @@ public class RoomTrigger : MonoBehaviour, IInteractable
             targetRoom = room,
             waveData = waveData,
             teleportPoint = MenuArrivalPoint(),
-            transitionEffect = transitionEffect
+            transitionEffect = arrival != null ? arrival : transitionEffect
         });
     }
 

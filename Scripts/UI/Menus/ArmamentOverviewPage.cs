@@ -8,7 +8,7 @@ using UnityEngine.UI;
 /// <summary>
 /// 업그레이드 메뉴를 열면 처음 보이는 무장 개요 페이지(2026-11-18).
 /// 사용자 지시: "무기 교체 기능과 Upgrade를 한눈에 볼 수 있도록 … 무기 버튼을 누르면 상세 업그레이드 페이지 혹은 교체 페이지가 나오는 거지."
-/// - 왼쪽 열 = 근접 자리, 오른쪽 열 = 원거리 자리. 주무기와 보조 노드는 교체 페이지, 세 갈래의 Gear 노드는 각 기술의 상세 페이지로 연결한다.
+/// - 왼쪽 열 = 근접 자리, 오른쪽 열 = 원거리 자리. 주무기와 보조 노드는 교체 페이지, Gear 노드는 각 기술의 상세 페이지로 연결한다.
 /// - 2026-11-18 2차: 사용자 지시 "이제 이전 UpgradeMenu는 삭제해"로 옛 8칸 강화 격자와 '전체 업그레이드 목록' 버튼을 지웠다. 구매는 상세 페이지에서만 한다.
 /// - 이 페이지에서 X를 누르면 UpgradeMenu의 기존 닫기 처리(능력 중단·Animator·카메라·HUD)로 메뉴를 닫는다.
 /// UpgradeMenu와는 OpenFromMenu로 받은 콜백만 주고받는다(UpgradeMenu가 이 페이지를 알고, 이 페이지는 UpgradeMenu의 내부를 모른다).
@@ -17,7 +17,7 @@ using UnityEngine.UI;
 public sealed class ArmamentOverviewPage : UpgradeMenuPage
 {
     [Header("Tree")]
-    [Tooltip("왼쪽부터 무기 자리 열(근접, 원거리). 열마다 장착 무장 + Gear 1~3 원 4개가 선택 대상이 된다")]
+    [Tooltip("왼쪽부터 무기 자리 열(근접, 원거리). 열마다 장착 무장 + Gear 1~4 원이 선택 대상이 된다")]
     [SerializeField] private ArmamentTreeColumn[] columns = Array.Empty<ArmamentTreeColumn>();
 
     [SerializeField] private ArmamentTreeNode[] secondaryNodes = Array.Empty<ArmamentTreeNode>();
@@ -39,7 +39,7 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
     [SerializeField, Min(0f)] private float noticeDuration = 1.4f;
     [SerializeField] private FeedbackDataSO emptyStageFeedback;
 
-    // 선택 대상 순서대로: 열과 단계(0 = 장착 무장, 1~3 = Gear).
+    // 선택 대상 순서대로: 열과 단계(0 = 장착 무장, 1~4 = Gear, WeaponSet.SecondarySlot = 보조 무기).
     private readonly List<ArmamentTreeColumn> targetColumns = new List<ArmamentTreeColumn>();
     private readonly List<int> targetStages = new List<int>();
     private Action closeMenu;
@@ -73,7 +73,7 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
         {
             var node = secondaryNodes[i];
             if (node == null || node.Button == null || node.Highlight == null) continue;
-            rects.Add(node.Button); marks.Add(node.Highlight); targetColumns.Add(columns[i]); targetStages.Add(4);
+            rects.Add(node.Button); marks.Add(node.Highlight); targetColumns.Add(columns[i]); targetStages.Add(WeaponSet.SecondarySlot);
         }
         if (closeButton != null && closeFocus != null)
         {
@@ -148,26 +148,53 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
 
     protected override int FindDirectionalIndex(int from, Vector2 direction)
     {
-        // 주무기에서 세 기술과 보조 장착점으로 간다. 바깥 노드에서는 화면의 이웃과 반대 트리로 이동한다.
-        if (from >= 0 && from < targetColumns.Count)
+        // 연결선으로 이어진 노드를 먼저 고르고, 정한 이웃이 없으면 화면에서 가까운 노드와 반대 트리로 이동한다.
+        // 아래쪽 두 노드(보조 무기, 4단계 기술)는 주무기 양옆에 마주 보고 놓인다. 4단계 기술은 3단계 바로 아래다.
+        int next = -1;
+        if (from >= 0 && from < targetColumns.Count && direction.sqrMagnitude > .01f)
         {
             int stage = targetStages[from];
-            bool horizontal = Mathf.Abs(direction.x) > Mathf.Abs(direction.y);
-            if (stage == 0 && direction.sqrMagnitude > .01f)
+            bool lower = stage == PlayerWeaponAbility.MaxGearStage || stage == WeaponSet.SecondarySlot;
+            if (Mathf.Abs(direction.x) > Mathf.Abs(direction.y))
             {
-                int next = horizontal ? (direction.x < 0f ? 1 : 3) : (direction.y > 0f ? 2 : 4);
-                for (int i = 0; i < targetColumns.Count; i++)
-                    if (targetColumns[i] == targetColumns[from] && targetStages[i] == next && IsNavigable(i)) return i;
+                if (stage == 0) next = FindInColumn(from, direction.x < 0f ? 1 : 3);
+                else if (lower) next = FindArmament(from, direction.x);
             }
-            if (!horizontal && ((stage == 4 && direction.y > 0f) || (stage >= 1 && stage <= 3 && direction.y < 0f)))
+            else if (direction.y > 0f)
             {
-                for (int i = 0; i < targetColumns.Count; i++)
-                    if (targetColumns[i] == targetColumns[from] && targetStages[i] == 0 && IsNavigable(i)) return i;
+                if (stage == 0) next = FindInColumn(from, 2);
+                else if (lower) next = FindInColumn(from, stage == WeaponSet.SecondarySlot ? 0 : 3);
             }
-            if (stage == 4 && direction.y < 0f && !horizontal && closeButton != null && IsNavigable(targetColumns.Count))
-                return targetColumns.Count;
+            else if (stage == 0) next = FindInColumn(from, WeaponSet.SecondarySlot);
+            else if (lower) next = closeButton != null && IsNavigable(targetColumns.Count) ? targetColumns.Count : -1;
+            else
+            {
+                if (stage == 3) next = FindInColumn(from, 4);
+                if (next < 0) next = FindInColumn(from, 0);
+            }
         }
-        return base.FindDirectionalIndex(from, direction);
+        return next >= 0 ? next : base.FindDirectionalIndex(from, direction);
+    }
+
+    private int FindInColumn(int from, int stage)
+    {
+        for (int i = 0; i < targetColumns.Count; i++)
+            if (targetColumns[i] == targetColumns[from] && targetStages[i] == stage && IsNavigable(i)) return i;
+        return -1;
+    }
+
+    // 그 방향에서 가장 가까운 주무기.
+    private int FindArmament(int from, float direction)
+    {
+        int closest = -1;
+        float best = float.MaxValue;
+        for (int i = 0; i < targetColumns.Count; i++)
+        {
+            if (targetStages[i] != 0 || !IsNavigable(i)) continue;
+            float distance = transform.InverseTransformVector(buttons[i].position - buttons[from].position).x * Mathf.Sign(direction);
+            if (distance > 1f && distance < best) { best = distance; closest = i; }
+        }
+        return closest;
     }
 
     protected override void LateUpdate()
@@ -192,12 +219,13 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
             return;
         }
 
-        var node = stage == 4 ? secondaryNodes[Array.IndexOf(columns, column)] : column.GetNode(stage);
-        previewTag.text = CategoryName(column.Category) + "  /  " + (stage == 4 ? "보조 무기" : stage == 0 ? "주무기" : "GEAR " + column.GearStageForSlot(stage));
+        bool secondary = stage == WeaponSet.SecondarySlot;
+        var node = secondary ? secondaryNodes[Array.IndexOf(columns, column)] : column.GetNode(stage);
+        previewTag.text = CategoryName(column.Category) + "  /  " + (secondary ? "보조 무기" : stage == 0 ? "주무기" : "GEAR " + stage);
         previewName.text = node.Label;
         previewStatus.text = node.Status;
         if (stage == 0) previewDescription.text = ArmamentMenuGuide.CardDescription(column.Armament);
-        else if (stage == 4) previewDescription.text = "이 자리의 보조 무기를 선택하거나 해금합니다.";
+        else if (secondary) previewDescription.text = "이 자리의 보조 무기를 선택하거나 해금합니다.";
         else
         {
             var weapon = column.GetGearWeapon(stage);
@@ -221,7 +249,7 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
         if (column == null) return;
 
         var ability = FindWeaponAbility();
-        if (stage == 4)
+        if (stage == WeaponSet.SecondarySlot)
         {
             if (swapPage == null) return;
             HidePage();
@@ -250,7 +278,7 @@ public sealed class ArmamentOverviewPage : UpgradeMenuPage
         if (detailPage == null) return;
         HidePage();
         string armamentName = column.Armament != null ? column.Armament.DisplayName : CategoryName(column.Category);
-        if (!detailPage.OpenFor(this, weapon, column.GearStageForSlot(stage), armamentName, column.Category, index))
+        if (!detailPage.OpenFor(this, weapon, stage, armamentName, column.Category, index))
         {
             ShowPage();
             FocusSilently(index);

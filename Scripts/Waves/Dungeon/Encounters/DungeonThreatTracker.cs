@@ -91,10 +91,20 @@ public sealed class DungeonThreatTracker : IDungeonThreatSource, IDungeonThreatM
     /// <summary>
     /// 문턱·배율과 함께 측정 방식을 바꾼다(폐광 3차 G5c — DungeonManager.BeginFloor가 규칙 SO의 threatMeasure를 넘긴다).
     /// 2인자 Configure는 측정 방식을 바꾸지 않는다. 지금 점수로 단계를 다시 계산하고, 바뀌면 ThreatChanged.
+    /// startLevel은 점수 0에서 시작할 단계다(DungeonWaveSettings.startThreat). 그 단계까지의 문턱을 0으로 두므로 재도전(Reset) 뒤에도 같은 단계에서 시작하고,
+    /// 그 위 단계의 문턱은 받은 값 그대로다. 기본 입문이면 문턱을 바꾸지 않는다.
     /// </summary>
-    public void Configure(IReadOnlyList<int> newThresholds, IReadOnlyList<float> newMultipliers, DungeonThreatMeasure measure)
+    public void Configure(IReadOnlyList<int> newThresholds, IReadOnlyList<float> newMultipliers, DungeonThreatMeasure measure,
+        DungeonThreatLevel startLevel = DungeonThreatLevel.Intro)
     {
         Measure = measure;
+        if (startLevel > DungeonThreatLevel.Intro)
+        {
+            var raised = new int[LevelCount];
+            for (int i = (int)startLevel + 1; i < LevelCount; i++)
+                raised[i] = newThresholds != null && i < newThresholds.Count ? newThresholds[i] : DefaultThresholds[i];
+            newThresholds = raised;
+        }
         Configure(newThresholds, newMultipliers);
     }
 

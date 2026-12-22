@@ -266,16 +266,6 @@ public class PlayerGearUI : MonoBehaviour
         if (stageWeaponIcon != null)
         {
             stageWeaponIcon.gameObject.SetActive(hasIcon);
-            if (hasIcon && continuousChargeMode)
-            {
-                var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
-                if (attack != null)
-                {
-                    var weapon = GearStageView.Weapon(attack.GetWeaponSet(attack.CurrentSetIndex), currentStage);
-                    if (weapon != null && icon == weapon.weaponSprite)
-                        icon = GearStageView.Icon(weapon, currentStage);
-                }
-            }
             stageWeaponIcon.sprite = icon;
         }
 

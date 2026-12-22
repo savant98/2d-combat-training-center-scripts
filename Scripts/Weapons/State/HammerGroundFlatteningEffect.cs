@@ -3,7 +3,7 @@ using Unity.Cinemachine;
 using UnityEngine;
 
 /// <summary>
-/// 지면 평탄화 공용 해머 리그. 3단은 히트스톱 뒤 폭발하고 4단은 착탄 뒤 기둥 소진까지 접지를 유지한다.
+/// 해머 지면 강타(3단계 지면 평탄화·4단계 지면 폭발) 공용 리그. 3단은 히트스톱 뒤 폭발하고 4단은 착탄 뒤 기둥 소진까지 접지를 유지한다.
 /// 중단·비활성화·풀 반환 경로에서 조작 중이던 모델, 감속, 음향, 잔해를 복구한다.
 /// </summary>
 [DefaultExecutionOrder(112)]
@@ -139,7 +139,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
 
     private MaterialPropertyBlock block;
     private readonly SwordSkillInvulnerability invulnerability = new SwordSkillInvulnerability();
-    private HammerGroundFlatteningWeaponSO sourceWeapon;
+    private HammerGroundSlamWeaponSO sourceWeapon;
     private PlayerController ownerPlayer;
     private PlayerWeaponAbility attackAbility;
     private Transform modelTransform;
@@ -265,7 +265,7 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
         RestoreBodyPose();
     }
 
-    public void BeginSkill(CharacterController2D actor, HammerGroundFlatteningWeaponSO weapon, int facing, int gearStage, bool fromGearCharge, float explosionRadius)
+    public void BeginSkill(CharacterController2D actor, HammerGroundSlamWeaponSO weapon, int facing, int gearStage, bool fromGearCharge, float explosionRadius)
     {
         owner = actor;
         ownerPlayer = actor as PlayerController;

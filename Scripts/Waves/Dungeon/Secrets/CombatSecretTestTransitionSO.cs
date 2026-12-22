@@ -1,7 +1,12 @@
-#if UNITY_EDITOR
 using System.Collections;
 using UnityEngine;
 
+/// <summary>
+/// 데모 훈련 'Stomper 처치 직후'의 입장 전환. 전투 훈련(CombatBasicWave)을 불러온 뒤 Wave를 시작하지 않고,
+/// 암구호 네 개를 푼 Wave 2 보스방을 Stomper 처치 직후 상태로 연다. 빌드에서도 쓴다.
+/// 2026-12-22 사용자 요청으로 Lobby의 Editor 전용 시험 버튼을 훈련 목록 항목(TrainingCatalogSO.Entry.arrivalTransition)으로 바꿨다.
+/// </summary>
+[CreateAssetMenu(menuName = "Room/Transition/CombatSecretTest")]
 public sealed class CombatSecretTestTransitionSO : RoomTransitionEffectSO
 {
     public override IEnumerator Play(RoomTransitionContext context)
@@ -54,8 +59,6 @@ public sealed class CombatSecretTestTransitionSO : RoomTransitionEffectSO
             if (confined && motor != null) motor.ClearConfinement();
             room.SuppressAutomaticWaves = automaticWavesSuppressed;
             ui.PauseInputBlocked = pauseBlocked;
-            Destroy(this);
         }
     }
 }
-#endif

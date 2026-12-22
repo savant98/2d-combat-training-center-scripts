@@ -403,7 +403,8 @@ public class Room : MonoBehaviour
             yield break;
         }
 
-        if (TrainingRunTracker.Instance != null && TrainingRunTracker.Instance.LastRunResult.cleared)
+        // 성적을 기록하지 않는 훈련(데모 훈련)은 이번 판의 결과가 없다. 앞서 끝낸 다른 훈련의 결과를 다시 띄우지 않는다.
+        if (waveManager.HasTraining && TrainingRunTracker.Instance != null && TrainingRunTracker.Instance.LastRunResult.cleared)
         {
             UIManager.Instance.ShowCompleteScoreBoard(true, TrainingRunTracker.Instance.LastRunResult);
 

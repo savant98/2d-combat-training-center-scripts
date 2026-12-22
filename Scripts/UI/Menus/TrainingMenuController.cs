@@ -62,6 +62,8 @@ public class TrainingMenuController : MonoBehaviour
     [SerializeField] private TextMeshProUGUI detailDescriptionText;
     // 목록에서 고른 훈련의 WaveData. 방과 도착 지점은 입구(RoomTrigger)가 정한다. 목록이 없는 패널에서는 null(방의 기본 데이터)이다.
     public WaveDataSO SelectedWaveData { get; private set; }
+    // 목록에서 고른 항목. 같은 WaveData를 쓰는 항목이 둘 이상일 때 입장 방식을 가린다. 목록이 없는 패널에서는 null이다.
+    public TrainingCatalogSO.Entry SelectedEntry { get; private set; }
     public event Action OnConfirmEnterRoom;
 
     private bool isOpen;
@@ -308,6 +310,7 @@ public class TrainingMenuController : MonoBehaviour
         if (entry == null) return;
         currentTraining = entry.definition;
         SelectedWaveData = entry.waveData;
+        SelectedEntry = entry;
         if (menu is TrainingMenu detailMenu)
             detailMenu.SetRowLabel(1, entry.facility == TrainingFacility.OldLobby ? "광차 호출" : entry.arrivalByElevator ? "엘리베이터 호출" : "훈련 시작");
         if (detailTitleText != null) detailTitleText.text = entry.Title;

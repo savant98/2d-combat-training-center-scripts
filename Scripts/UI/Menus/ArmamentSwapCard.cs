@@ -19,6 +19,7 @@ public sealed class ArmamentSwapCard : MonoBehaviour
     [Serializable]
     public sealed class WeaponPreview
     {
+        public RectTransform root;
         public Image node;
         public Image icon;
         public TextMeshProUGUI stageText;
@@ -30,6 +31,20 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         {
             if (branch != null) branch.SetAvailable(available);
             if (lockMark != null) lockMark.SetActive(hasWeapon && !available);
+        }
+
+        // 위쪽 모선에서 내려오는 짧은 선과 이름의 폭을 칸 위치에 맞춘다.
+        public void Place(float x, float width)
+        {
+            if (root != null) root.anchoredPosition = new Vector2(x, root.anchoredPosition.y);
+            if (nameText != null) nameText.rectTransform.sizeDelta = new Vector2(width, nameText.rectTransform.sizeDelta.y);
+            if (branch != null) branch.rectTransform.anchoredPosition = new Vector2(x, branch.rectTransform.anchoredPosition.y);
+        }
+
+        public void SetShown(bool shown)
+        {
+            if (root != null) root.gameObject.SetActive(shown);
+            if (branch != null) branch.gameObject.SetActive(shown);
         }
     }
 
@@ -56,16 +71,20 @@ public sealed class ArmamentSwapCard : MonoBehaviour
     [SerializeField] private ArmamentBranchGraphic route;
 
     [Header("Weapons")]
-    [Tooltip("[0] 기본 무기, [1~3] Gear 1~3단계")]
-    [SerializeField] private WeaponPreview[] previews = new WeaponPreview[4];
+    [Tooltip("[0] 기본 무기, [1~4] Gear 1~4단계. 4단계 기술이 없는 무장은 마지막 칸을 숨기고 나머지를 같은 폭에 다시 나눈다")]
+    [SerializeField] private WeaponPreview[] previews = new WeaponPreview[PlayerWeaponAbility.MaxGearStage + 1];
+    [Tooltip("첫 칸과 마지막 칸 중심의 가로 위치(가운데 기준)")]
+    [SerializeField, Min(0f)] private float previewHalfSpan = 297f;
+    [Tooltip("이웃한 칸의 이름 사이에 남기는 간격")]
+    [SerializeField, Min(0f)] private float previewNameGap = 3f;
 
     [Header("Ring Materials")]
     [Tooltip("기본 무기 원(HUD 기본 칸과 같은 재질)")]
     [SerializeField] private Material normalMaterial;
-    [Tooltip("[0~2] Gear 1~3 단계 색 밝은 재질(해금한 무기)")]
-    [SerializeField] private Material[] stageMaterials = new Material[3];
-    [Tooltip("[0~2] Gear 1~3 단계 색 어두운 재질(해금 전·비어 있음)")]
-    [SerializeField] private Material[] stageDimMaterials = new Material[3];
+    [Tooltip("[0~3] Gear 1~4 단계 색 밝은 재질(해금한 무기)")]
+    [SerializeField] private Material[] stageMaterials = new Material[PlayerWeaponAbility.MaxGearStage];
+    [Tooltip("[0~3] Gear 1~4 단계 색 어두운 재질(해금 전·비어 있음)")]
+    [SerializeField] private Material[] stageDimMaterials = new Material[PlayerWeaponAbility.MaxGearStage];
 
     [Header("Lock")]
     [Tooltip("카드 아이콘 뒤의 HUD 기어 모양 원(해금한 카드 = 기본 칸 재질, 잠긴 카드 = 잠금 링 재질)")]
@@ -76,7 +95,7 @@ public sealed class ArmamentSwapCard : MonoBehaviour
     [SerializeField] private Material lockedRingMaterial;
 
     [Header("Colors")]
-    [Tooltip("[0~2] Gear 1~3 단계 글자 색(Player.prefab PlayerGearUI의 단계 색과 같게, 생성 도구가 쓴다)")]
+    [Tooltip("[0~3] Gear 1~4 단계 글자 색(PlayerGearUI의 단계 색과 같게, 생성 도구가 쓴다)")]
     [SerializeField] private Color[] stageColors = { new Color(.392f, .991f, .991f, 1f), new Color(1f, .196f, 0f, 1f), new Color(1f, .392f, 1f, 1f) };
     [SerializeField] private Color baseStageColor = new Color(.659f, .906f, 1f, 1f);
     [SerializeField] private Color nameColor = new Color(.659f, .906f, 1f, 1f);
@@ -121,8 +140,19 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         if (contact != null) contact.color = equipped ? contactColor : idleContactColor;
         ShowLock(locked);
 
-        for (int i = 0; previews != null && i < previews.Length; i++)
-            ShowWeapon(previews[i], i == 0 ? armament.normal : armament.GetGearSlot(i), i, locked, armament.GearStageForSlot(i));
+        if (previews == null || previews.Length == 0) return;
+        int count = previews.Length;
+        if (count > PlayerWeaponAbility.MaxGearStage && armament.GetGearWeapon(PlayerWeaponAbility.MaxGearStage) == null)
+            count = PlayerWeaponAbility.MaxGearStage;
+        float spacing = count > 1 ? 2f * previewHalfSpan / (count - 1) : 0f;
+        for (int i = 0; i < previews.Length; i++)
+        {
+            if (previews[i] == null) continue;
+            previews[i].SetShown(i < count);
+            if (i >= count) continue;
+            previews[i].Place(spacing * i - previewHalfSpan, spacing - previewNameGap);
+            ShowWeapon(previews[i], i == 0 ? armament.normal : armament.GetGearWeapon(i), i, locked);
+        }
     }
 
     public void BindSecondary(WeaponBaseSO weapon, bool equipped) => BindSecondary(weapon, equipped, false, null);
@@ -186,11 +216,11 @@ public sealed class ArmamentSwapCard : MonoBehaviour
     private int LightChain(PlayerArmamentSO armament, int lit, float elapsed)
     {
         float start = ArmamentLockOverlay.EngageTime + ChainDelay;
-        while (lit < 3 && elapsed >= start + lit * ChainStep)
+        while (lit < PlayerWeaponAbility.MaxGearStage && elapsed >= start + lit * ChainStep)
         {
             int stage = lit + 1;
             var preview = previews != null && stage < previews.Length ? previews[stage] : null;
-            if (preview != null && preview.node != null && UpgradeMenuPage.IsUnlocked(armament.GetGearSlot(stage)))
+            if (preview != null && preview.node != null && UpgradeMenuPage.IsUnlocked(armament.GetGearWeapon(stage)))
             {
                 preview.ShowAvailability(true, true);
                 Material material = Pick(stageMaterials, stage);
@@ -234,15 +264,14 @@ public sealed class ArmamentSwapCard : MonoBehaviour
         rect.DOPunchScale(Vector3.one * .2f, .35f, 6, .6f).SetUpdate(true);
     }
 
-    private void ShowWeapon(WeaponPreview preview, WeaponBaseSO weapon, int stage, bool armamentLocked, int chargeStage)
+    private void ShowWeapon(WeaponPreview preview, WeaponBaseSO weapon, int stage, bool armamentLocked)
     {
-        if (preview == null) return;
         bool available = stage == 0 ? weapon != null && !armamentLocked : UpgradeMenuPage.IsUnlocked(weapon);
         preview.ShowAvailability(available, weapon != null);
         if (preview.stageText != null)
         {
             // 글꼴(esamanru)에 공백 글자가 없어 간격은 <space> 태그로 둔다.
-            preview.stageText.text = stage == 0 ? "기본" : "GEAR<space=.25em>" + chargeStage;
+            preview.stageText.text = stage == 0 ? "기본" : "GEAR<space=.25em>" + stage;
             preview.stageText.color = stage == 0 ? baseStageColor : weapon != null ? StageColor(stage) : emptyNameColor;
         }
         if (preview.node != null)

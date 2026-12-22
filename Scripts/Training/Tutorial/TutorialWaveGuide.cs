@@ -690,7 +690,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
         int stage = ability.GearStage;
         if (stage >= target)
         {
-            var weapon = GearStageView.Weapon(ability.GetWeaponSet(ability.CurrentSetIndex), stage);
+            var weapon = ability.GetWeaponSet(ability.CurrentSetIndex)?.GetGearWeapon(stage);
             if (weapon == null || (storing && stage == PlayerWeaponAbility.MaxGearStage))
                 return "[ " + BindingLabel("Dash") + " ] 대시로 충전 취소 → " + target + "단계에서 다시 시도";
             if (storing) return $"{stage}단계 {weapon.DisplayName} · [ {gear} ] 누른 채 [ {InputBindingDisplay.StoreDuringCharge} ] 저장";

@@ -399,7 +399,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (next.Dynamic)
         {
             var measure = next.objective is MineHaulObjectiveSO ? next.EncounterRules.threatMeasure : DungeonThreatMeasure.RoomClears;
-            threat.Configure(next.EncounterRules.ThresholdsFor(measure), next.EncounterRules.multipliers, measure);
+            threat.Configure(next.EncounterRules.ThresholdsFor(measure), next.EncounterRules.multipliers, measure, next.settings.startThreat);
         }
         threat.HasThreat = RunUsesThreat();
         BuildMap();

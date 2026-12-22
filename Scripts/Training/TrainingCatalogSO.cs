@@ -45,6 +45,8 @@ public sealed class TrainingCatalogSO : ScriptableObject
         public bool arrivalByElevator;
         [Tooltip("이 훈련을 띄우는 시설. 시설마다 훈련 메뉴의 목록과 진행 사슬이 따로다. 구 로비 훈련은 광차로 입장하고 끝나면 구 로비로 돌아온다")]
         public TrainingFacility facility = TrainingFacility.Lobby;
+        [Tooltip("이 훈련으로 들어갈 때 쓸 전환. 비우면 입구의 기본 전환을 쓴다. 정해진 상태에서 시작하는 데모 훈련에 연결한다(예: Stomper 처치 직후)")]
+        public RoomTransitionEffectSO arrivalTransition;
 
         /// <summary>세이브 키. 정의가 비어 있으면 빈 문자열이다.</summary>
         public string TrainingId => definition != null && definition.trainingId != null ? definition.trainingId : "";

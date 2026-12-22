@@ -413,8 +413,20 @@ public partial class WaveEditorWindow
         DungeonEncounterRulesInspector(asset);
         foreach (var issue in DungeonTemplateMeta.EncounterRuleIssues(asset)) EditorGUILayout.HelpBox(issue.Message, issue.Error ? MessageType.Error : MessageType.Warning);
         EditorGUILayout.LabelField(new GUIContent(DungeonTemplateMeta.ThreatLine(asset), "첫 클리어 방 수(시작·적 없는 방·순찰 처치 제외, 훈련 한 판 누적)가 문턱에 닿으면 ROOM CLEAR 직후 단계가 오르고 다음 방부터 적용됩니다."), EditorStyles.wordWrappedMiniLabel);
+        DungeonStartThreatGui(settings.FindPropertyRelative("startThreat"));
         return true;
     }
+    // 이 Wave가 시작할 난이도 단계(특급 데모 훈련). 규칙 SO는 여러 Wave가 함께 쓰므로 Wave 설정에 둔다.
+    private static void DungeonStartThreatGui(SerializedProperty start)
+    {
+        if (start == null) return;
+        var names = Enumerable.Range(0, DungeonEncounterRulesSO.LevelCount).Select(i => new GUIContent(DungeonThreatText.Label((DungeonThreatLevel)i))).ToArray();
+        int shown = Mathf.Clamp(start.enumValueIndex, 0, names.Length - 1);
+        int picked = EditorGUILayout.Popup(new GUIContent("시작 난이도", "첫 방부터 쓸 난이도 단계입니다. 입문이면 위 문턱대로 오르고, 올리면 그 단계까지의 문턱을 0으로 보고 시작합니다(이 Wave에만 적용)."), shown, names);
+        if (picked != start.enumValueIndex) start.enumValueIndex = picked;
+        if (picked > 0) EditorGUILayout.HelpBox($"첫 방부터 '{names[picked].text}' 구성이 나옵니다. 재도전해도 같은 단계에서 시작합니다.", MessageType.Info);
+    }
+
     // 적 생성 규칙 SO의 보이는 필드를 그대로 그린다(목표 SO 인라인 편집과 같은 방식 — 공유 에셋).
     private void DungeonEncounterRulesInspector(DungeonEncounterRulesSO rules)
     {

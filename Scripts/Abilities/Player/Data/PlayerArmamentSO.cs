@@ -10,7 +10,7 @@ public enum ArmamentCategory
 }
 
 /// <summary>
-/// 무장(Armament): 기본 무기 + Gear 1~3단계 무기 묶음(2026-11-18).
+/// 무장(Armament): 기본 무기 + Gear 1~4단계 무기 묶음(2026-11-18, 2026-12-23 4단계를 별도 칸으로).
 /// Player_Weapon_Data의 각 자리(weaponSets[n], 0 = 근접, 1 = 원거리)에 같은 분류의 무장을 하나씩 장착한다.
 /// 보조 무기와 교체 색은 무장에 속하지 않고 자리에 남는다. 비어 있는 Gear 단계(null)는 충전은 되지만 쓸 기술이 없는 단계다.
 /// 장착 상태는 세이브(DataManager.equippedArmaments)에 armamentId로 남고, 업그레이드 메뉴에서 바꾼다(PlayerWeaponAbility.TryEquipArmament).
@@ -36,10 +36,6 @@ public class PlayerArmamentSO : ScriptableObject
     public WeaponBaseSO gearStage3;
     public WeaponBaseSO gearStage4;
     public ContextGearWeaponSO contextSkill;
-
-    // 장착 화면의 마지막 기술 칸과 기어 충전 단계를 구분한다. 보조 무기 칸의 저장 번호는 4로 유지한다.
-    public int GearStageForSlot(int slot) => slot == 3 && gearStage4 != null ? 4 : slot;
-    public WeaponBaseSO GetGearSlot(int slot) => GetGearWeapon(GearStageForSlot(slot));
 
     public string DisplayName => !string.IsNullOrWhiteSpace(displayName) ? displayName
         : normal != null ? normal.DisplayName : armamentId;

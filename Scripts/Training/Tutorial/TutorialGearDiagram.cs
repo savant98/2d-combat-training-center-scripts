@@ -135,7 +135,6 @@ public sealed class TutorialGearDiagram : MonoBehaviour
 
         var set = ability.GetWeaponSet(ability.CurrentSetIndex);
         int activeStage = ability.GearStage;
-        bool hasFourth = GearStageView.HasFourthStage(set, ability);
         float progress = activeStage > 0 && activeStage < ability.MaxAllowedGearStage ? ability.GearChargeProgress : 0f;
         float targetProg = activeStage == 0 ? 0f : Mathf.InverseLerp(0.08f, 0.92f, (activeStage - 0.5f + progress) / stages.Length);
         smoothProgress = Mathf.MoveTowards(smoothProgress, targetProg, Time.unscaledDeltaTime * 3.8f);
@@ -145,10 +144,10 @@ public sealed class TutorialGearDiagram : MonoBehaviour
         {
             var node = stages[i];
             int stageNum = i + 1;
-            var weapon = GearStageView.Weapon(set, stageNum);
+            var weapon = set?.GetGearWeapon(stageNum);
             bool hasWeapon = weapon != null;
             bool fourth = stageNum == PlayerWeaponAbility.MaxGearStage;
-            bool locked = fourth ? hasFourth && !hasWeapon : set != null && set.IsSlotLocked(stageNum);
+            bool locked = set != null && set.IsSlotLocked(stageNum);
             bool isTargetStage = lessonAction switch
             {
                 TutorialAction.GearCharge or TutorialAction.SkillStorage => stageNum == 2 || stageNum == 3,
@@ -158,7 +157,6 @@ public sealed class TutorialGearDiagram : MonoBehaviour
             bool isReached = activeStage >= stageNum;
 
             string title = locked ? "잠김" : !hasWeapon ? "비어 있음" : weapon.DisplayName;
-            if (fourth && weapon is IFullChargeGearSkill) title += " · 강화";
             if (node.SkillName.text != title) node.SkillName.text = title;
 
             float cost = fourth ? ability.SkillGaugeCapacity : hasWeapon ? weapon.skillGauge : 0f;

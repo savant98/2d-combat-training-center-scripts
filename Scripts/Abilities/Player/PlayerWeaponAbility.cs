@@ -233,7 +233,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     public bool IsGearQuickCharged => false;
     /// <summary>현재 기어 스킬(직접 발동 또는 저장 스킬 발동)을 실행 중인지(공통 노란 기어 오오라 표시용).</summary>
     public bool IsPerformingGearSkill => IsActive && !isStoringSkill && (isGearSkillExecution || executionSetIndex >= 0);
-    /// <summary>4단계 특수 메커니즘 또는 완전 차지 기술이 발동했을 때 알린다.</summary>
+    /// <summary>4단계 특수 메커니즘 또는 4단계 기술이 발동했을 때 알린다.</summary>
     public event System.Action<int> GearStage4Activated;
     /// <summary>현재 스킬 게이지.</summary>
     public float SkillGaugeValue => skillGauge;
@@ -255,9 +255,11 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             var set = GetWeaponSet(i);
             if (set == null) continue;
             if (weapon == set.normal) return TrainingChecklistAttackKind.Normal;
-            if (weapon == set.gearStage1 || weapon == set.gearStage2 || weapon == set.GetGearSlot(3)
-                || weapon == GetEquippedArmament(i)?.GetGearSlot(3))
-                return TrainingChecklistAttackKind.Gear;
+            // 잠긴 칸은 실행용 세트에서 비워지므로 사전 장전한 기술은 무장 원본에서도 찾는다.
+            var armament = GetEquippedArmament(i);
+            for (int stage = 1; stage <= MaxGearStage; stage++)
+                if (weapon == set.GetGearWeapon(stage) || weapon == armament?.GetGearWeapon(stage))
+                    return TrainingChecklistAttackKind.Gear;
         }
         return TrainingChecklistAttackKind.None;
     }
@@ -400,14 +402,12 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     internal void StoreTrainingStartGearSkills()
     {
+        // 점검표의 사전 장전은 저장할 수 있는 가장 높은 단계(3단계)의 기술을 이번 훈련의 저장 슬롯에 1회 넣는다.
+        const int stage = 3;
+        Color color = gearUI != null ? gearUI.GetStageColor(stage) : Color.cyan;
         for (int i = 0; i < WeaponSetCount && storedSkills.Count < StoredSkillCapacity; i++)
         {
-            // 점검표의 사전 장전은 장착 무장의 기술을 이번 훈련의 저장 슬롯에 1회 넣는다.
-            var armament = GetEquippedArmament(i);
-            var set = GetWeaponSet(i);
-            int stage = armament?.GearStageForSlot(3) ?? set?.GearStageForSlot(3) ?? 3;
-            Color color = gearUI != null ? gearUI.GetStageColor(stage) : Color.cyan;
-            var weapon = armament?.GetGearWeapon(stage) ?? set?.GetGearWeapon(stage);
+            var weapon = GetEquippedArmament(i)?.GetGearWeapon(stage) ?? GetWeaponSet(i)?.GetGearWeapon(stage);
             if (weapon != null) storedSkills.Add(new StoredGearSkill(weapon, i, stage, color));
         }
         StoredSkillsChanged?.Invoke();
@@ -462,7 +462,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             {
                 normalWeaponBuffer.Reset();
                 suppressHeldPrimaryUntilRelease = true;
-                // 2·3단계만 저장 가능하다. 완전 차지는 직접 발동한다.
+                // 2·3단계만 저장 가능하다. 4단계 기술은 직접 발동한다.
                 if (gearStage == 2 || gearStage == 3)
                     TryStoreGearSkill();
                 else
@@ -1206,9 +1206,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         BindWeaponEvent(set.normal);
         BindWeaponEvent(normalWeapon);
-        BindWeaponEvent(set.gearStage1);
-        BindWeaponEvent(set.gearStage2);
-        BindWeaponEvent(set.GetGearSlot(3));
+        for (int stage = 1; stage <= MaxGearStage; stage++) BindWeaponEvent(set.GetGearWeapon(stage));
         BindWeaponEvent(set.secondary);
     }
 
@@ -1261,11 +1259,11 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         {
             if (armament == null || armament.armamentId != "Hammer") continue;
             var source = info.sourceWeapon;
-            // 평타 환산(5차 지시): 평타 1타 = 1, 회전 망치 한 틱 = 1/3, 지면 평탄화 적중 = 5(한 번 쓸 때 한 번), 반격은 성공 때 FillBarrier로 즉시.
+            // 평타 환산(5차 지시): 평타 1타 = 1, 회전 망치 한 틱 = 1/3, 지면 평탄화·지면 폭발 적중 = 5(한 번 쓸 때 한 번), 반격은 성공 때 FillBarrier로 즉시.
             float barrierScale = info.hitRewardScale > 0f ? info.hitRewardScale : 1f;
             if (source == armament.normal) Traits.AddBarrierHits(1f * barrierScale, source);
             else if (source == armament.gearStage2) Traits.AddBarrierHits(1f / 3f, source);
-            else if (source == armament.gearStage3) Traits.AddBarrierHits(5f, source, 1.5f);
+            else if (source == armament.gearStage3 || source == armament.gearStage4) Traits.AddBarrierHits(5f, source, 1.5f);
             break;
         }
     }
@@ -1640,13 +1638,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         UpdateGearPresentation(stageReached);
     }
 
-    private WeaponBaseSO ResolveGearRelease(int stage)
-    {
-        var set = weaponData.weaponSets[currentSetIndex];
-        if (stage != MaxGearStage || set.gearStage4 != null) return set.GetGearWeapon(stage);
-        return set.gearStage3 is IFullChargeGearSkill ? set.gearStage3 : null;
-    }
-
     private void TryReleaseGearSkill()
     {
         if (gearState != GearState.Charging || gearStage <= 0)
@@ -1656,7 +1647,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         }
 
         int fireStage = gearStage;
-        var gearWeapon = ResolveGearRelease(fireStage);
+        var gearWeapon = weaponData.weaponSets[currentSetIndex].GetGearWeapon(fireStage);
         bool fullCharge = fireStage == MaxGearStage;
         // 전용 동작이 없는 무기는 종전의 오라와 알림만 유지한다.
         if (fullCharge && gearWeapon == null)
@@ -1693,8 +1684,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             ? PlayerGearVisual.EndReason.Silent : PlayerGearVisual.EndReason.Fired);
         isGearSkillExecution = true;
         gearVisual?.SetGearSkillAura(true);
-        if (fullCharge && gearWeapon is IFullChargeGearSkill charged)
-            charged.PrepareFullCharge(controller);
         StartWindup();
         if (fullCharge) GearStage4Activated?.Invoke(fireStage);
     }
@@ -1813,7 +1802,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         WeaponBaseSO normal = set.normal;
         WeaponBaseSO gear1 = set.gearStage1;
         WeaponBaseSO gear2 = set.gearStage2;
-        WeaponBaseSO gear3 = set.GetGearSlot(3);
+        WeaponBaseSO gear3 = set.gearStage3;
         WeaponBaseSO secondary = set.secondary;
 
         UIManager.Instance.UpdateWeaponCooldowns(
@@ -1846,7 +1835,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         int displayStage = gearStage;
 
-        WeaponBaseSO gearWeapon = ResolveGearRelease(displayStage);
+        WeaponBaseSO gearWeapon = weaponData.weaponSets[currentSetIndex].GetGearWeapon(displayStage);
 
         if (gearWeapon == null)
         {
@@ -1917,8 +1906,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (selectedWeapon is ContextGearWeaponSO context) context.Cancel(controller);
         rifleShotQueued = false;
         SwordFinisherCinematic.End(controller);
-        if (selectedWeapon is IFullChargeGearSkill fullCharge)
-            fullCharge.InterruptFullCharge(controller);
+        if (selectedWeapon is HammerGroundSlamWeaponSO groundSlam) groundSlam.Cancel(controller);
         FinishModelReturn();
         storedSkillBuffer.Reset();
         gearStage1Buffer.Reset();
@@ -2464,17 +2452,13 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     {
         WeaponSet set = GetWeaponSet(setIndex);
         if (set == null) return;
-        bool lastSlotLocked = false;
         for (int stage = 1; stage <= MaxGearStage; stage++)
         {
             WeaponBaseSO weapon = set.GetGearWeapon(stage);
             bool locked = weapon != null && !ArmamentUnlocks.IsWeaponUnlocked(weapon);
             if (locked) set.SetGearWeapon(stage, null);
-            if (stage < 3) set.SetSlotLocked(stage, locked);
-            else lastSlotLocked |= locked;
+            set.SetSlotLocked(stage, locked);
         }
-        // 4단계가 잠겨 있어도 3단계를 쓸 수 있다면 마지막 칸은 해당 기술을 보여 준다.
-        set.SetSlotLocked(3, lastSlotLocked && set.GetGearSlot(3) == null);
     }
 
     // 무장을 정하지 않은 자리: Gear 칸을 에셋 값으로 되돌린다(잠금으로 비웠던 칸을 다시 거르기 전에 채운다).
@@ -2589,7 +2573,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (removed > 0) StoredSkillsChanged?.Invoke();
     }
 
-    /// <summary>이 자리의 그 칸이 해금 전이라 비어 있는가(1~3 = Gear 단계, WeaponSet.SecondarySlot = 보조 무기). 검증·메뉴용.</summary>
+    /// <summary>이 자리의 그 칸이 해금 전이라 비어 있는가(1~4 = Gear 단계, WeaponSet.SecondarySlot = 보조 무기). 검증·메뉴용.</summary>
     public bool IsSlotLocked(int setIndex, int slot) => GetWeaponSet(setIndex)?.IsSlotLocked(slot) == true;
 
     /// <summary>그 자리에 이 보조 무기를 끼울 수 있는가(후보에 있고, 해금됐고, 공격·저장 중이 아님).</summary>

@@ -43,13 +43,13 @@ public sealed class WeaponDetailPage : UpgradeMenuPage, ILobbyStationActivity, I
     [SerializeField] private TextMeshProUGUI gaugeValueText;
     [SerializeField] private TextMeshProUGUI cooldownValueText;
     [SerializeField] private TextMeshProUGUI stateValueText;
-    [Tooltip("Gear 1~3단계 숫자 색(HUD의 Gear 단계 색과 같게)")]
+    [Tooltip("Gear 1~4단계 숫자 색(HUD의 Gear 단계 색과 같게)")]
     [SerializeField] private Color[] stageColors = { new Color(.392f, .991f, .991f, 1f), new Color(1f, .196f, 0f, 1f), new Color(1f, .392f, 1f, 1f) };
     [SerializeField, Range(0f, 1f)] private float stageCaptionAlpha = .85f;
-    [Tooltip("[0~2] Gear 1~3 단계 색 밝은 원 재질(해금 뒤)")]
-    [SerializeField] private Material[] stageMaterials = new Material[3];
-    [Tooltip("[0~2] Gear 1~3 단계 색 어두운 원 재질(해금 전)")]
-    [SerializeField] private Material[] stageDimMaterials = new Material[3];
+    [Tooltip("[0~3] Gear 1~4 단계 색 밝은 원 재질(해금 뒤)")]
+    [SerializeField] private Material[] stageMaterials = new Material[PlayerWeaponAbility.MaxGearStage];
+    [Tooltip("[0~3] Gear 1~4 단계 색 어두운 원 재질(해금 전)")]
+    [SerializeField] private Material[] stageDimMaterials = new Material[PlayerWeaponAbility.MaxGearStage];
 
     [Header("Modules")]
     [Tooltip("[0] 무기 해금, [1] A 모듈(왼쪽 노드), [2] B 모듈(오른쪽 노드)")]
@@ -131,7 +131,7 @@ public sealed class WeaponDetailPage : UpgradeMenuPage, ILobbyStationActivity, I
 
     private void OnDisable() => ClosePage(true);
 
-    /// <summary>개요 페이지가 부른다. gearStage는 Gear 단계(1~3), armamentName·category는 머리글 표시용이다.</summary>
+    /// <summary>개요 페이지가 부른다. gearStage는 Gear 단계(1~4), armamentName·category는 머리글 표시용이다.</summary>
     public bool OpenFor(ArmamentOverviewPage owner, WeaponBaseSO target, int gearStage, string armamentName, ArmamentCategory category, int focusBack)
     {
         if (target == null || rowNodes.Count == 0 || UIManager.Instance == null) return false;

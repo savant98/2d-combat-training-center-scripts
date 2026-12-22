@@ -105,6 +105,13 @@ public sealed class DungeonWaveSettings
     /// <summary>Dynamic 모드의 적 생성 규칙(난이도 문턱·적 수·종류 가중치·순찰). Authored면 쓰지 않는다.</summary>
     [Tooltip("Dynamic 모드에서 쓰는 적 생성 규칙입니다(예: CombatEncounterRules).")]
     public DungeonEncounterRulesSO encounterRules;
+    /// <summary>
+    /// 동적 구성이 시작할 난이도 단계(2026-12-22 특급 데모 훈련). 기본 입문 = 첫 클리어 방 수(폐광은 운송 진행)로 오르는 기존 진행.
+    /// 올리면 그 단계까지의 문턱을 0으로 보고 시작하므로 적 수·종류·엘리트와 HUD·단말기가 같은 단계를 읽고, 재도전해도 같은 단계에서 시작한다.
+    /// 여러 Wave가 함께 쓰는 규칙 SO는 바꾸지 않는다. Authored면 쓰지 않는다.
+    /// </summary>
+    [Tooltip("동적 구성이 시작할 난이도입니다. 기본은 입문이며, 올리면 첫 방부터 그 단계의 적이 나옵니다(예: 특급 데모 훈련).")]
+    public DungeonThreatLevel startThreat = DungeonThreatLevel.Intro;
 
     /// <summary>동적 적 구성을 실제로 쓰는지(Dynamic이고 규칙이 연결됨). 규칙이 비어 있으면 실행 쪽은 Authored로 대신한다.</summary>
     public bool UsesDynamicEncounters => encounterMode == DungeonEncounterMode.Dynamic && encounterRules != null;

@@ -984,7 +984,7 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         ReleaseSecretPassage();
     }
 
-#if UNITY_EDITOR
+    // 데모 훈련 'Stomper 처치 직후'(CombatSecretTestTransitionSO): Wave를 시작하지 않고 Wave 2 보스방을 처치 직후 상태로 연다. 빌드에서도 쓴다.
     internal bool TryPreviewStomperCleared(PlayerController player, Room room)
     {
         const int stomperWave = 1;
@@ -1033,7 +1033,6 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         room.ShowCompletionPortal();
         return bossSecretWall != null && !bossSecretWall.IsInvincible;
     }
-#endif
 
     private void ResetSecretGate()
     {

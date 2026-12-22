@@ -151,10 +151,6 @@ public class WeaponSet
     public WeaponBaseSO gearStage3;
     public WeaponBaseSO gearStage4;
 
-    // 장착 화면의 마지막 기술 칸과 기어 충전 단계를 구분한다. 보조 무기 칸의 저장 번호는 4로 유지한다.
-    public int GearStageForSlot(int slot) => slot == 3 && gearStage4 != null ? 4 : slot;
-    public WeaponBaseSO GetGearSlot(int slot) => GetGearWeapon(GearStageForSlot(slot));
-
     [Header("Slot Weapon")]
     [Tooltip("보조 무기는 무장과 무관하게 이 자리에 남는다.")]
     public WeaponBaseSO secondary;
@@ -163,9 +159,9 @@ public class WeaponSet
     [Tooltip("이 세트로 바꿀 때 머리 위 교체 아이콘의 색")]
     public Color swapColor = Color.white;
 
-    // 실행용 사본에서 해금 전이라 비운 칸(PlayerWeaponAbility가 채운다. 저장하지 않는다). 1~3 = Gear 단계, SecondarySlot = 보조 무기.
+    // 실행용 사본에서 해금 전이라 비운 칸(PlayerWeaponAbility가 채운다. 저장하지 않는다). 1~4 = Gear 단계, SecondarySlot = 보조 무기.
     // 직렬화하지 않으므로 에셋 파일은 바뀌지 않고, Instantiate로 만든 실행용 사본에서는 0으로 시작한다(2026-11-20 훈련 개편).
-    public const int SecondarySlot = 4;
+    public const int SecondarySlot = 5;
     [NonSerialized] public int lockedSlots;
 
     public bool IsSlotLocked(int slot) => slot >= 1 && slot <= SecondarySlot && (lockedSlots & (1 << slot)) != 0;
@@ -176,6 +172,9 @@ public class WeaponSet
         if (locked) lockedSlots |= 1 << slot;
         else lockedSlots &= ~(1 << slot);
     }
+
+    // 그 단계에 기술이 있는 무장인가. 해금 전이라 비워 둔 칸도 기술이 있는 단계로 본다.
+    public bool HasGearStage(int stage) => GetGearWeapon(stage) != null || IsSlotLocked(stage);
 
     public void SetGearWeapon(int stage, WeaponBaseSO weapon)
     {

@@ -460,21 +460,14 @@ public class PlayerHUD : MonoBehaviour
 
         SetSlotCooldown(gearStage1Slot, gear1Remaining, gear1Duration);
         SetSlotCooldown(gearStage2Slot, gear2Remaining, gear2Duration);
-        // 전투가 보내는 마지막 구매 칸의 시간은 검 4단계에 해당할 수 있다.
-        // 해머의 두 단계는 같은 기술을 참조하고 검은 각 기술의 시간을 따로 읽는다.
-        var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
-        if (gearStage4Root != null && gearStage4Root.gameObject.activeSelf && attack != null)
-        {
-            UpdateGearCooldown(gearStage3Slot, attack);
-            UpdateGearCooldown(gearStage4Slot, attack);
-        }
-        else SetSlotCooldown(gearStage3Slot, gear3Remaining, gear3Duration);
+        SetSlotCooldown(gearStage3Slot, gear3Remaining, gear3Duration);
         SetSlotCooldown(secondarySlot, secondaryRemaining, secondaryDuration);
-    }
-    private void UpdateGearCooldown(WeaponHudSlot slot, PlayerWeaponAbility attack)
-    {
-        var weapon = slot.weapon;
-        SetSlotCooldown(slot, attack.GetSkillCooldownRemaining(weapon), weapon != null ? weapon.cooldown : 0f);
+
+        // 4단계 칸은 그 기술이 있는 무장에서만 켜지므로 시간도 칸에 놓인 기술에서 직접 읽는다.
+        var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
+        if (attack == null || gearStage4Root == null || !gearStage4Root.gameObject.activeSelf) return;
+        var fourth = gearStage4Slot.weapon;
+        SetSlotCooldown(gearStage4Slot, attack.GetSkillCooldownRemaining(fourth), fourth != null ? fourth.cooldown : 0f);
     }
 
     private void SetSlotCooldown(WeaponHudSlot slot, float remaining, float duration)
@@ -580,12 +573,10 @@ public class PlayerHUD : MonoBehaviour
         SetSlotWeapon(gearStage3Slot, weaponSet.gearStage3);
         if (gearStage4Root != null)
         {
-            var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
-            bool show = GearStageView.HasFourthStage(weaponSet, attack);
-            var fourth = GearStageView.Weapon(weaponSet, 4);
+            bool show = weaponSet.HasGearStage(4);
             gearStage4Root.gameObject.SetActive(show);
-            SetSlotWeapon(gearStage4Slot, fourth, 4);
-            SetSlotLocked(gearStage4Slot, show && fourth == null);
+            SetSlotWeapon(gearStage4Slot, weaponSet.gearStage4);
+            SetSlotLocked(gearStage4Slot, weaponSet.IsSlotLocked(4));
             if (!show) KillWeaponSlotTween(gearStage4Slot);
         }
         SetSlotWeapon(secondarySlot, weaponSet.secondary);
@@ -956,7 +947,7 @@ public class PlayerHUD : MonoBehaviour
         slot.lockMark = image;
     }
 
-    private void SetSlotWeapon(WeaponHudSlot slot, WeaponBaseSO weapon, int stage = 0)
+    private void SetSlotWeapon(WeaponHudSlot slot, WeaponBaseSO weapon)
     {
         if (slot == null)
             return;
@@ -973,7 +964,7 @@ public class PlayerHUD : MonoBehaviour
         }
 
         slot.icon.enabled = true;
-        slot.icon.sprite = GearStageView.Icon(weapon, stage);
+        slot.icon.sprite = weapon.weaponSprite;
     }
 
     private bool IsWeaponReady(WeaponBaseSO weapon, float gauge)

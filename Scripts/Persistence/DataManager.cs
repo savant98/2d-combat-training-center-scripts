@@ -19,7 +19,9 @@ public class SaveData
     public const int OnboardingDone = 99;
 
     internal const int IndependentArmamentUnlocksVersion = 3;
-    public int version = IndependentArmamentUnlocksVersion;
+    // 해머 4단계 기술(지면 폭발)을 3단계와 나누어 따로 해금하는 버전.
+    internal const int GroundExplosionVersion = 4;
+    public int version = GroundExplosionVersion;
 
     // 게임 최초 시작 여부. 새 슬롯은 true로 만들어지고, Nightmare 도입부를 마치고 Lobby에 도착하면 false가 된다.
     public bool isFirstStart = true;
@@ -770,33 +772,43 @@ public class DataManager : MonoBehaviour
 
     private static void MigrateArmamentUnlocks(SaveData data)
     {
-        if (data.version >= SaveData.IndependentArmamentUnlocksVersion) return;
+        if (data.version >= SaveData.GroundExplosionVersion) return;
 
-        // 개별 해금으로 바뀌기 전에 무장이나 라이플 묶음으로 얻었던 기술을 같은 저장 키로 보존한다.
         var weapons = data.certificateUnlockedWeapons;
         void AddWeapon(string key)
         {
             if (!weapons.Contains(key)) weapons.Add(key);
         }
-
-        if (weapons.Contains("머신건 장착")) AddWeapon("IncendiaryMount");
-        if (data.certificateUnlockedArmaments.Contains("Sword"))
+        // 옛 수량의 보상을 이미 받은 훈련은 늘어난 차액만 한 번 보충한다. 아직 받지 않은 훈련은 수료할 때 새 수량을 받는다.
+        void AddRewardDifference(string trainingId, int difference)
         {
-            AddWeapon("SwordWave");
-            AddWeapon("일격필살");
-        }
-        if (data.certificateUnlockedArmaments.Contains("Railgun"))
-        {
-            AddWeapon("별창 발사");
-            AddWeapon("파괴 광선");
+            if (data.certifiedTrainings.Contains(trainingId) && data.bonusCertifiedTrainings?.Contains(trainingId) == true)
+                data.trainingCertificates += difference;
         }
 
-        // 이전 종합 교전 훈련 보상 4개를 이미 받았으면 새 보상과의 차액을 한 번 보충한다.
-        const string combinedTraining = "OnboardingCombined";
-        if (data.certifiedTrainings.Contains(combinedTraining) && data.bonusCertifiedTrainings?.Contains(combinedTraining) == true)
-            data.trainingCertificates += 4;
+        if (data.version < SaveData.IndependentArmamentUnlocksVersion)
+        {
+            // 개별 해금으로 바뀌기 전에 무장이나 라이플 묶음으로 얻었던 기술을 같은 저장 키로 보존한다.
+            if (weapons.Contains("머신건 장착")) AddWeapon("IncendiaryMount");
+            if (data.certificateUnlockedArmaments.Contains("Sword"))
+            {
+                AddWeapon("SwordWave");
+                AddWeapon("일격필살");
+            }
+            if (data.certificateUnlockedArmaments.Contains("Railgun"))
+            {
+                AddWeapon("별창 발사");
+                AddWeapon("파괴 광선");
+            }
+            AddRewardDifference("OnboardingCombined", 4);
+        }
 
-        data.version = SaveData.IndependentArmamentUnlocksVersion;
+        // 지면 폭발은 지면 평탄화를 끝까지 충전한 형태였다. 지면 평탄화를 얻은 세이브에서는 그대로 쓸 수 있게 한다.
+        if (weapons.Contains("지면 평탄화")) AddWeapon("HammerGroundExplosion");
+        // 업그레이드 시설이 열리는 시점에 모든 항목을 해금할 수 있도록 기초 교전 훈련의 보상이 3개에서 12개로 늘었다.
+        AddRewardDifference("OnboardingCombat", 9);
+
+        data.version = SaveData.GroundExplosionVersion;
     }
 
     #endregion
