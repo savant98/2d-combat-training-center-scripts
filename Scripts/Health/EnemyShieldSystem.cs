@@ -125,6 +125,8 @@ public class EnemyShieldSystem : MonoBehaviour
                 {
                     shieldMaterials[i] = Instantiate(sprites[i].sharedMaterial);
                     sprites[i].material = shieldMaterials[i];
+                    // 맞을 때만 켜지는 쉴드 발광은 어두운 맵에서도 광원과 관계없이 보인다.
+                    AboveDarkness.Include(sprites[i]);
                 }
             }
         }

@@ -10,6 +10,7 @@ using UnityEngine.Rendering.Universal;
 // 어둠에 묻히면 안 되는 World Space Canvas(기본: FloatingTextManager의 피해 숫자·상태 팝업)는 어둠을 쓰는 동안 루트 Canvas의 Layer를
 // ProtectedLayer(30, 이름 없는 빈 Layer — 메인·UI 카메라 모두 그리지 않는다)로 옮기고, 그 Layer만 따로 컬링해 어둠 바로 뒤에 다시 그린다.
 // 카메라 컬링 마스크는 바꾸지 않는다(화면 왜곡 보호 Layer와 겹치지 않는다). 어둠이 끝나면 원래 Layer로 되돌린다.
+// Player 기술·적 쉴드 발광처럼 Renderer로 그리는 것은 Layer를 옮기지 않고 AboveDarkness 표시 층(Rendering Layer)으로 어둠 위에 남긴다.
 public static class DarknessRenderer
 {
     public const int MaxLights = 16;
@@ -37,6 +38,10 @@ public static class DarknessRenderer
     // 검증용: 피해 숫자 Canvas 보호를 강제로 켜고 끈다(null이면 설정 에셋 protectFloatingText).
     public static bool? FloatingTextProtectionOverride { get; set; }
 
+    // 화면을 검은 막으로 덮는 연출(일격필살) 동안 true: ProtectCanvas로 더한 Canvas(적 체력바)를 원래 Layer로 돌려 막 뒤에 둔다.
+    // 피해 숫자는 연출이 막 위로 올려 쓰므로 그대로 보호한다.
+    public static bool HoldExtraCanvases { get; set; }
+
     // 검증용 누적 횟수: 메인 카메라에 패스를 넣은 횟수, 실제로 어둠을 기록한 횟수, 보호 Canvas를 다시 그린 횟수
     public static int EnqueuedCount { get; private set; }
     public static int RecordedPassCount { get; internal set; }
@@ -59,6 +64,7 @@ public static class DarknessRenderer
         SetActive(false);
         SuppressedForVerification = false;
         FloatingTextProtectionOverride = null;
+        HoldExtraCanvases = false;
         EnqueuedCount = 0;
         RecordedPassCount = 0;
         ProtectedPassCount = 0;
@@ -70,6 +76,7 @@ public static class DarknessRenderer
         pass?.Dispose();
         pass = null;
         protectedPass = null;
+        AboveDarkness.ResetStatics();
     }
 
     internal static void Register(DarknessLight light)
@@ -82,14 +89,14 @@ public static class DarknessRenderer
 
     /// <summary>
     /// 이 World Space Canvas를 어둠 뒤에 다시 그려 어둠에 묻히지 않게 한다(어둠을 쓰는 동안만 루트 Canvas의 Layer를 ProtectedLayer로 옮긴다).
-    /// 적 머리 위 체력바처럼 기본으로는 어둠과 함께 어두워지는 Canvas를 밝게 남기고 싶을 때만 부른다. 다 쓰면 UnprotectCanvas.
+    /// 적 머리 위 체력바(EnemyUI)·브레이크 합계처럼 광원과 관계없이 읽혀야 하는 Canvas가 켜질 때 부른다. 다 쓰면 UnprotectCanvas.
     /// </summary>
     public static void ProtectCanvas(Canvas canvas)
     {
         if (canvas == null)
             return;
 
-        canvas = canvas.rootCanvas;
+        canvas = Root(canvas);
         if (!extraCanvases.Contains(canvas))
             extraCanvases.Add(canvas);
     }
@@ -99,13 +106,19 @@ public static class DarknessRenderer
         if (canvas == null)
             return;
 
-        canvas = canvas.rootCanvas;
+        canvas = Root(canvas);
         extraCanvases.Remove(canvas);
         if (swappedCanvases.TryGetValue(canvas, out int layer))
         {
             canvas.gameObject.layer = layer;
             swappedCanvases.Remove(canvas);
         }
+    }
+
+    private static Canvas Root(Canvas canvas)
+    {
+        var root = canvas.rootCanvas;
+        return root != null ? root : canvas;
     }
 
     internal static void SetActive(bool value)
@@ -143,7 +156,7 @@ public static class DarknessRenderer
                     continue;
                 }
 
-                if (!wantedCanvases.Contains(canvas))
+                if (!HoldExtraCanvases && !wantedCanvases.Contains(canvas))
                     wantedCanvases.Add(canvas);
             }
         }
@@ -245,6 +258,8 @@ public static class DarknessRenderer
         if (!DarknessController.IsApplying && Time.frameCount - LastAppliedFrame > 2 && swappedCanvases.Count == 0)
             return;
 
+        // 컬링 전이라 여기서 켠 표시 층이 이번 프레임부터 적용된다.
+        AboveDarkness.RefreshPlayer();
         pass ??= new DarknessPass();
         cameraData.scriptableRenderer.EnqueuePass(pass);
         EnqueuedCount++;

@@ -18,6 +18,8 @@ using UnityEngine.Rendering.Universal;
 // - 배경 발광 보호(폐광 3차 B6): Volume의 backdropGlowKeep > 0이고 BackdropGlowLayer가 켜져 있을 때만 반 해상도 RT(R11G11B10)에
 //   메인 카메라 컬링 결과의 BackdropGlowProtect 패스(Default 레이어·투명 정렬)를 그려 어둠 Material에 넘긴다. 아니면 검정 텍스처와 세기 0을
 //   넘겨 지금과 같은 결과다(RT를 만들지 않음). RT는 이 패스가 들고 있는 RTHandle(크기가 바뀔 때만 다시 만듦)을 Render Graph에 가져와 쓴다.
+// - 어둠 위 표시(2026-12-23): AboveDarkness 표시 층(Player 기술·적 쉴드 발광)만 검은 바탕에 한 번 더 그린 S를 어둠 Material에 넘긴다.
+//   셰이더가 화면에서 S를 뺀 나머지만 어둡게 하고 S를 되돌려, 광원과 관계없이 원래 색으로 보이면서 빛 안에서 두 배로 밝아지지 않는다.
 public sealed class DarknessPass : ScriptableRenderPass
 {
     public const string ShaderName = "Hidden/2DCTC/ScreenDarkness";
@@ -35,7 +37,10 @@ public sealed class DarknessPass : ScriptableRenderPass
     private static readonly int GradeId = Shader.PropertyToID("_DarknessGrade");
     private static readonly int GlowId = Shader.PropertyToID("_DarknessGlow");
     private static readonly int GlowTexId = Shader.PropertyToID("_BackdropGlowTex");
+    private static readonly int AboveTexId = Shader.PropertyToID("_AboveDarknessTex");
     private static readonly ShaderTagId GlowProtectTag = new("BackdropGlowProtect");
+    // 2D 렌더러가 본 화면을 그릴 때와 같은 태그
+    private static readonly List<ShaderTagId> DrawTags = new() { new ShaderTagId("SRPDefaultUnlit"), new ShaderTagId("Universal2D") };
     private const int DefaultLayerMask = 1 << 0;
 
     // 원형 광원의 원뿔 칸: 방향 0, cos 안쪽 −1.5·cos 바깥 −2라 셰이더의 smoothstep이 모든 방향에서 1이다.
@@ -52,6 +57,17 @@ public sealed class DarknessPass : ScriptableRenderPass
     private sealed class GlowPassData
     {
         public RendererListHandle list;
+    }
+
+    private sealed class AbovePassData
+    {
+        public RendererListHandle list;
+    }
+
+    private sealed class CompositePassData
+    {
+        public TextureHandle source, above;
+        public Material material;
     }
 
     // 칸별 값. lights = (UV x, UV y, 반경(화면 높이 비율), 세기), cones = (화면 방향 x, y, cos 안쪽 반각, cos 바깥 반각),
@@ -124,13 +140,27 @@ public sealed class DarknessPass : ScriptableRenderPass
         material.SetVector(GlowId, new Vector4(protect ? glowKeep : 0f, 0f, 0f, 0f));
         material.SetTexture(GlowTexId, protect ? (Texture)glowHandle.rt : Texture2D.blackTexture);
 
+        TextureHandle above = RecordAbove(renderGraph, frameData, desc);
+
         desc.name = "_ScreenDarknessSource";
         desc.clearBuffer = false;
         TextureHandle copy = renderGraph.CreateTexture(desc);
 
         renderGraph.AddBlitPass(resources.activeColorTexture, copy, Vector2.one, Vector2.zero, passName: "Screen Darkness Copy");
-        renderGraph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(copy, resources.activeColorTexture, material, 0),
-            passName: "Screen Darkness");
+        using (var builder = renderGraph.AddRasterRenderPass<CompositePassData>("Screen Darkness", out var data, profilingSampler))
+        {
+            data.source = copy;
+            data.above = above;
+            data.material = material;
+            builder.UseTexture(copy);
+            builder.UseTexture(above);
+            builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.WriteAll);
+            builder.SetRenderFunc(static (CompositePassData pass, RasterGraphContext context) =>
+            {
+                pass.material.SetTexture(AboveTexId, pass.above);
+                Blitter.BlitTexture(context.cmd, pass.source, new Vector4(1f, 1f, 0f, 0f), pass.material, 0);
+            });
+        }
 
         DarknessRenderer.RecordedPassCount++;
         DarknessRenderer.LastAppliedFrame = Time.frameCount;
@@ -151,6 +181,34 @@ public sealed class DarknessPass : ScriptableRenderPass
             glowKeep = protect ? glowKeep : 0f,
             glowProtect = protect,
         };
+    }
+
+    // 어둠 위 표시 층만 검은 바탕에 다시 그린 S. 크기·형식·태그·정렬은 본 화면과 같고, 깊이·스텐실도 본 화면 것을 이어 써서
+    // 입체 무기의 앞뒤와 SpriteMask가 같게 나온다. 앞 물체에 가린 부분은 어둠 셰이더가 화면 값으로 잘라 낸다.
+    private TextureHandle RecordAbove(RenderGraph renderGraph, ContextContainer frameData, TextureDesc colorDesc)
+    {
+        colorDesc.name = "_AboveDarknessTex";
+        colorDesc.clearBuffer = true;
+        colorDesc.clearColor = Color.clear;
+        TextureHandle target = renderGraph.CreateTexture(colorDesc);
+
+        var resources = frameData.Get<UniversalResourceData>();
+        var renderingData = frameData.Get<UniversalRenderingData>();
+        var drawing = CreateDrawingSettings(DrawTags, renderingData, frameData.Get<UniversalCameraData>(),
+            frameData.Get<UniversalLightData>(), SortingCriteria.CommonTransparent);
+        var filtering = new FilteringSettings(RenderQueueRange.all, -1, AboveDarkness.Mask);
+
+        using (var builder = renderGraph.AddRasterRenderPass<AbovePassData>("Above Darkness", out var data))
+        {
+            data.list = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawing, filtering));
+            builder.UseRendererList(data.list);
+            builder.SetRenderAttachment(target, 0, AccessFlags.Write);
+            if (resources.activeDepthTexture.IsValid())
+                builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
+            builder.SetRenderFunc(static (AbovePassData pass, RasterGraphContext context) => context.cmd.DrawRendererList(pass.list));
+        }
+
+        return target;
     }
 
     // 반 해상도 보호 RT에 배경 발광 층(BackdropGlowProtect 패스)만 그린다. 앞 물체 가림은 어둠 셰이더가 화면 값과 비교해 판정한다.

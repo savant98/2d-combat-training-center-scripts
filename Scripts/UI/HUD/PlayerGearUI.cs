@@ -229,6 +229,8 @@ public class PlayerGearUI : MonoBehaviour
             hasRootBaseAnchoredPos = true;
         }
         CreateMaterialInstances();
+        // 어두운 맵에서도 기어 준비 표시가 광원과 관계없이 원래 색으로 보인다.
+        if (root != null) DarknessRenderer.ProtectCanvas(root.GetComponent<Canvas>());
 
         SetVisible(false);
         hasStageWeaponReadyState = false;
@@ -238,6 +240,7 @@ public class PlayerGearUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (root != null) DarknessRenderer.UnprotectCanvas(root.GetComponent<Canvas>());
         KillTweens();
         DestroyMaterialInstances();
     }

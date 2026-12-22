@@ -344,6 +344,7 @@ public class EnemyUI : MonoBehaviour
     // 처치되거나 풀로 돌아가며 꺼질 때: 세던 합계는 그 자리에서 총 피해로 바뀌어 잠시 남는다.
     private void OnDisable()
     {
+        DarknessRenderer.UnprotectCanvas(worldHudCanvas);
         EndTutorialPreview();
         breaking = false;
         EndBreakCounter();
@@ -352,6 +353,8 @@ public class EnemyUI : MonoBehaviour
     // 그대로 두면 지난번에 처치될 때의 값에서 시작한다.
     private void OnEnable()
     {
+        // 어두운 맵에서도 체력·쉴드 막대와 브레이크 표시가 광원과 관계없이 보인다.
+        DarknessRenderer.ProtectCanvas(worldHudCanvas);
         if (hpCells == null)
             return;
         hideBarsTween?.Pause();

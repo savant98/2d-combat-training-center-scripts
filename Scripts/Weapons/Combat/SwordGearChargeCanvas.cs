@@ -47,6 +47,7 @@ internal sealed class SwordGearChargeCanvas
         screen.sortingOrder = 16;
         screen.shadowCastingMode = ShadowCastingMode.Off;
         screen.receiveShadows = false;
+        AboveDarkness.Include(screen);
         effects = new Material(shader);
         body = sprites;
         materials = new Material[sprites.Length + 2];

@@ -182,6 +182,7 @@ public sealed class EnemyBurn : MonoBehaviour
         label.rectTransform.sizeDelta = new Vector2(1.2f, 0.5f);
         label.sortingLayerID = icon.sortingLayerID;
         label.sortingOrder = 47;
+        AboveDarkness.Include(label.renderer);
         return true;
     }
 

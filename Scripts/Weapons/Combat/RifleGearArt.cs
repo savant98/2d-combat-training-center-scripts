@@ -119,7 +119,9 @@ internal sealed class RifleGearArt
         }
         used++;
         r.sprite = sprite;
-        r.sharedMaterial = source != null ? source.sharedMaterial : gun.sharedMaterial;
+        var original = source != null ? source : gun;
+        r.sharedMaterial = original.sharedMaterial;
+        r.renderingLayerMask = original.renderingLayerMask;   // 어두운 맵에서 몸 조각은 몸처럼, 총 조각은 총처럼 보인다(AboveDarkness)
         r.sortingOrder = order;
         r.color = new Color(1f, 1f, 1f, Clamp01(alpha));
         r.transform.SetLocalPositionAndRotation(P(x, y), Quaternion.Euler(0, 0, -(turn + a) * Rad2Deg));

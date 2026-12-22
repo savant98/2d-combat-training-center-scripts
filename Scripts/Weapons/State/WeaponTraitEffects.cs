@@ -23,6 +23,7 @@ public static class WeaponTraitEffects
         if (material != null) renderer.sharedMaterial = material;
         renderer.sortingLayerName = "Particle";
         renderer.sortingOrder = order;
+        AboveDarkness.Include(renderer);   // Player 기술과 엘리트 표시는 어두운 맵에서도 보인다
         return renderer;
     }
 
@@ -95,6 +96,7 @@ public static class WeaponTraitEffects
         line.numCornerVertices = 3;
         line.sortingLayerName = "Particle";
         line.sortingOrder = 32;
+        AboveDarkness.Include(line);
         return line;
     }
 

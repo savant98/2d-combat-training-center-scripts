@@ -30,6 +30,7 @@ internal sealed class RailgunLaserVisual
         renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
         renderer.sortingLayerName = "Particle";
         renderer.sortingOrder = 8;
+        AboveDarkness.Include(renderer);
         renderer.enabled = false;
     }
 

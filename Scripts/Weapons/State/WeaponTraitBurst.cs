@@ -28,6 +28,7 @@ public sealed class WeaponTraitBurst : MonoBehaviour
         renderer.sharedMaterial = effectMaterial;
         renderer.sortingLayerName = "Particle";
         renderer.sortingOrder = 34;
+        AboveDarkness.Include(renderer);
     }
 
     public static void Spawn(Vector3 position, Quaternion rotation, Color color, float radius, float duration,

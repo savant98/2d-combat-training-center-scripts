@@ -117,6 +117,7 @@ public class BreakDamageCounterView : MonoBehaviour
         if (canvas != null) canvas.enabled = true;
         gameObject.SetActive(true);
         enabled = true;
+        DarknessRenderer.ProtectCanvas(canvas);
         if (!Live.Contains(this)) Live.Add(this);
         Place(0f, true);
     }
@@ -181,6 +182,7 @@ public class BreakDamageCounterView : MonoBehaviour
         body = null;
         group.alpha = 0f;
         if (canvas != null) canvas.enabled = false;
+        DarknessRenderer.UnprotectCanvas(canvas);
         enabled = false;
         Live.Remove(this);
         gameObject.SetActive(false);
@@ -190,6 +192,7 @@ public class BreakDamageCounterView : MonoBehaviour
     private void OnDestroy()
     {
         countTween?.Kill();
+        DarknessRenderer.UnprotectCanvas(canvas);
         Live.Remove(this);
     }
 

@@ -9,6 +9,7 @@ using UnityEngine;
 // 주변(targetSearchRadius)에 적이 없으면 바로 쏘지 않고 noTargetWaitTime까지 기다리다가, 적이 나타나면 그 적을, 끝까지 없으면 보는 쪽으로 쏜다.
 // 2026-12-20(사용자 확정 "G2도 C", 이름 '자동추적 발사'): 준비 · 추적탄 · 발사점 · 궤적 · 폭발의 그림은 사격실 시안 '안 C 전류 유도'를 옮긴 RailSpearFx가 그린다
 // (준비 시작에 연출을 시작하고, 일제 사격이 시작될 때 StarSpearVolley가 연출에 붙는다). 판정과 시간은 그대로다.
+// 2026-12-23(사용자): 화면 이름을 '유도탄 발사'로 바꿨다. 세이브의 해금 기록이 이어지도록 weaponName은 '별창 발사' 그대로 둔다(코드·에셋 이름 StarSpear, 주석의 '별창'은 같은 기술).
 // 모형 동작 Clip(Player_StarSpearRailgun_*)은 시안의 자세로 다시 굽는다(tools/Unity/PlayerRailgunOverhaulSetup.cs).
 [CreateAssetMenu(menuName = "Weapon/StarSpear")]
 [UnityEngine.Scripting.APIUpdating.MovedFrom(false, sourceNamespace: "", sourceAssembly: "Assembly-CSharp", sourceClassName: "StarCannonWeaponSO")]

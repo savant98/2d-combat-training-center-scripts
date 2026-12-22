@@ -5,7 +5,7 @@ using UnityEngine;
 // 일격필살이 소유한 시간 정지와 외형만 복구한다. 메뉴의 별도 정지는 유지한다.
 public sealed class SwordFinisherCinematic : MonoBehaviour
 {
-    private struct Order { public Renderer renderer; public int layer, order; }
+    private struct Order { public Renderer renderer; public int layer, order; public uint mask; }
     private readonly List<Order> orders = new();
     private readonly List<(ParticleSystem system, bool unscaled)> particles = new();
     private Canvas damageCanvas;
@@ -103,6 +103,8 @@ public sealed class SwordFinisherCinematic : MonoBehaviour
             damageCanvas.sortingLayerID = layer;
             damageCanvas.sortingOrder = 32500;
         }
+        // 적 체력바는 다른 맵처럼 검은 막 뒤에 둔다(어두운 맵에서는 어둠 뒤에 따로 그려 막 위로 나온다).
+        DarknessRenderer.HoldExtraCanvases = true;
         PositionBackdrop();
     }
     internal void PromoteFeedback(GameObject effect)
@@ -125,7 +127,8 @@ public sealed class SwordFinisherCinematic : MonoBehaviour
             bool exists = false;
             foreach (var order in orders) if (order.renderer == renderer) { exists = true; break; }
             if (exists) continue;
-            orders.Add(new Order { renderer = renderer, layer = renderer.sortingLayerID, order = renderer.sortingOrder });
+            orders.Add(new Order { renderer = renderer, layer = renderer.sortingLayerID, order = renderer.sortingOrder, mask = renderer.renderingLayerMask });
+            AboveDarkness.Include(renderer);
             renderer.sortingLayerID = layer;
             renderer.sortingOrder = 31000 + Mathf.Min(orders.Count, 900);
         }
@@ -149,8 +152,10 @@ public sealed class SwordFinisherCinematic : MonoBehaviour
     {
         Slash = null;
         foreach (var order in orders)
-            if (order.renderer != null) { order.renderer.sortingLayerID = order.layer; order.renderer.sortingOrder = order.order; }
+            if (order.renderer != null) { order.renderer.sortingLayerID = order.layer; order.renderer.sortingOrder = order.order; order.renderer.renderingLayerMask = order.mask; }
         orders.Clear();
+        AboveDarkness.RequestPlayerScan();
+        DarknessRenderer.HoldExtraCanvases = false;
         foreach (var (system, unscaled) in particles)
         {
             if (system == null) continue;

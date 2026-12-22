@@ -513,6 +513,7 @@ public sealed class EnemyEliteAffix : MonoBehaviour
         if (settings.rangeMaterial != null) renderer.sharedMaterial = settings.rangeMaterial;
         renderer.sortingLayerName = ParticleLayer;
         renderer.sortingOrder = order;
+        AboveDarkness.Include(renderer);
         renderer.enabled = false;
         return renderer;
     }

@@ -265,6 +265,7 @@ internal static class RailFxStage
         board.reflectionProbeUsage = ReflectionProbeUsage.Off;
         board.sortingLayerName = SortingLayers[index];
         board.sortingOrder = SortingOrders[index];
+        AboveDarkness.Include(board);
         board.forceRenderingOff = true;
         return board;
     }
