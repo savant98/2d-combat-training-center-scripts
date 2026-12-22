@@ -64,6 +64,10 @@ public class EnemyController : CharacterController2D
     [Header("쉴드 브레이크 낙하")]
     [SerializeField, Tooltip("중력 없이 나는 적이 쉴드 브레이크 동안 중력(-55)으로 바닥이나 통과 발판에 떨어집니다. 평소 비행 규칙은 그대로입니다.")]
     private bool fallOnShieldBreak;
+    [SerializeField, Min(0f), Tooltip("브레이크로 바닥에 떨어진 비행 적이 브레이크가 끝날 때 되찾을 대기 높이(바닥에서 몸 원점까지, 칸)입니다. 0이면 누운 높이에 그대로 남습니다.")]
+    private float breakRecoverHeight;
+    [SerializeField, Min(.05f), Tooltip("브레이크가 끝나기 전 이 시간(초) 동안 대기 자세로 일어서며 breakRecoverHeight까지 떠오릅니다.")]
+    private float breakRecoverTime = .6f;
     private bool breakFalling;
     private bool heavyStaggered;
     private bool heavyFalling;
@@ -81,6 +85,9 @@ public class EnemyController : CharacterController2D
     public bool FallOnShieldBreak => fallOnShieldBreak;
     // 검증용: 브레이크로 떨어지는 중인지, 패턴이 통과 발판 착지를 요청했는지
     public bool IsBreakFalling => breakFalling;
+    // 검증용: 브레이크가 끝나기 전에 일어서며 대기 높이로 떠오르는 중인지
+    public bool IsBreakRising => breakRising;
+    public float BreakRecoverHeight => breakRecoverHeight;
     /// <summary>경직: 강(Heavy)으로 브레이크처럼 날아가 약 0.5초 회복 대기 중인지.</summary>
     public bool IsHeavyStaggered => heavyStaggered;
     /// <summary>쉴드 브레이크 또는 강경직 다운 상태인지(물리·접촉피해 공통 소유자 판정).</summary>
@@ -252,6 +259,7 @@ public class EnemyController : CharacterController2D
             Velocity = (point - (Vector2)transform.position) / fixedDt;
             return Velocity;
         }
+        if (breakRecoverHeight > 0f && RiseFromBreak()) return Velocity;
         Velocity.y += GravityOn || breakFalling || heavyFalling ? Gravity * Time.deltaTime : 0;
         // 착지 콜백이 Recover로 바꾸기 전에 이번 물리 이동의 공격 구간과 피해량을 보존한다.
         foreach (var source in contactSources)
@@ -480,7 +488,49 @@ public class EnemyController : CharacterController2D
             breakFalling = false;
             if (!heavyFalling) Velocity = Vector2.zero;
         }
+        if (breakRising)
+        {
+            breakRising = false;
+            Velocity = Vector2.zero;
+        }
         RefreshKnockdownAndTouchState();
+    }
+
+    // 브레이크 회복 높이(2026-12-22 사용자: Supervisor가 브레이크에서 회복하며 땅에 파묻힘).
+    // 평소 중력이 0인 비행 적도 브레이크 동안에는 바닥에 떨어져 눕는다. 끝나면 누운 높이에 그대로 서서 몸이 바닥에 묻혔고,
+    // 지금 높이를 그대로 쓰는 다음 패턴(접근 베기·전방 돌진 등)도 묻힌 채 나갔다.
+    // 끝나기 breakRecoverTime초 전부터 대기 자세로 일어서며 바닥 + breakRecoverHeight까지 떠올라, 끝나는 순간 등장 때와 같은 자세·높이가 된다.
+    private const float BreakFloorProbe = 40f;
+    private bool breakRising;
+    private float breakRiseFromY;
+    private float breakRiseToY;
+    private float breakRiseDuration;
+
+    private bool RiseFromBreak()
+    {
+        if (touchSuppressedByFreeze || shieldSystem == null || !shieldSystem.IsBreaking) return false;
+        float remaining = shieldSystem.BreakRemainingTime;
+        if (!breakRising)
+        {
+            if (remaining > breakRecoverTime) return false;
+            // 몸 판정 상자 아래에서 가장 높은 면(통과 발판 규칙 포함)이 기준이다. 바닥이 없으면 예전처럼 둔다.
+            float clearance = motor.GetGroundClearance(BreakFloorProbe);
+            if (float.IsInfinity(clearance)) return false;
+            breakRising = true;
+            breakRiseFromY = transform.position.y;
+            breakRiseToY = col.bounds.min.y - clearance + breakRecoverHeight;
+            breakRiseDuration = remaining;
+            if (animator != null && animator.isActiveAndEnabled) animator.CrossFadeInFixedTime(IdleState, remaining, 0, 0f);
+        }
+        // 마지막 두 물리 단계는 도착한 높이에 머문다(끝나는 프레임에 남는 거리가 없게).
+        float fixedDt = Mathf.Max(Time.fixedDeltaTime, 1e-4f);
+        float hold = fixedDt * 2f;
+        float left = Mathf.Clamp01((remaining - hold) / Mathf.Max(fixedDt, breakRiseDuration - hold));
+        // 천천히 들썩였다가 빠르게 뜨고 감속한다. 몸이 서는 속도보다 앞서 떠서 아래 끝이 바닥으로 들어가지 않는다.
+        float y = Mathf.Lerp(breakRiseToY, breakRiseFromY, left * left * left * (4f - 3f * left));
+        externalForce = Vector2.zero;
+        Velocity = new Vector2(0f, (y - transform.position.y) / fixedDt);
+        return true;
     }
     public void ApplyAttackAnimation(AnimationSetSO set)
     {
@@ -735,6 +785,7 @@ public class EnemyController : CharacterController2D
         mobileStrikeHoldApplied = false;
         heavyStaggered = false;
         heavyFalling = false;
+        breakRising = false;
         touchSuppressedByBreak = false;
         touchSuppressedByHeavyStagger = false;
         plungeDragTouchSuppressed = false;

@@ -53,6 +53,8 @@ public class EnemyShieldSystem : MonoBehaviour
     // 남은 시간 비율(1 → 0). 그 상태가 아니면 0이다.
     public float BreakableRemaining01 => breakable && data.breakableDuration > 0f ? Mathf.Clamp01((breakableEndTime - Time.time) / data.breakableDuration) : 0f;
     public float BreakRemaining01 => isBreaking && data.breakDuration > 0f ? Mathf.Clamp01((breakEndTime - Time.time) / data.breakDuration) : 0f;
+    /// <summary>브레이크가 끝날 때까지 남은 시간(초). 브레이크가 아니면 0이다.</summary>
+    public float BreakRemainingTime => isBreaking ? Mathf.Max(0f, breakEndTime - Time.time) : 0f;
     private EnemyShieldDataSO trainingData;
 
     // 공유 SO를 수정하지 않고 자율훈련용 인스턴스의 용량만 조절한다.
