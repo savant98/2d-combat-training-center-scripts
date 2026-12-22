@@ -164,11 +164,11 @@ public sealed class TutorialWallPanel : MonoBehaviour
         instruction.text = lesson.description;
         controls.text = lesson.action switch
         {
-            TutorialAction.ShieldBreakGear => Key("Attack") + " 기본 공격    ·    " + Key("Gear") + " 유지 + " + Key("Attack") + " 기어 발동",
+            TutorialAction.ShieldBreakGear => Key("Attack") + " 기본 공격    ·    " + Key("Gear") + " 짧게 눌렀다 떼기",
             TutorialAction.SkillStorage => Key("Gear") + " 2·3단계 → " + Key(InputBindingDisplay.StoreDuringChargeAction) + " 저장  ·  " + Key("StoreSkill") + " 사용",
             // 보조 무기 수업은 해머 무장의 '회복'을 쓰므로 전환 키와 회복을 함께 알린다(Controls 910px·30pt 한 줄).
             TutorialAction.SecondaryWeapon => Key("SwapWeapon") + " 무장 전환    ·    " + Key("SecondaryWeapon") + " 보조 무기(회복)",
-            TutorialAction.GearQuickCharge => Key("Gear") + " 기어 → 떼었다가 다시 " + Key("Gear") + " 유지 → " + Key("Attack") + " 발동",
+            TutorialAction.Gear or TutorialAction.GearCharge => Key("Gear") + " 유지 → 원하는 단계에서 떼면 발동",
             _ => Key(TutorialWaveGuide.ActionName(lesson.action))
         };
     }

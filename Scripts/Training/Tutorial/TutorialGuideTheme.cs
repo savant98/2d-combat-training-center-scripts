@@ -32,7 +32,7 @@ internal static class TutorialGuideTheme
         TutorialAction.SwapWeapon => HammerPink,
         TutorialAction.SecondaryWeapon => CompleteGreen,
         TutorialAction.Shield or TutorialAction.Break or TutorialAction.ShieldBreakGear => ShieldTeal,
-        TutorialAction.Gear or TutorialAction.GearQuickCharge => GearOrange,
+        TutorialAction.Gear or TutorialAction.GearCharge => GearOrange,
         TutorialAction.SkillStorage => StorageViolet,
         _ => RifleCyan
     };
@@ -44,7 +44,7 @@ internal static class TutorialGuideTheme
         TutorialAction.SecondaryWeapon => "보조 무기 · 회복",
         TutorialAction.Shield or TutorialAction.Break or TutorialAction.ShieldBreakGear => "쉴드 · 브레이크",
         TutorialAction.Gear => "기어 스킬",
-        TutorialAction.GearQuickCharge => "기어 테크닉",
+        TutorialAction.GearCharge => "기어 충전",
         TutorialAction.SkillStorage => "스킬 저장",
         _ => "기본 기동"
     };
@@ -58,7 +58,7 @@ internal static class TutorialGuideTheme
         TutorialAction.SecondaryWeapon => TerminalEquipmentGlyph.Glyph.Secondary,
         TutorialAction.Shield or TutorialAction.ShieldBreakGear => TerminalEquipmentGlyph.Glyph.Shield,
         TutorialAction.Break => TerminalEquipmentGlyph.Glyph.Breakable,
-        TutorialAction.Gear or TutorialAction.GearQuickCharge => TerminalEquipmentGlyph.Glyph.Gear,
+        TutorialAction.Gear or TutorialAction.GearCharge => TerminalEquipmentGlyph.Glyph.Gear,
         TutorialAction.SkillStorage => TerminalEquipmentGlyph.Glyph.Storage,
         _ => TerminalEquipmentGlyph.Glyph.Move
     };
@@ -83,11 +83,11 @@ internal static class TutorialGuideTheme
     {
         ("무장 세트", "#FF85D0"),
         ("무장 전환", "#FF85D0"),
-        ("빠른 장전", "#FF8A5B"),
+        ("기어 충전", "#FF8A5B"),
         ("자동 조준", "#4CD9FF"),
         ("기어 스킬", "#64FDFD"),
         ("기어 준비", "#64FDFD"),
-        ("무기 투척", "#FF8A5B"),
+        ("기동타격", "#FF8A5B"),
         ("핸드캐논", "#64FDFD"),
         ("보조무기", "#5BF08A"),
         ("보조 무기", "#5BF08A"),
@@ -134,8 +134,14 @@ internal static class TutorialGuideTheme
     public static List<TutorialKeycapStrip.Item> BuildStepKeys(TutorialLesson lesson, TutorialFocusStep step)
     {
         if (lesson == null) return new List<TutorialKeycapStrip.Item>();
-        if (step == null || lesson.action == TutorialAction.GearQuickCharge)
-            return BuildActionKeys(lesson.action);
+        if (step == null) return BuildActionKeys(lesson.action);
+        if (lesson.action == TutorialAction.SkillStorage && step.target == TutorialFocusTarget.GearTwo)
+            return new() { Key("Gear", "유지"), Label("2·3단계에서 계속 누르기") };
+        if (lesson.action == TutorialAction.SkillStorage && step.target == TutorialFocusTarget.EnemyShield)
+            return new() { Label("기어 키를 놓고"), Key("StoreSkill"), Label("저장한 스킬 사용") };
+        if (step.target == TutorialFocusTarget.GearOne)
+            return new() { Key("Gear", "짧게"), Label("눌렀다 떼기"), Arrow(), Label("1단계 발동") };
+        if (lesson.action == TutorialAction.GearCharge) return GearKeys();
 
         switch (step.icon)
         {
@@ -153,6 +159,7 @@ internal static class TutorialGuideTheme
             case TutorialFocusTarget.GearOne:
             case TutorialFocusTarget.GearTwo:
             case TutorialFocusTarget.GearThree:
+            case TutorialFocusTarget.GearFour:
             case TutorialFocusTarget.GearStages: return GearKeys();
             case TutorialFocusTarget.SkillGauge: return GaugeKeys();
             case TutorialFocusTarget.SecondaryWeapon: return SecondaryOnlyKeys();
@@ -186,17 +193,14 @@ internal static class TutorialGuideTheme
             case TutorialAction.ShieldBreakGear:
                 list.Add(Key("Attack")); list.Add(Label("공격"));
                 list.Add(Dot());
-                list.Add(Key("Gear", "길게")); list.Add(Arrow()); list.Add(Key("Attack")); list.Add(Label("기어 발동"));
+                list.Add(Key("Gear", "짧게")); list.Add(Label("눌렀다 떼면 1단계 발동"));
                 break;
-            case TutorialAction.GearQuickCharge:
-                list.Add(Key("Gear")); list.Add(Arrow()); list.Add(Label("떼고 다시", true));
-                list.Add(Key("Gear", "유지")); list.Add(Arrow()); list.Add(Key("Attack")); list.Add(Label("발동"));
-                break;
+            case TutorialAction.GearCharge:
             case TutorialAction.Break:
             case TutorialAction.Gear:
                 return GearKeys();
             case TutorialAction.SkillStorage:
-                list.Add(Key("Gear", "길게")); list.Add(Arrow());
+                list.Add(Key("Gear", "유지")); list.Add(Label("2·3단계에서"));
                 list.Add(Key(InputBindingDisplay.StoreDuringChargeAction)); list.Add(Label("저장"));
                 list.Add(Dot()); list.Add(Key("StoreSkill")); list.Add(Label("사용"));
                 break;
@@ -215,12 +219,12 @@ internal static class TutorialGuideTheme
 
     private static List<TutorialKeycapStrip.Item> GearKeys() => new()
     {
-        Key("Gear", "길게"), Arrow(), Label("단계 점등 시", true), Key("Attack"), Label("발동")
+        Key("Gear", "길게"), Label("단계 충전"), Arrow(), Label("원하는 단계에서 떼면 발동")
     };
 
     private static List<TutorialKeycapStrip.Item> StorageStepKeys() => new()
     {
-        Key("Gear", "2·3단계"), Arrow(), Key(InputBindingDisplay.StoreDuringChargeAction), Label("스킬 저장")
+        Key("Gear", "유지"), Label("2·3단계에서"), Key(InputBindingDisplay.StoreDuringChargeAction), Label("스킬 저장")
     };
 
     private static List<TutorialKeycapStrip.Item> GaugeKeys() => new()

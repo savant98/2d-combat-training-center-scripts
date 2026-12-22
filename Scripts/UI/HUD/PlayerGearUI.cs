@@ -99,7 +99,8 @@ public class PlayerGearUI : MonoBehaviour
     [SerializeField] private Color stage1Emission = new Color(0.235f, 0.886f, 1.000f, 1f);
     [SerializeField] private Color stage2Emission = new Color(0.608f, 0.302f, 1.000f, 1f);
     [SerializeField] private Color stage3Emission = new Color(1.000f, 0.141f, 0.659f, 1f);
-    [SerializeField] private Color stage4Emission = new Color(0.369f, 0.949f, 1.000f, 1f);
+    internal static readonly Color FullChargeColor = new Color(0.369f, 0.949f, 1.000f, 1f);
+    [SerializeField] private Color stage4Emission = FullChargeColor;
     [SerializeField] private Color flashEmission = Color.white;
 
     [Header("Emission Intensity")]
@@ -265,6 +266,16 @@ public class PlayerGearUI : MonoBehaviour
         if (stageWeaponIcon != null)
         {
             stageWeaponIcon.gameObject.SetActive(hasIcon);
+            if (hasIcon && continuousChargeMode)
+            {
+                var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
+                if (attack != null)
+                {
+                    var weapon = GearStageView.Weapon(attack.GetWeaponSet(attack.CurrentSetIndex), currentStage);
+                    if (weapon != null && icon == weapon.weaponSprite)
+                        icon = GearStageView.Icon(weapon, currentStage);
+                }
+            }
             stageWeaponIcon.sprite = icon;
         }
 
@@ -281,7 +292,7 @@ public class PlayerGearUI : MonoBehaviour
             return;
         }
 
-        SetStageWeaponReadyVisual(ready, false);
+        SetStageWeaponReadyVisual(ready && resolveStacks < 0, false);
 
         float normalized = duration > 0f
             ? Mathf.Clamp01(remaining / duration)
@@ -402,7 +413,7 @@ public class PlayerGearUI : MonoBehaviour
         isWaiting = false;
         currentStage = stage;
         if (stageWeaponGroup != null)
-            stageWeaponGroup.alpha = stage <= 3 ? 1f : 0f;
+            stageWeaponGroup.alpha = 1f;
 
         bool atCap = stage >= currentMaxChargeStage || stage >= 4;
         targetFill = atCap ? 1f : fill;

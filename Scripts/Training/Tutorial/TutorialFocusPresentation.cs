@@ -161,17 +161,18 @@ internal sealed class TutorialFocusPresentation
             TutorialFocusTarget.GearOne => "gearStage1Slot",
             TutorialFocusTarget.GearTwo => "gearStage2Slot",
             TutorialFocusTarget.GearThree => "gearStage3Slot",
+            TutorialFocusTarget.GearFour => "gearStage4Slot",
             _ => null
         };
         var slot = name != null ? ReadField(hud, name) : null;
         return (ReadField(slot, "icon") as UnityEngine.UI.Image)?.rectTransform;
     }
 
-    // 여러 HUD 칸을 한 번에 강조한다(GearStages = 기어 1~3단계, WeaponSet = 기본·기어 1~3·보조). 구멍은 하나이므로
+    // 여러 HUD 칸을 한 번에 강조한다(GearStages = 기어 전체, WeaponSet = 기본·기어·보조). 구멍은 하나이므로
     // 같은 HUD Canvas에 있는 칸들의 world 모서리 합집합을 proxy에 투영한다. 칸이 잠겨 아이콘이 꺼져 있어도 GameObject는 켜져 있다.
-    private static readonly TutorialFocusTarget[] GearStageSlots = { TutorialFocusTarget.GearOne, TutorialFocusTarget.GearTwo, TutorialFocusTarget.GearThree };
+    private static readonly TutorialFocusTarget[] GearStageSlots = { TutorialFocusTarget.GearOne, TutorialFocusTarget.GearTwo, TutorialFocusTarget.GearThree, TutorialFocusTarget.GearFour };
     private static readonly TutorialFocusTarget[] WeaponSetSlots =
-        { TutorialFocusTarget.PrimaryWeapon, TutorialFocusTarget.GearOne, TutorialFocusTarget.GearTwo, TutorialFocusTarget.GearThree, TutorialFocusTarget.SecondaryWeapon };
+        { TutorialFocusTarget.PrimaryWeapon, TutorialFocusTarget.GearOne, TutorialFocusTarget.GearTwo, TutorialFocusTarget.GearThree, TutorialFocusTarget.GearFour, TutorialFocusTarget.SecondaryWeapon };
     private readonly Vector3[] slotCorners = new Vector3[4];
 
     private bool ProjectHudUnion(TutorialFocusTarget kind)

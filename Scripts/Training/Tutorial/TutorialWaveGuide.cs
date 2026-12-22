@@ -82,10 +82,9 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
     private JumpAbility practiceJump;
     private PlayerWeaponAbility practiceStorage;
     private bool storedInPractice, usedInPractice;
-    // 기어 빠른 장전 수업: 빠른 장전으로 도달한 2단계 이상 기술을 실제로 발동했는지, 마지막 빠른 장전의 목표 단계(안내 문구용).
+    // 충전 단계에 도달한 뒤 키를 떼서 기술이 실제로 시작된 경우만 인정한다.
     private PlayerWeaponAbility practiceGear;
-    private bool quickSkillInPractice;
-    private int quickChargeStage;
+    private bool chargedSkillInPractice;
     private WaveTransitionPanelUI[] waveTransitions;
 
     public bool IsComplete => phase == GuidePhase.Complete;
@@ -149,8 +148,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
         movedDistance = 0f;
         stepIndex = 0;
         storedInPractice = usedInPractice = false;
-        quickSkillInPractice = false;
-        quickChargeStage = 0;
+        chargedSkillInPractice = false;
         currentFocus = null;
         focusProjected = false;
         currentAccent = TutorialGuideTheme.AccentOf(lesson.action);
@@ -484,14 +482,10 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                 practiceStorage.StoredSkillUsed += OnPracticeStorageUsed;
             }
         }
-        if (lesson.action == TutorialAction.GearQuickCharge)
+        if (lesson.action == TutorialAction.GearCharge)
         {
             practiceGear = player.AbilityManager.AttackAbility;
-            if (practiceGear != null)
-            {
-                practiceGear.GearSkillStarted += OnPracticeGearSkill;
-                practiceGear.GearQuickCharged += OnPracticeQuickCharged;
-            }
+            if (practiceGear != null) practiceGear.GearSkillStarted += OnPracticeGearSkill;
         }
         if (lesson.action == TutorialAction.Jump || lesson.action == TutorialAction.DoubleJump)
         {
@@ -524,7 +518,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                 return;
             }
         }
-        if (lesson.action == TutorialAction.GearQuickCharge && !weapons.HasQuickChargeSkillInAnySet)
+        if (lesson.action == TutorialAction.GearCharge && weapons.ChargeArmamentName == null)
         {
             if (body != null) body.text += "\n\n2단계 이상 기어 기술이 있는 무장이 없습니다. 이번 단계는 설명을 확인하고 목표로 진행합니다.";
             Complete();
@@ -556,7 +550,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             // 보조 무기 수업은 회복(HealingWeaponSO)을 실제로 써야 완료한다(다른 보조 무기 사용은 완료로 보지 않는다).
             case TutorialAction.SecondaryWeapon: success = weapons.IsExecutingHealing; break;
             case TutorialAction.Gear: success = weapons.IsExecutingGear; break;
-            case TutorialAction.GearQuickCharge: success = quickSkillInPractice; break;
+            case TutorialAction.GearCharge: success = chargedSkillInPractice; break;
         }
         lastPosition = player.transform.position;
         if (success) Complete();
@@ -564,7 +558,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
         {
             ObserveDefeatMilestones();
             if (defeatPractice || lesson.action == TutorialAction.Gear || lesson.action == TutorialAction.SecondaryWeapon
-                || lesson.action == TutorialAction.GearQuickCharge) SetPrompt(PracticePrompt());
+                || lesson.action == TutorialAction.GearCharge) SetPrompt(PracticePrompt());
         }
     }
 
@@ -615,14 +609,11 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
     private void OnPracticeStored(bool completed) => storedInPractice |= completed;
     private void OnPracticeStorageUsed() => usedInPractice |= storedInPractice;
 
-    // 빠른 장전으로 도달한 2단계 이상의 기술을 실제로 발동해야 완료한다(누른 채 기다려 넘어간 단계·빈 단계는 제외).
-    private void OnPracticeGearSkill(WeaponBaseSO weapon, int stage, bool quick)
+    // 단순 충전, 저장, 1단계 탭과 조건부 기술(0단계)은 실습을 완료하지 않는다.
+    private void OnPracticeGearSkill(WeaponBaseSO weapon, int stage, bool _)
     {
-        if (phase == GuidePhase.Practice && weapon != null && stage >= 2 && quick) quickSkillInPractice = true;
-        quickChargeStage = 0;
+        if (phase == GuidePhase.Practice && weapon != null && stage >= 2) chargedSkillInPractice = true;
     }
-
-    private void OnPracticeQuickCharged(int stage) => quickChargeStage = stage;
 
     private bool ReachedDashExit()
     {
@@ -650,19 +641,24 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
                         ? "틈 가까이에서 [ " + BindingLabel("Attack") + " ] 사격 · " + targets
                         : "[ " + BindingLabel("SwapWeapon") + " ] 키로 라이플 무장 선택";
                 case TutorialAction.ShieldBreakGear:
-                    // 지금 세트의 1단계 기어가 비어 있으면(잠김 포함) 먼저 1단계 기술이 있는 무장으로 바꾸게 한다.
+                    if (owner.HasShieldBreakInCurrentWave()) return "[ " + BindingLabel("Attack") + " ] 기본 공격으로 처치 · " + targets;
                     if (weapons != null && weapons.FirstGearEmpty) return FirstGearHint() + " · " + targets;
-                    return "[ " + BindingLabel("Attack") + " ] 쉴드 0 → [ " + BindingLabel("Gear") + " ] 유지 + [ " + BindingLabel("Attack")
-                        + " ] 기어 발동(브레이크) → 처치 · " + targets;
+                    if (weapons != null && weapons.ShouldSwitchToCannon)
+                        return "[ " + BindingLabel("SwapWeapon") + " ] 라이플로 전환 → 1단계 핸드캐논으로 브레이크";
+                    return "[ " + BindingLabel("Attack") + " ] 쉴드 소진 → [ " + BindingLabel("Gear") + " ] 짧게 눌렀다 떼기 · " + targets;
                 case TutorialAction.SkillStorage:
                     if (owner.TutorialStoredSkillUsed) return "저장 스킬 사용 확인 · " + targets;
-                    if (owner.TutorialSkillStored) return "기어 키 [ " + BindingLabel("Gear") + " ]를 놓고 [ " + InputBindingDisplay.StoreSkill + " ] 사용";
-                    if (weapons != null && weapons.FirstGearEmpty) return FirstGearHint();
-                    return "[ " + BindingLabel("Attack") + " ] 공격으로 게이지 충전 → [ " + BindingLabel("Gear") + " ] 유지로 2·3단계 준비 → [ "
-                        + InputBindingDisplay.StoreDuringCharge + " ] 저장";
+                    if (owner.TutorialSkillStored)
+                    {
+                        var attack = player.AbilityManager.AttackAbility;
+                        float wait = attack.GetStoredSkillCooldownRemaining(0);
+                        if (wait > .05f) return $"저장한 스킬 재사용 대기 · {wait:0.0}초 후 [ {InputBindingDisplay.StoreSkill} ] 사용";
+                        return "기어 키 [ " + BindingLabel("Gear") + " ]를 놓고 [ " + InputBindingDisplay.StoreSkill + " ] 사용";
+                    }
+                    return ChargePrompt(true);
             }
         }
-        if (lesson.action == TutorialAction.GearQuickCharge) return QuickChargePrompt();
+        if (lesson.action == TutorialAction.GearCharge) return ChargePrompt(false);
         if (lesson.action == TutorialAction.SecondaryWeapon && weapons != null && weapons.HasUsableHealing && !weapons.CurrentSecondaryIsHealing)
             return "[ " + BindingLabel("SwapWeapon") + " ] 무장 전환 · 보조 무기가 '회복'인 무장을 선택하세요";
         if ((lesson.action == TutorialAction.Gear || lesson.action == TutorialAction.SecondaryWeapon) && weapons != null && weapons.NeedsGauge(lesson.action))
@@ -671,39 +667,49 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
         {
             case TutorialAction.Move: return "[ " + BindingLabel("Move") + " ] 이동한 뒤 목표 지점으로 가십시오";
             case TutorialAction.DoubleJump: return "[ " + BindingLabel("Jump") + " ] 점프한 뒤 공중에서 다시 누르십시오";
-            case TutorialAction.Gear: return "[ " + BindingLabel("Gear") + " ] 기어 준비 → 단계가 켜지면 [ " + BindingLabel("Attack") + " ] 발동";
+            case TutorialAction.Gear: return GearKeys();
             case TutorialAction.SkillStorage: return CurrentKeys();
             default: return "[ " + BindingLabel(ActionName(lesson.action)) + " ] 실제로 사용하면 목표 지점이 열립니다";
         }
     }
 
-    private string QuickChargePrompt()
+    private string ChargePrompt(bool storing)
     {
-        string gear = BindingLabel("Gear"), attack = BindingLabel("Attack");
-        var ability = player != null && player.AbilityManager != null ? player.AbilityManager.AttackAbility : null;
+        var ability = player.AbilityManager.AttackAbility;
         if (ability == null || weapons == null) return CurrentKeys();
-        if (weapons.QuickChargeSkill == null)
-            return "[ " + BindingLabel("SwapWeapon") + " ] 무장 전환 · 2단계 기술이 있는 " + weapons.QuickChargeArmamentName + "무장을 선택하세요";
-        if (weapons.NeedsQuickChargeGauge)
-            return "게이지 충전: 훈련 표적을 [ " + attack + " ]로 적중 · " + weapons.QuickChargeGaugeLabel;
-        if (ability.IsGearQuickCharged)
+        string gear = BindingLabel("Gear");
+        var skill = weapons.ChargeSkill;
+        if (skill == null)
         {
-            if (!ability.IsGearWaiting) return "빠른 장전 중 · 다음 단계가 켜질 때까지 [ " + gear + " ] 유지";
-            // 잠겨 비어 있는 단계까지 넘어갔으면 발동할 기술이 없다(기어가 풀린 뒤 처음부터 다시).
-            var stageWeapon = weapons.StageWeapon(ability.GearStage);
-            if (stageWeapon == null) return ability.GearStage + "단계는 비어 있습니다 · 기어가 풀리면 [ " + gear + " ]부터 다시";
-            float stageCooldown = ability.GetSkillCooldownRemaining(stageWeapon);
-            if (stageCooldown > .05f) return ability.GearStage + "단계 재사용 대기 중 · " + stageCooldown.ToString("0.0") + "초 뒤 다시 시도하세요";
-            if (ability.SkillGaugeValue < stageWeapon.skillGauge)
-                return "게이지 부족 · 훈련 표적을 [ " + attack + " ]로 적중 · " + Mathf.FloorToInt(ability.SkillGaugeValue) + " / " + stageWeapon.skillGauge.ToString("0");
-            return "빠른 장전 성공 · " + ability.GearStage + "단계가 켜져 있는 동안 [ " + attack + " ]로 발동";
+            string armament = weapons.ChargeArmamentName;
+            return "[ " + BindingLabel("SwapWeapon") + " ] 무장 전환 · 2·3단계 기술이 있는 "
+                + (string.IsNullOrEmpty(armament) ? "다른 무장" : armament) + " 선택";
         }
-        float quickCooldown = weapons.QuickChargeCooldownRemaining;
-        if (quickCooldown > .05f)
-            return "재사용 대기 중 · " + quickCooldown.ToString("0.0") + "초 뒤 다시 시도하세요";
-        if (quickChargeStage > 0 && !ability.IsGearCharging && !ability.IsGearWaiting)
-            return "기어가 풀렸습니다 · 다시 누른 [ " + gear + " ]는 다음 단계가 켜질 때까지 유지하세요";
-        return "[ " + gear + " ] → 1단계가 켜지면 떼었다가 다시 [ " + gear + " ] 유지 → 2단계에서 [ " + attack + " ] 발동";
+
+        int target = weapons.ChargeStage;
+        int stage = ability.GearStage;
+        if (stage >= target)
+        {
+            var weapon = GearStageView.Weapon(ability.GetWeaponSet(ability.CurrentSetIndex), stage);
+            if (weapon == null || (storing && stage == PlayerWeaponAbility.MaxGearStage))
+                return "[ " + BindingLabel("Dash") + " ] 대시로 충전 취소 → " + target + "단계에서 다시 시도";
+            if (storing) return $"{stage}단계 {weapon.DisplayName} · [ {gear} ] 누른 채 [ {InputBindingDisplay.StoreDuringCharge} ] 저장";
+            float remaining = ability.GetSkillCooldownRemaining(weapon);
+            if (remaining > .05f) return $"{stage}단계 재사용 대기 · {remaining:0.0}초";
+            if (ability.GetResolveRequirementStacks(weapon, out int required) >= 0)
+                return $"필살 {required}스택 필요 · [ {BindingLabel("Dash")} ] 대시로 충전 취소";
+            return $"{stage}단계 {weapon.DisplayName} · 지금 [ {gear} ] 떼면 발동";
+        }
+        if (ability.MaxAllowedGearStage < target)
+        {
+            if (ability.IsGearCharging) return "[ " + BindingLabel("Dash") + " ] 대시로 충전 취소 → 기본 공격으로 게이지 충전";
+            return $"[ {BindingLabel("Attack")} ] 기본 공격으로 게이지 충전 · {ability.MaxAllowedGearStage} / {target}칸";
+        }
+        string hold = $"[ {gear} ] 유지 → {target}단계 {skill.DisplayName}";
+        if (storing) return hold + "에서 [ " + InputBindingDisplay.StoreDuringCharge + " ] 저장";
+        float cooldown = ability.GetSkillCooldownRemaining(skill);
+        if (cooldown > .05f) return $"{skill.DisplayName} 재사용 대기 · {cooldown:0.0}초";
+        return hold + "에서 떼면 발동";
     }
 
     private string FirstGearHint()
@@ -712,41 +718,21 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
         return "1단계 기어가 비어 있습니다 · [ " + BindingLabel("SwapWeapon") + " ]로 " + (string.IsNullOrEmpty(armament) ? "다른 무장" : armament) + " 선택";
     }
 
-    // 설명·실습 패널의 키 줄은 머리말 '조작 · '을 붙인 노란 줄로 본문 끝에 둔다.
-    private static string KeyLine(string keys) => string.IsNullOrEmpty(keys) ? "" : "\n<color=#FFD57B>조작 · " + keys + "</color>";
-
-    // 설명 단계마다 그 단계가 다루는 조작의 키를 고른다(단계 아이콘을 먼저, 아이콘이 일반이면 강조 대상을 본다).
-    // 빠른 장전 수업은 모든 단계에 전용 키 줄을 쓴다. 키 이름은 늘 현재 바인딩에서 읽는다(BindingLabel·InputBindingDisplay).
+    // 포커스 말풍선과 키캡 줄에 같은 바인딩과 조작 순서를 표시한다.
     private string StepKeys(TutorialFocusStep step)
     {
-        if (lesson == null || step == null || lesson.action == TutorialAction.GearQuickCharge) return CurrentKeys();
-        switch (step.icon)
+        var keys = TutorialGuideTheme.BuildStepKeys(lesson, step);
+        var text = new System.Text.StringBuilder();
+        foreach (var item in keys)
         {
-            case TutorialStepIcon.Swap: return SwapKeys();
-            case TutorialStepIcon.Gear:
-            case TutorialStepIcon.GearReady: return GearKeys();
-            case TutorialStepIcon.Storage: return "기어 2·3단계에서 [ " + InputBindingDisplay.StoreDuringCharge + " ] 저장";
-            case TutorialStepIcon.Gauge: return GaugeKeys();
-            case TutorialStepIcon.Secondary: return SecondaryKeys();
+            if (text.Length > 0) text.Append(' ');
+            if (item.IsKey) text.Append("[ ").Append(item.Text).Append(" ]").Append(item.HoldNote);
+            else text.Append(item.Text);
         }
-        switch (step.target)
-        {
-            case TutorialFocusTarget.AutoAim: return "자동 조준 전환 [ " + BindingLabel("ToggleAutoAim") + " ]";
-            case TutorialFocusTarget.WeaponSet: return SwapKeys();
-            case TutorialFocusTarget.GearOne:
-            case TutorialFocusTarget.GearTwo:
-            case TutorialFocusTarget.GearThree:
-            case TutorialFocusTarget.GearStages: return GearKeys();
-            case TutorialFocusTarget.SkillGauge: return GaugeKeys();
-            case TutorialFocusTarget.SecondaryWeapon: return SecondaryKeys();
-        }
-        return CurrentKeys();
+        return text.ToString();
     }
 
-    private static string SwapKeys() => "무장 전환 [ " + BindingLabel("SwapWeapon") + " ]";
-    private static string GearKeys() => "기어 [ " + BindingLabel("Gear") + " ] 유지 → 단계가 켜지면 [ " + BindingLabel("Attack") + " ] 발동";
-    private static string GaugeKeys() => "기본 공격 [ " + BindingLabel("Attack") + " ]로 게이지 충전";
-    private static string SecondaryKeys() => "보조 무기 [ " + BindingLabel("SecondaryWeapon") + " ]";
+    private static string GearKeys() => "기어 [ " + BindingLabel("Gear") + " ] 유지 → 원하는 단계에서 떼면 발동";
 
     private string CurrentKeys()
     {
@@ -757,15 +743,14 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             case TutorialAction.Jump:
             case TutorialAction.DoubleJump: return "점프 [ " + BindingLabel("Jump") + " ]";
             case TutorialAction.Dash: return "대시 [ " + BindingLabel("Dash") + " ]";
-            case TutorialAction.SwapWeapon: return SwapKeys();
+            case TutorialAction.SwapWeapon: return "무장 전환 [ " + BindingLabel("SwapWeapon") + " ]";
             case TutorialAction.SecondaryWeapon: return "보조 무기 [ " + BindingLabel("SecondaryWeapon") + " ]";
             case TutorialAction.Attack:
             case TutorialAction.Shield: return "기본 공격 [ " + BindingLabel("Attack") + " ]";
-            case TutorialAction.ShieldBreakGear: return "공격 [ " + BindingLabel("Attack") + " ] · 기어 [ " + BindingLabel("Gear") + " ] 유지 → [ " + BindingLabel("Attack") + " ] 발동";
-            case TutorialAction.GearQuickCharge:
-                return "기어 [ " + BindingLabel("Gear") + " ] → 떼었다가 다시 [ " + BindingLabel("Gear") + " ] 유지 → 발동 [ " + BindingLabel("Attack") + " ]";
+            case TutorialAction.ShieldBreakGear: return "공격 [ " + BindingLabel("Attack") + " ] · 기어 [ " + BindingLabel("Gear") + " ] 짧게 눌렀다 떼기";
+            case TutorialAction.GearCharge:
             case TutorialAction.Break:
-            case TutorialAction.Gear: return "기어 [ " + BindingLabel("Gear") + " ] → 발동 [ " + BindingLabel("Attack") + " ]";
+            case TutorialAction.Gear: return GearKeys();
             case TutorialAction.SkillStorage: return "기어 [ " + BindingLabel("Gear") + " ] 2·3단계 → 저장 [ " + InputBindingDisplay.StoreDuringCharge + " ] · 사용 [ " + InputBindingDisplay.StoreSkill + " ]";
             case TutorialAction.Platforms:
             case TutorialAction.Trap: return "이동 [ " + BindingLabel("Move") + " ] · 점프 [ " + BindingLabel("Jump") + " ]";
@@ -867,7 +852,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
     private void SetPrompt(string value) { if (prompt != null) prompt.text = value; }
 
     private bool ShouldShowGearDiagram() => lesson != null
-        && (lesson.action == TutorialAction.ShieldBreakGear || lesson.action == TutorialAction.GearQuickCharge
+        && (lesson.action == TutorialAction.ShieldBreakGear || lesson.action == TutorialAction.GearCharge
             || lesson.action == TutorialAction.SkillStorage || lesson.action == TutorialAction.Gear);
 
     private void EnsureChrome()
@@ -1426,7 +1411,6 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
         if (practiceGear != null)
         {
             practiceGear.GearSkillStarted -= OnPracticeGearSkill;
-            practiceGear.GearQuickCharged -= OnPracticeQuickCharged;
             practiceGear = null;
         }
         if (practiceStorage != null)
@@ -1460,7 +1444,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             case TutorialAction.SecondaryWeapon: return "SecondaryWeapon";
             case TutorialAction.Attack: return "Attack";
             case TutorialAction.Gear:
-            case TutorialAction.GearQuickCharge: return "Gear";
+            case TutorialAction.GearCharge: return "Gear";
             case TutorialAction.SkillStorage: return "StoreSkill";
             default: return "Interact";
         }
@@ -1514,38 +1498,17 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             }
         }
 
-        // 기어 1단계가 빈(잠긴) 무장인지와 1단계 기술이 있는 다른 무장의 표시 이름(쉴드·브레이크·스킬 저장 수업 안내).
+        // 기어 1단계가 빈(잠긴) 무장인지와 1단계 기술이 있는 다른 무장의 표시 이름(쉴드·브레이크 수업 안내).
         public bool FirstGearEmpty => CurrentSet != null && CurrentSet.gearStage1 == null;
-        public string FirstGearArmamentName => ArmamentNameWhere(set => set.gearStage1 != null);
+        public string FirstGearArmamentName => ArmamentNameWhere(set => set.gearStage1 is HandCannonWeaponSO)
+            ?? ArmamentNameWhere(set => set.gearStage1 != null);
+        public bool ShouldSwitchToCannon => CurrentSet?.gearStage1 is not HandCannonWeaponSO
+            && ArmamentNameWhere(set => set.gearStage1 is HandCannonWeaponSO) != null;
 
-        // 빠른 장전 수업: 지금 세트에서 빠른 장전으로 꺼낼 2단계 이상 기술(낮은 단계 먼저). 잠긴 칸은 실행용 사본에서 비어 있다.
-        public WeaponBaseSO QuickChargeSkill => CurrentSet == null ? null : CurrentSet.gearStage2 != null ? CurrentSet.gearStage2 : CurrentSet.gearStage3;
-        public WeaponBaseSO StageWeapon(int stage) => CurrentSet != null && stage >= 1 && stage <= 3 ? CurrentSet.GetGearWeapon(stage) : null;
-        public bool HasQuickChargeSkillInAnySet => ArmamentNameWhere(HasQuickChargeSkill) != null;
-        // 안내 문구에 끼울 무장 이름('해머 '처럼 뒤에 띄어쓰기 포함). 이름을 알 수 없으면 빈 문자열.
-        public string QuickChargeArmamentName
-        {
-            get
-            {
-                string name = ArmamentNameWhere(HasQuickChargeSkill);
-                return string.IsNullOrEmpty(name) ? "" : name + " ";
-            }
-        }
-        // 지금 세트에서 재사용 대기가 끝난 2단계 이상 기술이 있으면 그것을 우선 본다(모두 대기 중이면 QuickChargeSkill).
-        private WeaponBaseSO ReadyQuickChargeSkill
-        {
-            get
-            {
-                if (CurrentSet == null) return null;
-                if (CurrentSet.gearStage2 != null && (ability == null || ability.GetSkillCooldownRemaining(CurrentSet.gearStage2) <= .05f)) return CurrentSet.gearStage2;
-                if (CurrentSet.gearStage3 != null && (ability == null || ability.GetSkillCooldownRemaining(CurrentSet.gearStage3) <= .05f)) return CurrentSet.gearStage3;
-                return QuickChargeSkill;
-            }
-        }
-        public float QuickChargeCooldownRemaining => ReadyQuickChargeSkill != null && ability != null ? ability.GetSkillCooldownRemaining(ReadyQuickChargeSkill) : 0f;
-        public bool NeedsQuickChargeGauge => QuickChargeSkill != null && CurrentGauge < QuickChargeSkill.skillGauge;
-        public string QuickChargeGaugeLabel => QuickChargeSkill != null ? Mathf.FloorToInt(CurrentGauge) + " / " + QuickChargeSkill.skillGauge.ToString("0") : "";
-        private static bool HasQuickChargeSkill(WeaponSet set) => set.gearStage2 != null || set.gearStage3 != null;
+        // 저장과 충전은 1단계가 잠겨 있어도 가능하다. 실행용 사본에서 해금된 단계를 찾는다.
+        public int ChargeStage => CurrentSet?.gearStage2 != null ? 2 : 3;
+        public WeaponBaseSO ChargeSkill => CurrentSet?.GetGearWeapon(ChargeStage);
+        public string ChargeArmamentName => ArmamentNameWhere(set => set.gearStage2 != null || set.gearStage3 != null);
 
         // 조건에 맞는 세트(지금 든 세트를 뒤로 미룸)의 무장 표시 이름. 무장을 정하지 않은 자리면 빈 문자열, 맞는 세트가 없으면 null.
         private string ArmamentNameWhere(System.Func<WeaponSet, bool> match)
@@ -1563,7 +1526,7 @@ public sealed class TutorialWaveGuide : MonoBehaviour, IUIInputReceiver
             return found;
         }
         public bool IsExecutingGear => ability != null && ability.AttackPhase == AbilityState.Execute && CurrentSet != null && SelectedWeapon != null
-            && (SelectedWeapon == CurrentSet.gearStage1 || SelectedWeapon == CurrentSet.gearStage2 || SelectedWeapon == CurrentSet.gearStage3);
+            && (SelectedWeapon == CurrentSet.gearStage1 || SelectedWeapon == CurrentSet.gearStage2 || SelectedWeapon == CurrentSet.gearStage3 || SelectedWeapon == CurrentSet.gearStage4);
 
         public string UnavailableReason(TutorialAction action)
         {

@@ -87,6 +87,9 @@ public class PlayerHUD : MonoBehaviour
     [SerializeField] private WeaponHudSlot gearStage1Slot;
     [SerializeField] private WeaponHudSlot gearStage2Slot;
     [SerializeField] private WeaponHudSlot gearStage3Slot;
+    private WeaponHudSlot gearStage4Slot;
+    private RectTransform gearStage4Root;
+    private float fullGauge;
     [SerializeField] private WeaponHudSlot secondarySlot;
 
     [Header("Weapon Slot Motion")]
@@ -154,7 +157,7 @@ public class PlayerHUD : MonoBehaviour
     private static readonly int DischargeID = Shader.PropertyToID("_Discharge");
     private static readonly int CellFlashID = Shader.PropertyToID("_CellFlash");
 
-    private readonly Color[] gearStageColors = { Color.white, Color.white, Color.white };
+    private readonly Color[] gearStageColors = { Color.white, Color.white, Color.white, PlayerGearUI.FullChargeColor };
 
     /// <summary>체력 바 바로 위의 해머 방어막 바(Start에서 Resources/UI/PlayerShieldBar로 만든다, 없으면 null). 검증이 읽기만 한다.</summary>
     public PlayerShieldBar ShieldBar { get; private set; }
@@ -182,6 +185,7 @@ public class PlayerHUD : MonoBehaviour
 
     private void Awake()
     {
+        CreateFourthGearSlot();
         InitializeHpBarMaterial();
         InitializeSkillGaugeMaterials();
 
@@ -189,6 +193,30 @@ public class PlayerHUD : MonoBehaviour
         skillGaugeBar.fillAmount = 0f;
 
         SetSkillGauge(0, 100);
+    }
+
+    // 기존 기어 프레임과 자식 배치를 그대로 복제해 네 번째 게이지 칸 아래에 맞춘다.
+    private void CreateFourthGearSlot()
+    {
+        if (gearStage4Root != null || gearStage3Slot?.icon == null || gearStage2Slot?.icon == null) return;
+        var source = gearStage3Slot;
+        var third = (RectTransform)source.icon.transform.parent;
+        var second = (RectTransform)gearStage2Slot.icon.transform.parent;
+        gearStage4Root = Instantiate(third, third.parent);
+        gearStage4Root.name = "Gear4Background";
+        gearStage4Root.anchoredPosition += third.anchoredPosition - second.anchoredPosition;
+
+        Image CopyOf(Image image) => gearStage4Root.GetChild(image.transform.GetSiblingIndex()).GetComponent<Image>();
+        var fill = CopyOf(source.cooldownFill);
+        gearStage4Slot = new WeaponHudSlot
+        {
+            label = "gear4Weapon",
+            icon = CopyOf(source.icon),
+            circle = CopyOf(source.circle),
+            cooldownFill = fill,
+            cooldownText = fill.GetComponentInChildren<TextMeshProUGUI>(true)
+        };
+        gearStage4Root.gameObject.SetActive(false);
     }
 
     private void Start()
@@ -239,11 +267,13 @@ public class PlayerHUD : MonoBehaviour
         KillWeaponSlotTween(gearStage1Slot);
         KillWeaponSlotTween(gearStage2Slot);
         KillWeaponSlotTween(gearStage3Slot);
+        KillWeaponSlotTween(gearStage4Slot);
         KillWeaponSlotTween(secondarySlot);
 
         DestroyGearSlotMaterials(gearStage1Slot);
         DestroyGearSlotMaterials(gearStage2Slot);
         DestroyGearSlotMaterials(gearStage3Slot);
+        DestroyGearSlotMaterials(gearStage4Slot);
 
         hpTrail.tween?.Kill();
 
@@ -260,6 +290,7 @@ public class PlayerHUD : MonoBehaviour
         RotateWeaponSlot(gearStage1Slot);
         RotateWeaponSlot(gearStage2Slot);
         RotateWeaponSlot(gearStage3Slot);
+        RotateWeaponSlot(gearStage4Slot);
         RotateWeaponSlot(secondarySlot);
 
         UpdateGaugeMotion();
@@ -429,9 +460,23 @@ public class PlayerHUD : MonoBehaviour
 
         SetSlotCooldown(gearStage1Slot, gear1Remaining, gear1Duration);
         SetSlotCooldown(gearStage2Slot, gear2Remaining, gear2Duration);
-        SetSlotCooldown(gearStage3Slot, gear3Remaining, gear3Duration);
+        // 전투가 보내는 마지막 구매 칸의 시간은 검 4단계에 해당할 수 있다.
+        // 해머의 두 단계는 같은 기술을 참조하고 검은 각 기술의 시간을 따로 읽는다.
+        var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
+        if (gearStage4Root != null && gearStage4Root.gameObject.activeSelf && attack != null)
+        {
+            UpdateGearCooldown(gearStage3Slot, attack);
+            UpdateGearCooldown(gearStage4Slot, attack);
+        }
+        else SetSlotCooldown(gearStage3Slot, gear3Remaining, gear3Duration);
         SetSlotCooldown(secondarySlot, secondaryRemaining, secondaryDuration);
     }
+    private void UpdateGearCooldown(WeaponHudSlot slot, PlayerWeaponAbility attack)
+    {
+        var weapon = slot.weapon;
+        SetSlotCooldown(slot, attack.GetSkillCooldownRemaining(weapon), weapon != null ? weapon.cooldown : 0f);
+    }
+
     private void SetSlotCooldown(WeaponHudSlot slot, float remaining, float duration)
     {
         if (slot == null)
@@ -532,7 +577,17 @@ public class PlayerHUD : MonoBehaviour
         SetSlotWeapon(normalSlot, weaponSet.normal);
         SetSlotWeapon(gearStage1Slot, weaponSet.gearStage1);
         SetSlotWeapon(gearStage2Slot, weaponSet.gearStage2);
-        SetSlotWeapon(gearStage3Slot, weaponSet.GetGearSlot(3));
+        SetSlotWeapon(gearStage3Slot, weaponSet.gearStage3);
+        if (gearStage4Root != null)
+        {
+            var attack = GameManager.Instance?.Player?.AbilityManager?.AttackAbility;
+            bool show = GearStageView.HasFourthStage(weaponSet, attack);
+            var fourth = GearStageView.Weapon(weaponSet, 4);
+            gearStage4Root.gameObject.SetActive(show);
+            SetSlotWeapon(gearStage4Slot, fourth, 4);
+            SetSlotLocked(gearStage4Slot, show && fourth == null);
+            if (!show) KillWeaponSlotTween(gearStage4Slot);
+        }
         SetSlotWeapon(secondarySlot, weaponSet.secondary);
 
         SetSlotLocked(gearStage1Slot, weaponSet.IsSlotLocked(1));
@@ -554,7 +609,9 @@ public class PlayerHUD : MonoBehaviour
         PunchSlotIcon(gearStage1Slot, 1);
         PunchSlotIcon(gearStage2Slot, 2);
         PunchSlotIcon(gearStage3Slot, 3);
-        PunchSlotIcon(secondarySlot, 4);
+        if (gearStage4Root != null && gearStage4Root.gameObject.activeSelf)
+            PunchSlotIcon(gearStage4Slot, 4);
+        PunchSlotIcon(secondarySlot, gearStage4Root != null && gearStage4Root.gameObject.activeSelf ? 5 : 4);
     }
 
     private void PunchSlotIcon(WeaponHudSlot slot, int order)
@@ -575,7 +632,8 @@ public class PlayerHUD : MonoBehaviour
 
         SetSlotGaugeReady(gearStage1Slot, IsWeaponReady(weaponSet.gearStage1, value));
         SetSlotGaugeReady(gearStage2Slot, IsWeaponReady(weaponSet.gearStage2, value));
-        SetSlotGaugeReady(gearStage3Slot, IsWeaponReady(weaponSet.GetGearSlot(3), value));
+        SetSlotGaugeReady(gearStage3Slot, IsWeaponReady(weaponSet.gearStage3, value));
+        SetSlotGaugeReady(gearStage4Slot, gearStage4Slot?.weapon != null && fullGauge > 0f && value >= fullGauge);
         SetSlotGaugeReady(secondarySlot, IsWeaponReady(weaponSet.secondary, value));
     }
     private void UpdateNormalSlotStatic()
@@ -624,6 +682,7 @@ public class PlayerHUD : MonoBehaviour
 
     public void SetSkillGauge(float value, float max)
     {
+        fullGauge = max;
         float normalized = max <= 0f ? 0f : Mathf.Clamp01(value / max);
         float change = normalized - previousSkillGaugeNormalized;
 
@@ -716,7 +775,7 @@ public class PlayerHUD : MonoBehaviour
             .SetUpdate(true);
     }
 
-    // PlayerGearUI의 단계 색을 기어 슬롯 톱니와 스킬 램프에 쓴다. 램프 1·2·3의 비용이 기어 슬롯 1·2·3과 같다.
+    // PlayerGearUI의 단계 색을 기어 슬롯 톱니와 스킬 램프에 쓴다. 네 번째 램프는 게이지가 가득 찰 때 켜진다.
     public void SetGearStageColors(Color stage1, Color stage2, Color stage3)
     {
         gearStageColors[0] = stage1;
@@ -726,6 +785,7 @@ public class PlayerHUD : MonoBehaviour
         ApplyGearSlotColor(gearStage1Slot, stage1);
         ApplyGearSlotColor(gearStage2Slot, stage2);
         ApplyGearSlotColor(gearStage3Slot, stage3);
+        ApplyGearSlotColor(gearStage4Slot, gearStageColors[3]);
 
         for (int i = 0; i < skillBarIcons.Length; i++)
         {
@@ -896,7 +956,7 @@ public class PlayerHUD : MonoBehaviour
         slot.lockMark = image;
     }
 
-    private void SetSlotWeapon(WeaponHudSlot slot, WeaponBaseSO weapon)
+    private void SetSlotWeapon(WeaponHudSlot slot, WeaponBaseSO weapon, int stage = 0)
     {
         if (slot == null)
             return;
@@ -913,7 +973,7 @@ public class PlayerHUD : MonoBehaviour
         }
 
         slot.icon.enabled = true;
-        slot.icon.sprite = weapon.weaponSprite;
+        slot.icon.sprite = GearStageView.Icon(weapon, stage);
     }
 
     private bool IsWeaponReady(WeaponBaseSO weapon, float gauge)

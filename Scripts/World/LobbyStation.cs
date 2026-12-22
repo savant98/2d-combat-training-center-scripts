@@ -174,11 +174,6 @@ public sealed class LobbyStation : MonoBehaviour
         if (labels != null)
             foreach (var label in labels)
                 if (label != null) label.color = powered ? litLabelColor : dormantLabelColor;
-        // 자율 훈련장 조립 연출이 끝나면 기존 하우징 자리를 입장 발판이 차지한다.
-        if (lockedTargets != null)
-            foreach (var target in lockedTargets)
-                if (target is RoomTrigger trigger && trigger.SetSelfTrainingPower(powered))
-                    transform.Find("Model")?.gameObject.SetActive(!powered);
         if (barrier != null && barrier.activeSelf == powered) barrier.SetActive(!powered);
         if (!powered && isActiveAndEnabled) Register();
         else Unregister();

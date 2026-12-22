@@ -26,16 +26,6 @@ public class RoomTrigger : MonoBehaviour, IInteractable
     private static void ResetStatics() => Interacted = null;
 
     private RecoveryPadView recoveryPad;
-    private bool entrancePowered = true;
-
-    // 설비의 OnEnable과 입구의 Awake 호출 순서와 무관하게 전원 상태를 적용한다.
-    internal bool SetSelfTrainingPower(bool powered)
-    {
-        if (selfTrainingPanel == null) return false;
-        entrancePowered = powered;
-        if (recoveryPad != null) recoveryPad.gameObject.SetActive(powered);
-        return true;
-    }
     private bool playerInside;
     // Lobby 안내가 입구를 잠가 둔 동안에는 상호작용 표시를 띄우지 않는다(LobbyInteractionLock).
     private bool blocked;
@@ -52,14 +42,8 @@ public class RoomTrigger : MonoBehaviour, IInteractable
     }
     private void Awake()
     {
-        // 목적지와 상호작용 UI는 기존 트리거가 계속 담당한다.
-        if (selfTrainingPanel != null)
-        {
-            selfTrainingPanel.transform.Find("Model")?.gameObject.SetActive(false);
-            recoveryPad = RecoveryPadView.Create(transform, selfTrainingPanel.transform.localPosition, true);
-            recoveryPad.gameObject.SetActive(entrancePowered);
-        }
-        else if (transform.Find("StagePortal") is Transform stage)
+        // 자율훈련장 로비 입구는 기존 설비·패널을 유지하고, 복귀 포탈(StagePortal)만 회수 발판으로 교체한다.
+        if (selfTrainingPanel == null && transform.Find("StagePortal") is Transform stage)
         {
             stage.gameObject.SetActive(false);
             transform.Find("PanelParticle")?.gameObject.SetActive(false);

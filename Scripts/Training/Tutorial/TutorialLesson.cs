@@ -5,7 +5,7 @@ using UnityEngine;
 public enum TutorialAction
 {
     None, Move, Jump, DoubleJump, Dash, SwapWeapon, SecondaryWeapon, Shield, Break, Gear, Platforms, Trap, ShieldBreakGear, SkillStorage, Attack,
-    GearQuickCharge = 15
+    GearCharge = 15
 }
 
 // 11은 지운 옛 대상(VideoWall)의 값이라 다시 쓰지 않는다. 여러 HUD 칸을 함께 강조하는 대상은 16부터 명시 값으로 둔다.
@@ -14,7 +14,7 @@ public enum TutorialFocusTarget
     Panel, GridArea, Goal, Platform, Player, PrimaryWeapon, SecondaryWeapon,
     GearOne, GearTwo, GearThree, SkillGauge,
     Enemy = 12, EnemyShield, EnemyBreak, LessonIcon,
-    GearStages = 16, WeaponSet = 17, AutoAim = 18
+    GearStages = 16, WeaponSet = 17, AutoAim = 18, GearFour = 19
 }
 
 public enum TutorialStepIcon { None, Attack, Shield, Gear, Break, Gauge, GearReady, Storage, Swap, Secondary, AutoAim }

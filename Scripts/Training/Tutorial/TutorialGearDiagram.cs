@@ -2,8 +2,8 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// 기본 무장 소개 영상의 기어 단계 도식(GearSteps: 1단계 ── 2단계 ── 3단계)을 튜토리얼 카드 안에 실시간으로 표시한다.
-/// 현재 무장 세트의 각 단계 기술 이름·잠금 상태·충전/준비·빠른 장전 점등을 실시간으로 반영한다.
+/// 기본 무장 소개 영상의 기어 단계 도식(GearSteps: 1~4단계)을 튜토리얼 카드 안에 실시간으로 표시한다.
+/// 현재 무장 세트의 각 단계 기술 이름·잠금 상태·충전 진행률·발동 단계를 실시간으로 반영한다.
 /// </summary>
 [DisallowMultipleComponent]
 public sealed class TutorialGearDiagram : MonoBehaviour
@@ -13,6 +13,7 @@ public sealed class TutorialGearDiagram : MonoBehaviour
         new Color(0.392f, 0.992f, 0.992f, 1f), // 1단계 #64FDFD
         new Color(1.000f, 0.353f, 0.165f, 1f), // 2단계 #FF5A2A
         new Color(1.000f, 0.416f, 1.000f, 1f), // 3단계 #FF6AFF
+        new Color(1f, 0.835f, 0.482f, 1f), // 4단계 #FFD57B
     };
 
     private sealed class StageNode
@@ -29,7 +30,7 @@ public sealed class TutorialGearDiagram : MonoBehaviour
     private RectTransform root;
     private TMP_FontAsset font;
     private TutorialCardGraphic connector;
-    private readonly StageNode[] stages = new StageNode[3];
+    private readonly StageNode[] stages = new StageNode[PlayerWeaponAbility.MaxGearStage];
     private bool built;
     private float smoothProgress;
 
@@ -45,7 +46,7 @@ public sealed class TutorialGearDiagram : MonoBehaviour
         built = true;
         if (root == null) root = transform as RectTransform;
 
-        // 뒤쪽 단계 연결 막대(1단계 → 2단계 → 3단계)
+        // 뒤쪽 단계 연결 막대(기어 충전 진행률)
         var barGo = new GameObject("GearDiagramTrack", typeof(RectTransform), typeof(CanvasRenderer), typeof(TutorialCardGraphic));
         barGo.layer = gameObject.layer;
         var barRect = (RectTransform)barGo.transform;
@@ -58,16 +59,16 @@ public sealed class TutorialGearDiagram : MonoBehaviour
         connector = barGo.GetComponent<TutorialCardGraphic>();
         connector.ConfigurePillBar(new Color(1f, 1f, 1f, 0.14f), StageColors[0], StageColors[1], 0f);
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < stages.Length; i++)
         {
-            float anchorX = i == 0 ? 0.16f : i == 1 ? 0.50f : 0.84f;
+            float anchorX = (i + 0.5f) / stages.Length;
             var nodeGo = new GameObject("GearStageNode_" + (i + 1), typeof(RectTransform), typeof(CanvasRenderer), typeof(TutorialCardGraphic));
             nodeGo.layer = gameObject.layer;
             var nodeRect = (RectTransform)nodeGo.transform;
             nodeRect.SetParent(root, false);
             nodeRect.anchorMin = nodeRect.anchorMax = new Vector2(anchorX, 0.5f);
             nodeRect.pivot = new Vector2(0.5f, 0.5f);
-            nodeRect.sizeDelta = new Vector2(216f, 54f);
+            nodeRect.sizeDelta = new Vector2(174f, 54f);
             nodeRect.anchoredPosition = Vector2.zero;
             var card = nodeGo.GetComponent<TutorialCardGraphic>();
             card.ConfigureCard(14f, new Color(0.035f, 0.047f, 0.067f, 0.94f), new Color(1f, 1f, 1f, 0.16f), 1.5f,
@@ -133,38 +134,43 @@ public sealed class TutorialGearDiagram : MonoBehaviour
         if (ability == null) return;
 
         var set = ability.GetWeaponSet(ability.CurrentSetIndex);
-        int activeStage = ability.IsGearWaiting ? ability.GearStage : 0;
-        bool charging = ability.IsGearCharging;
-        bool quick = ability.IsGearQuickCharged;
-        int highlightStage = activeStage > 0 ? activeStage : (charging ? (quick ? 2 : 1) : 0);
-
-        float targetProg = activeStage switch
-        {
-            1 => 0.16f,
-            2 => 0.58f,
-            3 => 1.00f,
-            _ => charging ? (quick ? 0.45f : 0.08f) : 0f
-        };
+        int activeStage = ability.GearStage;
+        bool hasFourth = GearStageView.HasFourthStage(set, ability);
+        float progress = activeStage > 0 && activeStage < ability.MaxAllowedGearStage ? ability.GearChargeProgress : 0f;
+        float targetProg = activeStage == 0 ? 0f : Mathf.InverseLerp(0.08f, 0.92f, (activeStage - 0.5f + progress) / stages.Length);
         smoothProgress = Mathf.MoveTowards(smoothProgress, targetProg, Time.unscaledDeltaTime * 3.8f);
         if (connector != null) connector.SetPillBarProgress(smoothProgress);
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < stages.Length; i++)
         {
             var node = stages[i];
             int stageNum = i + 1;
-            var weapon = set != null ? set.GetGearWeapon(stageNum) : null;
+            var weapon = GearStageView.Weapon(set, stageNum);
             bool hasWeapon = weapon != null;
-            bool isTargetStage = (lessonAction == TutorialAction.GearQuickCharge && stageNum == 2)
-                || ((lessonAction == TutorialAction.ShieldBreakGear || lessonAction == TutorialAction.SkillStorage) && stageNum == 1);
+            bool fourth = stageNum == PlayerWeaponAbility.MaxGearStage;
+            bool locked = fourth ? hasFourth && !hasWeapon : set != null && set.IsSlotLocked(stageNum);
+            bool isTargetStage = lessonAction switch
+            {
+                TutorialAction.GearCharge or TutorialAction.SkillStorage => stageNum == 2 || stageNum == 3,
+                _ => stageNum == 1
+            };
             bool isLit = activeStage == stageNum;
-            bool isReached = activeStage >= stageNum || (charging && highlightStage == stageNum);
+            bool isReached = activeStage >= stageNum;
 
-            string title = hasWeapon ? weapon.DisplayName : "비어 있음";
+            string title = locked ? "잠김" : !hasWeapon ? "비어 있음" : weapon.DisplayName;
+            if (fourth && weapon is IFullChargeGearSkill) title += " · 강화";
             if (node.SkillName.text != title) node.SkillName.text = title;
 
-            string tag = isLit && quick && stageNum >= 2
-                ? stageNum + "단계 · 빠른 장전"
-                : stageNum + "단계" + (hasWeapon ? " · " + weapon.skillGauge.ToString("0") : "");
+            float cost = fourth ? ability.SkillGaugeCapacity : hasWeapon ? weapon.skillGauge : 0f;
+            string tag = stageNum + "단계";
+            if (hasWeapon)
+            {
+                if (isLit && lessonAction == TutorialAction.SkillStorage && isTargetStage) tag += " · 저장 가능";
+                else if (isLit && ability.GetSkillCooldownRemaining(weapon) > .05f) tag += " · 재사용 대기";
+                else if (isLit && ability.GetResolveRequirementStacks(weapon, out int required) >= 0) tag += $" · 필살 {required} 필요";
+                else if (isLit) tag += " · 떼면 발동";
+                else tag += " · " + cost.ToString("0");
+            }
             if (node.StageLabel.text != tag) node.StageLabel.text = tag;
 
             Color col = StageColors[i];
