@@ -144,11 +144,7 @@ public class RadialAngleShotAbility : AiAbility
             Quaternion.identity);
 
         if (projectile is AngleChargeShot angleChargeShot)
-        {
-            angleChargeShot.SetUseOwnerFacing(false);
-            angleChargeShot.SetAngleFromVertical(
-                RadialShotHelper.ToAngleChargeShotAngle(direction));
-        }
+            angleChargeShot.Aim(direction);
 
         projectile.Initialize(
             controller,

@@ -2,6 +2,7 @@ using UnityEngine;
 using System;
 using DG.Tweening;
 using System.Collections;
+using System.Collections.Generic;
 
 public class EnemyTeleporter : MonoBehaviour
 {
@@ -17,13 +18,26 @@ public class EnemyTeleporter : MonoBehaviour
     [SerializeField] private float fadeToTeleportColorDuration = 0.08f;
     [SerializeField] private float fadeToOriginalColorDuration = 0.08f;
 
+    [Header("Style")]
+    [Tooltip("비우면 기존 연출(빛나며 사라졌다가 목표에서 나타남). 넣으면 그 연출 모듈이 순간이동을 맡는다.")]
+    [SerializeField] private EnemyTeleportStyleSO style;
+    [Tooltip("연출 모듈이 쓰는 자리(고속 이동 Trail 등). 비우면 이 오브젝트 하나.")]
+    [SerializeField] private Transform[] styleAnchors;
+
     private static readonly int EmissionColorID = Shader.PropertyToID("_EmissionColor");
 
     private Material[][] cachedMaterials;
     private Color[][] originalEmissionColors;
 
     private Sequence teleportSequence;
-    internal bool IsTeleporting => teleportSequence != null;
+    // 연출 모듈(style)로 도는 순간이동. 끝나거나 취소되면 비운다.
+    private EnemyTeleportContext styleContext;
+    private Coroutine styleRoutine;
+    private List<Renderer> styleRenderers;
+    internal bool IsTeleporting => teleportSequence != null || styleContext != null;
+    public EnemyTeleportStyleSO Style => style;
+    /// <summary>연출 모듈로 도는 지금 순간이동(없으면 null). 검증·연출 확인용.</summary>
+    public EnemyTeleportContext StyleContext => styleContext;
     private Tween emissionRestoreTween;
 
     private void Awake()
@@ -34,7 +48,14 @@ public class EnemyTeleporter : MonoBehaviour
         if (targetRenderers == null || targetRenderers.Length == 0)
             targetRenderers = GetComponentsInChildren<Renderer>(true);
 
-        CacheMaterials();
+        // 연출 모듈은 MaterialPropertyBlock을 쓰므로 Material 사본을 만들지 않는다(기존 연출만 사본의 발광색을 바꾼다).
+        if (style == null)
+            CacheMaterials();
+    }
+
+    private void OnDisable()
+    {
+        StopStyle();
     }
 
     private void OnDestroy()
@@ -72,6 +93,7 @@ public class EnemyTeleporter : MonoBehaviour
 
     public void Cancel()
     {
+        StopStyle();
         teleportSequence?.Kill();
         teleportSequence = null;
 
@@ -93,6 +115,12 @@ public class EnemyTeleporter : MonoBehaviour
     float appearDelay,
     Action onDone = null)
     {
+        if (style != null)
+        {
+            PlayStyle(targetPos, feedbackPlayer, startFx, endFx, disappearDelay, appearDelay, onDone);
+            return;
+        }
+
         // 기존 텔레포트 시퀀스가 실행 중이면 중단
         teleportSequence?.Kill();
         teleportSequence = null;
@@ -212,6 +240,78 @@ public class EnemyTeleporter : MonoBehaviour
             onDone?.Invoke();
         });
     }
+    private void PlayStyle(Vector2 targetPos, FeedbackPlayer feedbackPlayer, FeedbackDataSO startFx, FeedbackDataSO endFx,
+        float disappearDelay, float appearDelay, Action onDone)
+    {
+        StopStyle();
+        teleportSequence?.Kill();
+        teleportSequence = null;
+        if (!isActiveAndEnabled)
+        {
+            onDone?.Invoke();
+            return;
+        }
+
+        var context = new EnemyTeleportContext(style, this, controller, targetPos, feedbackPlayer, startFx, endFx,
+            disappearDelay, appearDelay, StyleRenderers(), StyleAnchors(), onDone);
+        styleContext = context;
+        styleRoutine = StartCoroutine(RunStyle(context));
+    }
+
+    // 연출 모듈의 IEnumerator를 직접 돌린다(중첩 코루틴이 아니라서 StopStyle 한 번에 모두 멈춘다).
+    private IEnumerator RunStyle(EnemyTeleportContext context)
+    {
+        IEnumerator body = context.Style.Play(context);
+        while (styleContext == context && body.MoveNext())
+            yield return body.Current;
+        if (styleContext != context)
+            yield break;
+        styleContext = null;
+        styleRoutine = null;
+        context.Complete();
+    }
+
+    private void StopStyle()
+    {
+        EnemyTeleportContext context = styleContext;
+        if (context == null)
+            return;
+        styleContext = null;
+        if (styleRoutine != null)
+            StopCoroutine(styleRoutine);
+        styleRoutine = null;
+        context.Cancelled = true;
+        context.Style.Cancel(context);
+    }
+
+    // 연출 대상: targetRenderers + targetObjects 아래 Renderer(기존 연출이 숨기던 것 전부).
+    private IReadOnlyList<Renderer> StyleRenderers()
+    {
+        if (styleRenderers != null)
+            return styleRenderers;
+        var seen = new HashSet<Renderer>();
+        styleRenderers = new List<Renderer>();
+        for (int i = 0; i < targetRenderers.Length; i++)
+            if (targetRenderers[i] != null && seen.Add(targetRenderers[i]))
+                styleRenderers.Add(targetRenderers[i]);
+        for (int i = 0; i < targetObjects.Length; i++)
+        {
+            if (targetObjects[i] == null)
+                continue;
+            foreach (Renderer renderer in targetObjects[i].GetComponentsInChildren<Renderer>(true))
+                if (seen.Add(renderer))
+                    styleRenderers.Add(renderer);
+        }
+        return styleRenderers;
+    }
+
+    private IReadOnlyList<Transform> StyleAnchors()
+    {
+        if (styleAnchors != null && styleAnchors.Length > 0)
+            return styleAnchors;
+        return new[] { transform };
+    }
+
     private Tween TweenAllEmissionTo(Color targetColor, float duration)
     {
         Sequence seq = DOTween.Sequence();

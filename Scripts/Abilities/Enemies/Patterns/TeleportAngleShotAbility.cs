@@ -175,8 +175,10 @@ public class TeleportAngleShotAbility : AiAbility
         if (shotData.projectilePrefab == null || playerTr == null)
             return;
 
-        Vector2 baseAnchor = GetShotSpawnBaseAnchor();
-        Vector2 fireDir = CalculateShotDirection(shotData.shotAngleFromVertical);
+        // 사격 순간 Player 쪽을 기준으로 자리와 방향을 한 번 정한다.
+        int side = AngleShotAim.SideToward(controller.transform.position, playerTr.position, controller.Facing);
+        Vector2 baseAnchor = GetShotSpawnBaseAnchor(side);
+        Vector2 fireDir = AngleShotAim.FromVertical(shotData.shotAngleFromVertical, side);
         Vector2 sideDir = new Vector2(-fireDir.y, fireDir.x).normalized;
 
         int count = Mathf.Max(1, shotData.shotCount);
@@ -194,7 +196,7 @@ public class TeleportAngleShotAbility : AiAbility
             );
 
             if (projectile is AngleChargeShot angleChargeShot)
-                angleChargeShot.SetAngleFromVertical(shotData.shotAngleFromVertical);
+                angleChargeShot.Aim(fireDir);
 
             projectile.Initialize(
                 controller,
@@ -206,12 +208,12 @@ public class TeleportAngleShotAbility : AiAbility
         }
     }
 
-    private Vector2 GetShotSpawnBaseAnchor()
+    private Vector2 GetShotSpawnBaseAnchor(int side)
     {
         Vector2 playerGroundAnchor = GetPlayerGroundAnchor();
 
         float offsetX = Mathf.Abs(shotData.shotSpawnOffset.x);
-        float signedOffsetX = controller.Facing >= 0 ? offsetX : -offsetX;
+        float signedOffsetX = side >= 0 ? offsetX : -offsetX;
 
         float desiredX = playerGroundAnchor.x + signedOffsetX;
         float desiredY = playerGroundAnchor.y + shotData.shotSpawnOffset.y;
@@ -271,17 +273,6 @@ public class TeleportAngleShotAbility : AiAbility
     {
         float groundY = GetGroundY(playerTr.position.x);
         return new Vector2(playerTr.position.x, groundY);
-    }
-
-    private Vector2 CalculateShotDirection(float angleFromVertical)
-    {
-        Vector2 down = Vector2.down;
-
-        int horizontalSign = controller.Facing >= 0 ? 1 : -1;
-        float signedAngle = angleFromVertical * -horizontalSign;
-
-        Vector2 dir = Quaternion.Euler(0f, 0f, signedAngle) * down;
-        return dir.normalized;
     }
 
     private float GetGroundY(float x)

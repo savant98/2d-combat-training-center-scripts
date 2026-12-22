@@ -101,8 +101,21 @@ public class ForwardDashAbility : AiAbility
                 sparkRotation = Quaternion.Euler(0, 180f, 0);
             }
 
-            feedbackPlayer.PlayExact(sparkFeedback, executePoint.position + offset, sparkRotation);
+            Vector3 sparkPosition = executePoint.position + offset;
+            if (!forwardDashData.sparkSnapToGround || TrySnapSparkToGround(ref sparkPosition, offset.y))
+                feedbackPlayer.PlayExact(sparkFeedback, sparkPosition, sparkRotation);
         }
+    }
+
+    // 실행 지점 x에서 위아래 sparkGroundProbe 안의 바닥 표면을 모터 광선으로 찾아 불꽃 높이를 맞춘다(바닥 + lift).
+    // 광선이 지형 속에서 시작했거나 바닥이 없으면 false(불꽃 없음).
+    private bool TrySnapSparkToGround(ref Vector3 position, float lift)
+    {
+        float probe = Mathf.Max(.05f, forwardDashData.sparkGroundProbe);
+        var hit = controller.Motor.RaycastEnvironment(new Vector2(position.x, executePoint.position.y + probe), Vector2.down, probe * 2f);
+        if (hit.collider == null || hit.distance <= 0f) return false;
+        position.y = hit.point.y + lift;
+        return true;
     }
     protected override void OnRecoverStart()
     {

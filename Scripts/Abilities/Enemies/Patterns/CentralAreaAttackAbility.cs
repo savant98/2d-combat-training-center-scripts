@@ -72,6 +72,16 @@ public class CentralAreaAttackAbility : AiAbility
         }
     }
 
+    // 2026-12-22 적 검수 2차(SV-central): 공중 내려찍기는 반드시 땅까지 찍는다 — 준비는 시간이 아니라 착지로 끝난다.
+    // 시간으로만 끝나면 순간이동 연출이 길어진 만큼 낙하 도중 실행 단계로 넘어가 공중에 멈추고 착지 판정(RedCube)이 나오지 않았다.
+    // 착지가 windupTime보다 빠르면 예전처럼 windupTime까지 기다린다. 순간이동이 끊기는 등 끝내 착지하지 못하면 landTimeout초 더 기다린 뒤 끝낸다(안전장치).
+    protected override bool CanFinishWindup(float elapsed)
+    {
+        if (windupPhase == WindupPhase.Landed)
+            return elapsed >= data.windupTime;
+        return elapsed >= data.windupTime + areaData.landTimeout;
+    }
+
     protected override void OnExecuteStart()
     {
         controller.Velocity = Vector2.zero;
@@ -109,7 +119,6 @@ public class CentralAreaAttackAbility : AiAbility
         }
 
         teleportTarget = CalculateTeleportTarget();
-        targetLandY = GetGroundY(teleportTarget.x) + areaData.landOffsetY;
 
         windupPhase = WindupPhase.Teleporting;
 
@@ -146,6 +155,7 @@ public class CentralAreaAttackAbility : AiAbility
         {
             windupPhase = WindupPhase.Dropping;
             controller.Velocity = Vector2.zero;
+            targetLandY = SampleDropLandY();
         }
     }
 
@@ -157,7 +167,8 @@ public class CentralAreaAttackAbility : AiAbility
         controller.Velocity = new Vector2(0f, -areaData.dropSpeed);
         UpdatePreview();
 
-        if (deltaY > -areaData.landDeadZone)
+        // 목표 높이(바닥 + landOffsetY)에 닿거나, 그 전에 몸이 바닥에 닿으면(모터 아래 충돌) 착지한다.
+        if (deltaY > -areaData.landDeadZone || controller.IsGrounded)
         {
             if (!slamTriggered)
             {
@@ -279,6 +290,15 @@ public class CentralAreaAttackAbility : AiAbility
             areaData.teleportBlockMask);
 
         return hit.collider != null;
+    }
+
+    // 낙하 목표(2026-12-22 적 검수 2차): 낙하를 시작하는 자리 바로 아래에서 모터가 실제로 멈출 면(이동 광선 — 통과 발판 규칙 포함)
+    // + landOffsetY. 순간이동 전에 목표 x의 groundCheckStartHeight 위에서 잰 값은 위층·천장이 그보다 낮은 방에서 엉뚱한 면을 읽거나
+    // 순간이동이 막혀 다른 자리에 섰을 때 맞지 않아 공중에서 착지 판정이 났다. 바닥이 없으면 착지 높이 없이 모터가 바닥에 닿을 때까지 떨어진다.
+    private float SampleDropLandY()
+    {
+        var hit = controller.Motor.RaycastEnvironment(controller.transform.position, Vector2.down, areaData.groundCheckDistance);
+        return hit.collider != null ? hit.point.y + areaData.landOffsetY : float.NegativeInfinity;
     }
 
     private float GetGroundY(float x)

@@ -1,7 +1,17 @@
+using System.Collections.Generic;
 using UnityEngine;
 
-public class ZigzagAttackAbility : AiAbility
+public class ZigzagAttackAbility : AiAbility, IEnemyThrusterFlight
 {
+    // 날개 로켓 추진기 세기(SupervisorRig가 읽는다): 떠오름 0.8, 비행 1, 방향 전환 0.75, 내려찍기 준비 0.6, 급강하 1.3, 착지 뒤 0
+    public float ThrusterLevel => State switch
+    {
+        AbilityState.Windup => .8f,
+        AbilityState.Execute => isCycleTurning ? .75f : 1f,
+        AbilityState.Recover => recoverSlamTriggered ? 0f : recoverDropping ? 1.3f : .6f,
+        _ => 0f,
+    };
+
     public override bool IsBodyAttackActive => (State == AbilityState.Execute && !isCycleTurning && controller.Velocity.sqrMagnitude > .0001f)
         || (State == AbilityState.Recover && recoverDropping && controller.Velocity.y < -.01f);
 
@@ -19,6 +29,9 @@ public class ZigzagAttackAbility : AiAbility
     private float lastTimeShot = -999f;
     private int currentProjectileCount = 0;
     private ProjectileBase projectile;
+    // 사격 한 번(재배치 한 번)마다 정하는 기울기 기준 쪽과 이미 쓴 자리
+    private int volleySide = 1;
+    private readonly HashSet<int> volleySlots = new();
 
     // recover
     private MeleeHitbox hitbox;
@@ -182,13 +195,30 @@ public class ZigzagAttackAbility : AiAbility
     }
     protected override void OnRecover(float t)
     {
+        // 내려찍은 뒤에는 그 자리에 멈춘다.
+        if (recoverSlamTriggered)
+        {
+            controller.Velocity = Vector2.zero;
+            return;
+        }
+
         float currentY = controller.transform.position.y;
         float deltaY = recoverTargetY - currentY;
+
+        // 낙하 중(2026-12-22 적 검수 2차): 목표 높이(낙하를 시작한 자리 바로 아래 바닥 + recoverGroundOffset)에 닿거나 그 전에 몸이
+        // 바닥에 닿으면(모터 아래 충돌) 내려찍는다. 예전에는 회복 시작 자리의 바닥으로 목표를 정해, Player를 따라 바닥 높이가 다른 곳에서
+        // 떨어지면 바닥에 붙은 채 목표에 못 닿거나 목표 근처 정지 검사에 먼저 걸려 내려찍기가 나오지 않았다.
+        if (recoverDropping)
+        {
+            controller.Velocity = new Vector2(0f, -zigzagData.recoverDropSpeed);
+            if (deltaY > -zigzagData.windupDeadZone || controller.IsGrounded)
+                Slam();
+            return;
+        }
 
         // 이미 목표 높이에 거의 도달했으면 정지
         if (Mathf.Abs(deltaY) <= zigzagData.windupDeadZone)
         {
-            recoverDropping = false;
             controller.Velocity = Vector2.zero;
             return;
         }
@@ -218,31 +248,35 @@ public class ZigzagAttackAbility : AiAbility
             return;
         }
 
-        // 이후: 수직으로 내려찍기
+        // 이후: 수직으로 내려찍기. 목표는 지금 자리 바로 아래 바닥이다.
         recoverDropping = true;
+        recoverTargetY = SampleDropLandY();
         controller.Velocity = new Vector2(0f, -zigzagData.recoverDropSpeed);
+    }
 
-        // 바닥 근처면 마무리
-        if (deltaY > -zigzagData.windupDeadZone)
-        {
-            if (!recoverSlamTriggered)
-            {
-                recoverSlamTriggered = true;
-                recoverDropping = false;
-                feedbackPlayer.Play(zigzagData.slamFeedback, controller.transform);
-                ReturnPreview();
+    private void Slam()
+    {
+        recoverSlamTriggered = true;
+        recoverDropping = false;
+        controller.Velocity = Vector2.zero;
+        feedbackPlayer.Play(zigzagData.slamFeedback, controller.transform);
+        ReturnPreview();
 
-                MeleeHitbox meleeHitBox = WorldEntityPool.Instance.Spawn(
-                    hitbox,
-                    recoverPoint.position,
-                    Quaternion.identity);
+        MeleeHitbox meleeHitBox = WorldEntityPool.Instance.Spawn(
+            hitbox,
+            recoverPoint.position,
+            Quaternion.identity);
 
-                meleeHitBox.Initialize(controller, zigzagData.slamDamageInfo);
-                meleeHitBox.SetHitFeedback(null);
-            }
+        meleeHitBox.Initialize(controller, zigzagData.slamDamageInfo);
+        meleeHitBox.SetHitFeedback(null);
+    }
 
-            controller.Velocity = Vector2.zero;
-        }
+    // 낙하 목표: 지금 자리 바로 아래에서 모터가 실제로 멈출 면(이동 광선, 통과 발판 규칙 포함) + recoverGroundOffset.
+    // 바닥이 없으면 목표 없이 모터가 바닥에 닿을 때까지 떨어진다.
+    private float SampleDropLandY()
+    {
+        var hit = controller.Motor.RaycastEnvironment(controller.transform.position, Vector2.down, zigzagData.groundCheckDistance);
+        return hit.collider != null ? hit.point.y + zigzagData.recoverGroundOffset : float.NegativeInfinity;
     }
 
     protected override void OnStop()
@@ -252,6 +286,16 @@ public class ZigzagAttackAbility : AiAbility
     }
     private void ScatterProjectile()
     {
+        // 사격 첫 발에서 기울기 쪽을 한 번 정한다. 재배치 중 Facing은 날아온 방향이라 회차마다 뒤집히므로 쓰지 않는다.
+        if (currentProjectileCount == 0)
+        {
+            volleySlots.Clear();
+            int fallbackSide = controller.Facing >= 0 ? 1 : -1;
+            volleySide = playerTr != null
+                ? AngleShotAim.SideToward(controller.transform.position, playerTr.position, fallbackSide, zigzagData.faceDeadZone)
+                : fallbackSide;
+        }
+
         ProjectileSpawnUtility.SpawnValidationSettings validationSettings =
             new ProjectileSpawnUtility.SpawnValidationSettings
             {
@@ -265,7 +309,8 @@ public class ZigzagAttackAbility : AiAbility
             zigzagData.projectileSpawnOffset,
             currentProjectileCount,
             ProjectileSpawnUtility.SpawnPattern.AlternatingHorizontal,
-            validationSettings
+            validationSettings,
+            usedSlots: volleySlots
         );
 
         projectile = WorldEntityPool.Instance.Spawn(
@@ -276,7 +321,7 @@ public class ZigzagAttackAbility : AiAbility
 
         if (projectile is AngleChargeShot angleChargeShot)
         {
-            angleChargeShot.SetAngleFromVertical(zigzagData.projectileShotAngle);
+            angleChargeShot.Aim(AngleShotAim.FromVertical(zigzagData.projectileShotAngle, volleySide));
         }
 
         projectile.Initialize(

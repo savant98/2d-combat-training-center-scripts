@@ -142,6 +142,34 @@ public class EnemyController : CharacterController2D
         shieldSystem.OnBreak += HandleBreak;
         shieldSystem.OnBreakEnd += HandleBreakEnd;
     }
+    // 순간이동 연출의 고속 이동(EnemyTeleporter 연출 모듈이 시작한다). 물리 단계마다 곡선 위 다음 자리까지 가는 속도를 정하므로
+    // 패턴이 Update에서 Velocity를 지워도 끊기지 않고, 벽과 바닥은 RaycastMotor2D가 그대로 막는다.
+    private bool travelling;
+    private Vector2 travelFrom, travelTo;
+    private float travelDuration, travelElapsed;
+    private AnimationCurve travelCurve;
+    public bool IsTravelling => travelling;
+
+    /// <summary>지금 자리에서 target까지 duration초 동안 곡선(시간 0~1에 대한 진행 0~1, 비우면 일정 속도)을 따라 옮긴다. 도착한 다음 물리 단계에 멈추고 IsTravelling이 꺼진다.</summary>
+    public void BeginTravel(Vector2 target, float duration, AnimationCurve curve = null)
+    {
+        travelling = true;
+        travelFrom = transform.position;
+        travelTo = target;
+        travelDuration = Mathf.Max(duration, Time.fixedDeltaTime);
+        travelElapsed = 0f;
+        travelCurve = curve;
+        externalForce = Vector2.zero;
+    }
+
+    /// <summary>고속 이동을 바로 멈춘다(취소).</summary>
+    public void EndTravel()
+    {
+        if (!travelling) return;
+        travelling = false;
+        Velocity = Vector2.zero;
+    }
+
     protected override Vector2 CalculateVelocity()
     {
         if (mobileStrikeCarried)
@@ -205,6 +233,24 @@ public class EnemyController : CharacterController2D
                     return Velocity;
                 }
             }
+        }
+        if (travelling)
+        {
+            externalForce = Vector2.zero;
+            // 마지막 단계로 도착한 다음 단계: 멈추고 끝낸다(남은 속도로 더 가지 않게).
+            if (travelElapsed >= travelDuration)
+            {
+                travelling = false;
+                Velocity = Vector2.zero;
+                return Velocity;
+            }
+            float fixedDt = Mathf.Max(Time.fixedDeltaTime, 1e-4f);
+            travelElapsed = Mathf.Min(travelElapsed + fixedDt, travelDuration);
+            float progress = travelElapsed >= travelDuration ? 1f : travelElapsed / travelDuration;
+            if (travelCurve != null && progress < 1f) progress = travelCurve.Evaluate(progress);
+            Vector2 point = Vector2.LerpUnclamped(travelFrom, travelTo, progress);
+            Velocity = (point - (Vector2)transform.position) / fixedDt;
+            return Velocity;
         }
         Velocity.y += GravityOn || breakFalling || heavyFalling ? Gravity * Time.deltaTime : 0;
         // 착지 콜백이 Recover로 바꾸기 전에 이번 물리 이동의 공격 구간과 피해량을 보존한다.
@@ -790,6 +836,7 @@ public class EnemyController : CharacterController2D
 
         if (teleporter != null)
             teleporter.Cancel();
+        EndTravel();
 
         if (instant)
         {

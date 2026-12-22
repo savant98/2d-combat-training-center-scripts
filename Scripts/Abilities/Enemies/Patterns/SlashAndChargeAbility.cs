@@ -210,6 +210,9 @@ public class SlashAndChargeAbility : AiAbility
             };
 
         Vector2 anchor = GetShotAnchor();
+        // 기울기 기준은 예전처럼 이 적의 Facing 쪽(사격 한 번에 한 번 정함), 같은 사격 안에서 자리 겹침 방지
+        Vector2 fireDir = AngleShotAim.FromVertical(slashData.shotAngleFromVertical, controller.Facing);
+        var usedSlots = new System.Collections.Generic.HashSet<int>();
 
         int count = Mathf.Max(1, slashData.shotCount);
 
@@ -221,7 +224,8 @@ public class SlashAndChargeAbility : AiAbility
                 i,
                 ProjectileSpawnUtility.SpawnPattern.AlternatingHorizontal,
                 validationSettings,
-                slashData.shotSpawnMaxSearchDepth
+                slashData.shotSpawnMaxSearchDepth,
+                usedSlots
             );
 
             ProjectileBase projectile = WorldEntityPool.Instance.Spawn(
@@ -231,7 +235,7 @@ public class SlashAndChargeAbility : AiAbility
             );
 
             if (projectile is AngleChargeShot angleChargeShot)
-                angleChargeShot.SetAngleFromVertical(slashData.shotAngleFromVertical);
+                angleChargeShot.Aim(fireDir);
 
             projectile.Initialize(
                 controller,

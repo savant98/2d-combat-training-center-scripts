@@ -153,10 +153,9 @@ public class BackJumpAttackAbility : AiAbility
 
         Vector2 origin = executePoint.position;
 
-        float angleFromVertical = backJumpData.shotAngleFromVertical;
-
-        // 실제 발사 방향 계산
-        Vector2 fireDir = CalculateShotDirection(angleFromVertical);
+        // 사격 순간 Player 쪽을 기준으로 방향을 한 번 정한다(공중에서 Facing이 어긋나도 Player 반대로 날지 않게).
+        FacePlayer();
+        Vector2 fireDir = AngleShotAim.FromVertical(backJumpData.shotAngleFromVertical, ShotSide());
 
         // 발사 방향에 수직인 방향
         Vector2 sideDir = new Vector2(-fireDir.y, fireDir.x).normalized;
@@ -171,22 +170,20 @@ public class BackJumpAttackAbility : AiAbility
         for (int i = -half; i <= half; i++)
         {
             Vector2 spawnPos = origin + sideDir * (i * backJumpData.multiShotOffset);
-            SpawnAngleChargeShot(spawnPos, angleFromVertical);
+            SpawnAngleChargeShot(spawnPos, fireDir);
         }
 
         shotFired = true;
     }
-    private Vector2 CalculateShotDirection(float angleFromVertical)
+    private int ShotSide()
     {
-        Vector2 down = Vector2.down;
+        int facing = controller.Facing >= 0 ? 1 : -1;
+        if (playerTr == null)
+            return facing;
 
-        int horizontalSign = controller.Facing >= 0 ? 1 : -1;
-        float signedAngle = angleFromVertical * -horizontalSign;
-
-        Vector2 dir = Quaternion.Euler(0f, 0f, signedAngle) * down;
-        return dir.normalized;
+        return AngleShotAim.SideToward(controller.transform.position, playerTr.position, facing, backJumpData.faceDeadZone);
     }
-    private void SpawnAngleChargeShot(Vector2 spawnPos, float angleFromVertical)
+    private void SpawnAngleChargeShot(Vector2 spawnPos, Vector2 fireDir)
     {
         ProjectileBase projectile = WorldEntityPool.Instance.Spawn(
             backJumpData.projectilePrefab,
@@ -195,7 +192,7 @@ public class BackJumpAttackAbility : AiAbility
         );
 
         if (projectile is AngleChargeShot angleChargeShot)
-            angleChargeShot.SetAngleFromVertical(angleFromVertical);
+            angleChargeShot.Aim(fireDir);
 
         projectile.Initialize(
             controller,

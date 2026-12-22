@@ -22,6 +22,8 @@ public class CentralAreaAttackDataSO : EnemyAbilityDataSO
     public float groundCheckDistance = 40f;
     public float landOffsetY = 0f;
     public float landDeadZone = 0.1f;
+    [Tooltip("준비 시간(windupTime)이 지나도 착지하지 못했을 때 더 기다리는 시간(초). 준비는 착지해야 끝난다.")]
+    [Min(0f)] public float landTimeout = 1.5f;
 
     [Header("Hover / Drop")]
     public float hoverTime = 0.25f;

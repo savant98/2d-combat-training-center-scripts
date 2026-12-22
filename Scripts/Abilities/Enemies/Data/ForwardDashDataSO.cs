@@ -12,6 +12,11 @@ public class ForwardDashDataSO : EnemyAbilityDataSO
     [Header("Additional Feedback")]
     public FeedbackDataSO sparkFeedback;
     public float sparkInterval = 0.1f;
+    // 켜면 불꽃을 실행 지점 바로 아래 바닥 표면(위아래 sparkGroundProbe 안, 통과 발판 포함)에 붙인다.
+    // 떠서 도는 적의 칼날 끝이 바닥보다 조금 높거나 바닥 속에 들어가도 불꽃이 바닥에서 튄다. 그 안에 바닥이 없으면 불꽃을 내지 않는다.
+    // 이때 불꽃 Feedback의 offset.y는 바닥 위 높이로 쓴다.
+    public bool sparkSnapToGround;
+    [Min(0.05f)] public float sparkGroundProbe = 0.6f;
 
     [Header("Preview (Optional)")]
     public LaserPreviewLine prevLinePrefab;

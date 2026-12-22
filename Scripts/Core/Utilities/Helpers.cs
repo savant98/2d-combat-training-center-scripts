@@ -122,26 +122,46 @@ public static class ProjectileSpawnUtility
         public LayerMask overlapMask;
     }
 
+    /// <summary>
+    /// shotIndex번째 탄이 설 자리를 찾는다. usedSlots를 넘기면 같은 사격에서 이미 쓴 자리는 건너뛰고 고른 자리를 기록한다
+    /// (막힌 자리를 피하다가 앞 탄과 같은 자리에 겹쳐 나던 문제 방지). 모든 후보가 막히면 아직 안 쓴 첫 후보 자리를 쓴다.
+    /// </summary>
     public static Vector2 GetValidSpawnPosition(
         Vector2 anchorPosition,
         Vector2 baseOffset,
         int shotIndex,
         SpawnPattern pattern,
         SpawnValidationSettings validationSettings,
-        int maxSearchDepth = 20)
+        int maxSearchDepth = 20,
+        HashSet<int> usedSlots = null)
     {
         List<int> candidateSlots = BuildCandidateSlotOrder(shotIndex, pattern, maxSearchDepth);
+        bool hasFallback = false;
+        int fallbackSlot = 0;
 
         for (int i = 0; i < candidateSlots.Count; i++)
         {
             int slot = candidateSlots[i];
+            if (usedSlots != null && usedSlots.Contains(slot))
+                continue;
+
+            if (!hasFallback)
+            {
+                hasFallback = true;
+                fallbackSlot = slot;
+            }
+
             Vector2 candidatePos = GetPositionFromSlot(anchorPosition, baseOffset, slot);
 
             if (IsValidSpawnPosition(candidatePos, validationSettings))
+            {
+                usedSlots?.Add(slot);
                 return candidatePos;
+            }
         }
 
-        return anchorPosition + baseOffset;
+        usedSlots?.Add(fallbackSlot);
+        return GetPositionFromSlot(anchorPosition, baseOffset, fallbackSlot);
     }
 
     public static Vector2 GetPositionFromSlot(Vector2 anchorPosition, Vector2 baseOffset, int slotIndex)
@@ -258,15 +278,6 @@ public static class RadialShotHelper
 
         float rad = angle * Mathf.Deg2Rad;
         return new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)).normalized;
-    }
-
-    public static float ToAngleChargeShotAngle(Vector2 worldDirection)
-    {
-        if (worldDirection.sqrMagnitude <= 0.0001f)
-            return 0f;
-
-        worldDirection.Normalize();
-        return -Vector2.SignedAngle(Vector2.down, worldDirection);
     }
 }
 #endregion
