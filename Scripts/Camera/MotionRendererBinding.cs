@@ -18,6 +18,7 @@ internal sealed class MotionRendererBinding : IDisposable
     private readonly TrailRenderer worldTrail;
     private Vector3 savedTrailTip;
     private int trailCount;
+    private bool shifted, turned;   // 위치만 옮겼는가, 자세 전체를 바꿨는가
     private readonly HashSet<Vector3Int> dirtyTiles = new();
 
     private MotionRendererBinding(Transform visual, Transform root) { node = visual; owner = root; }
@@ -45,12 +46,15 @@ internal sealed class MotionRendererBinding : IDisposable
         }
         proxy.forceRenderingOff = true;
     }
-    internal static void Collect(FixedMotionBody body, List<MotionRendererBinding> result)
+    // 그림을 모으고, 그 그림들이 놓인 층(비트)을 돌려준다.
+    internal static int Collect(FixedMotionBody body, List<MotionRendererBinding> result)
     {
         var root = body.transform;
         var physics = new HashSet<Transform> { root };
+        int layers = 0;
         foreach (var component in root.GetComponentsInChildren<Component>(true))
         {
+            if (component is Renderer || component is Canvas) layers |= 1 << component.gameObject.layer;
             if (!(component is Collider2D) && !(component is Rigidbody2D) && !(component is FixedMotionBody && component.transform != root)) continue;
             for (var node = component.transform; node != null && node.IsChildOf(root); node = node.parent) physics.Add(node);
         }
@@ -78,6 +82,7 @@ internal sealed class MotionRendererBinding : IDisposable
         }
         foreach (var node in branches)
             if (!branches.Any(other => node != other && node.IsChildOf(other))) result.Add(new MotionRendererBinding(node, root));
+        return layers;
     }
     private void CopyTile(Vector3Int cell)
     {
@@ -90,27 +95,44 @@ internal sealed class MotionRendererBinding : IDisposable
     {
         if (map == originalTiles) foreach (var tile in changes) dirtyTiles.Add(tile.position);
     }
+    // 이번 렌더에 옮길 것이 있는지 보고, 복제 그림이면 원본과 바꿔 세운다. 꺼진 가지는 그려지지 않으므로 옮기지 않는다.
+    private bool Begin()
+    {
+        if (node == null || owner == null || !node.IsChildOf(owner)) return false;
+        if (source == null) return worldTrail != null || node.gameObject.activeInHierarchy;
+        if (!source.enabled || !source.gameObject.activeInHierarchy || source.forceRenderingOff) return false;
+        savedHidden = source.forceRenderingOff;
+        SyncRenderer();
+        source.forceRenderingOff = true;
+        proxy.forceRenderingOff = false;
+        return true;
+    }
+    // 지난 경로는 유지하고 최신 끝점만 물체의 표시 위치에 맞춘다. 원래 점과 수명은 렌더 뒤 복구한다.
+    private void MoveTrailTip(Vector3 tip)
+    {
+        trailCount = worldTrail.positionCount;
+        if (trailCount == 0) return;
+        savedTrailTip = worldTrail.GetPosition(trailCount - 1);
+        worldTrail.SetPosition(trailCount - 1, tip);
+        applied = true;
+    }
+    // 위치만 다른 개체. 멈춰 있으면 보통 가지는 그대로 두고, 복제 그림과 궤적의 끝점만 맞춘다.
+    internal void Shift(Vector3 offset)
+    {
+        bool still = offset.x == 0f && offset.y == 0f && offset.z == 0f;
+        if (still && source == null && worldTrail == null) return;
+        if (!Begin()) return;
+        if (worldTrail != null) { MoveTrailTip(node.position + offset); return; }
+        applied = true;
+        if (still) return;
+        savedPosition = node.localPosition;
+        node.position += offset;
+        shifted = true;
+    }
     internal void Apply(Matrix4x4 delta, Quaternion rotation)
     {
-        if (node == null || owner == null || !node.IsChildOf(owner)) return;
-        if (worldTrail != null)
-        {
-            trailCount = worldTrail.positionCount;
-            if (trailCount == 0) return;
-            savedTrailTip = worldTrail.GetPosition(trailCount - 1);
-            // 지난 경로는 유지하고 최신 끝점만 물체의 표시 위치에 맞춘다. 원래 점과 수명은 렌더 뒤 복구한다.
-            worldTrail.SetPosition(trailCount - 1, delta.MultiplyPoint3x4(node.position));
-            applied = true;
-            return;
-        }
-        if (source != null)
-        {
-            if (!source.enabled || !source.gameObject.activeInHierarchy || source.forceRenderingOff) return;
-            savedHidden = source.forceRenderingOff;
-            SyncRenderer();
-            source.forceRenderingOff = true;
-            proxy.forceRenderingOff = false;
-        }
+        if (!Begin()) return;
+        if (worldTrail != null) { MoveTrailTip(delta.MultiplyPoint3x4(node.position)); return; }
         savedPosition = node.localPosition; savedRotation = node.localRotation; savedScale = node.localScale;
         Vector3 position = node.position;
         var horizontal = delta.MultiplyVector(node.right).magnitude;
@@ -119,7 +141,7 @@ internal sealed class MotionRendererBinding : IDisposable
         // 방향 반전과 Animator의 자식 자세는 유지하고 root의 물리 차이만 적용한다.
         node.SetPositionAndRotation(delta.MultiplyPoint3x4(position), rotation * node.rotation);
         node.localScale = Vector3.Scale(savedScale, new Vector3(horizontal, vertical, depth));
-        applied = true;
+        applied = turned = true;
     }
     private void SyncRenderer()
     {
@@ -158,7 +180,12 @@ internal sealed class MotionRendererBinding : IDisposable
             if (worldTrail.positionCount >= trailCount) worldTrail.SetPosition(trailCount - 1, savedTrailTip);
             return;
         }
-        if (node != null) { node.SetLocalPositionAndRotation(savedPosition, savedRotation); node.localScale = savedScale; }
+        if (node != null)
+        {
+            if (turned) { node.SetLocalPositionAndRotation(savedPosition, savedRotation); node.localScale = savedScale; }
+            else if (shifted) node.localPosition = savedPosition;
+        }
+        turned = shifted = false;
         if (source != null) source.forceRenderingOff = savedHidden;
         if (proxy != null) proxy.forceRenderingOff = true;
     }

@@ -10,6 +10,7 @@ public class EnemyPool : MonoBehaviour
     private readonly Dictionary<EnemyController, Queue<EnemyController>> pool = new();
     private readonly HashSet<EnemyController> activeEnemies = new();
     private readonly Dictionary<EnemyController, Coroutine> spawnRoutines = new();
+    private DataManager records;   // 조우 기록을 남길 세이브. 세이브가 없는 시험 Scene에서는 비어 있다.
 
     // 등장의 앞뒤 대기와 모델 공개가 끝났는지 UI가 읽기 전용으로 확인합니다.
     public bool IsSpawning(EnemyController enemy) => enemy != null && spawnRoutines.ContainsKey(enemy);
@@ -100,7 +101,11 @@ public class EnemyPool : MonoBehaviour
             while (sequence.MoveNext())
                 yield return sequence.Current;
             if (enemy != null && enemy.gameObject.activeInHierarchy && enemy.Poolkey != null && enemy.Poolkey.CodexId.Length > 0)
-                UnityEngine.Object.FindFirstObjectByType<DataManager>()?.RecordEnemyEncounter(enemy.Poolkey.CodexId);
+            {
+                // 한꺼번에 등장하는 적마다 Scene 전체를 찾지 않도록 한 번 찾은 것을 계속 쓴다.
+                if (records == null) records = FindFirstObjectByType<DataManager>();
+                if (records != null) records.RecordEnemyEncounter(enemy.Poolkey.CodexId);
+            }
         }
         finally
         {

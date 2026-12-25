@@ -1,15 +1,32 @@
 using System;
-using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 // 한 층을 그리는 순서대로 단일 동적 메시로 묶는다. 좌표와 UV 모두 입력은 왼쪽 위 기준이다.
 internal sealed class SceneryLayer : IDisposable
 {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Corner
+    {
+        public Vector3 position;
+        public Color32 color;
+        public Vector3 uv;
+    }
+
+    static readonly VertexAttributeDescriptor[] Attributes =
+    {
+        new(VertexAttribute.Position,VertexAttributeFormat.Float32,3),
+        new(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4),
+        new(VertexAttribute.TexCoord0,VertexAttributeFormat.Float32,3)
+    };
+    const MeshUpdateFlags Silent = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices
+        | MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontResetBoneBounds;
+
     readonly Mesh mesh = new Mesh { name = "SceneryLayer", hideFlags = HideFlags.DontSave };
-    readonly List<Vector3> vertices = new(2400), coordinates = new(2400);
-    readonly List<Color32> colors = new(2400);
-    readonly List<int> indices = new(3600);
+    // 꼭짓점 네 개가 사각형 하나다. 사각형을 잇는 순서는 늘 같으므로 자리가 늘어날 때만 다시 만든다.
+    Corner[] corners = new Corner[2400];
+    int count, reserved;
     Vector2 plateUnit, partUnit;
     float dx, dy;
     bool repeating;
@@ -34,7 +51,7 @@ internal sealed class SceneryLayer : IDisposable
         dy = -2 / h;
         Local = Matrix4x4.identity;
         Opacity = 1;
-        vertices.Clear(); coordinates.Clear(); colors.Clear(); indices.Clear();
+        count = 0;
         var plate = material.GetTexture("_Plate");
         var parts = material.GetTexture("_Parts");
         plateUnit = new Vector2(1f/plate.width,1f/plate.height);
@@ -58,12 +75,7 @@ internal sealed class SceneryLayer : IDisposable
 
     public void Submit(CommandBuffer commands, Material material, string tex, string filter, float radius)
     {
-        mesh.Clear(false);
-        mesh.SetVertices(vertices);
-        mesh.SetUVs(0,coordinates);
-        mesh.SetColors(colors);
-        mesh.SetTriangles(indices,0,false);
-        mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 3);
+        Upload();
         commands.SetRenderTarget(Target);
         commands.ClearRenderTarget(false,true,repeating ? Color.clear : new Color(.039f,.055f,.086f,1));
         commands.DrawMesh(mesh,Matrix4x4.identity,material,0,1);
@@ -79,6 +91,28 @@ internal sealed class SceneryLayer : IDisposable
         float a = Mathf.Exp(-.5f/(sigma*sigma)), b = a*a*a*a;
         float weight = 1/(1+2*(a+b)), step = (a+2*b)/(a+b);
         material.SetVector(filter,new Vector4(step/Target.width,step/Target.height,weight,weight*(a+b)));
+    }
+
+    void Upload()
+    {
+        if (reserved < corners.Length)
+        {
+            reserved = corners.Length;
+            int size = reserved/4*6;
+            mesh.SetVertexBufferParams(reserved,Attributes);
+            mesh.SetIndexBufferParams(size,IndexFormat.UInt32);
+            var order = new uint[size];
+            for (uint quad=0,i=0; i<size; quad+=4)
+            {
+                order[i++]=quad; order[i++]=quad+1; order[i++]=quad+2;
+                order[i++]=quad; order[i++]=quad+2; order[i++]=quad+3;
+            }
+            mesh.SetIndexBufferData(order,0,0,size,Silent);
+            mesh.subMeshCount = 1;
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 3);
+        }
+        if (count > 0) mesh.SetVertexBufferData(corners,0,0,count,0,Silent);
+        mesh.SetSubMesh(0,new SubMeshDescriptor(0,count/4*6) { vertexCount = count },Silent);
     }
 
     public void Plate(CombatScenery.Mark cmd)
@@ -130,22 +164,21 @@ internal sealed class SceneryLayer : IDisposable
     {
         color.a *= Opacity;
         if (color.a <= 0) return;
-        int i=vertices.Count;
+        if (count+4 > corners.Length) Array.Resize(ref corners,corners.Length*2);
         Color32 c=color;
         Point(x,y,uv.x,uv.y,source,c);
         Point(x+w,y,uv.xMax,uv.y,source,c);
         Point(x+w,y+h,uv.xMax,uv.yMax,source,c);
         Point(x,y+h,uv.x,uv.yMax,source,c);
-        indices.Add(i); indices.Add(i+1); indices.Add(i+2);
-        indices.Add(i); indices.Add(i+2); indices.Add(i+3);
     }
 
     void Point(float x,float y,float u,float v,int source,Color32 c)
     {
         var p=Local.MultiplyPoint3x4(new Vector3(x,y,0));
-        vertices.Add(new Vector3(p.x*dx-1,p.y*dy+1,0));
-        coordinates.Add(new Vector3(u,1-v,source));
-        colors.Add(c);
+        ref var corner=ref corners[count++];
+        corner.position=new Vector3(p.x*dx-1,p.y*dy+1,0);
+        corner.color=c;
+        corner.uv=new Vector3(u,1-v,source);
     }
 
     public void ReleaseTarget()

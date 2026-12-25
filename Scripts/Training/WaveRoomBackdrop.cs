@@ -380,6 +380,11 @@ public sealed class WaveRoomBackdrop : MonoBehaviour
         WakeAll();
         if (art != null) art.gameObject.SetActive(visible && !suppressed);
         foreach (var layer in layers) layer.root.gameObject.SetActive(visible);
+        // 벽면 방에 가려 둔 동안(SetSuppressed)에는 다시 멈춘다. 깨운 채로 두면 그리지도 않는 모듈의 Animator와 제작 흐름이 던전 내내 돈다.
+        if (!suppressed) return;
+        foreach (var layer in layers)
+            foreach (var module in layer.modules.Values)
+                if (module.shown) SetAwake(module, false);
     }
     /// <summary>
     /// 던전 정적 벽면 방(WaveRoomBackground.ApplyRoom)이 시차 배경을 감추고(true) 되돌린다(false).

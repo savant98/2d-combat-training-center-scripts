@@ -11,6 +11,7 @@ public sealed class FixedMotionBody : MonoBehaviour
     private double sampleStep = .01;
     private readonly List<MotionRendererBinding> graphics = new();
     private bool initialized;
+    private int graphicLayers;
     private bool hasPresented;
     public Vector3 PresentationPosition { get; private set; }
     public Quaternion PresentationRotation { get; private set; }
@@ -92,12 +93,30 @@ public sealed class FixedMotionBody : MonoBehaviour
         PresentationScale = Vector3.Lerp(previousScale, currentScale, alpha);
         hasPresented = true;
     }
+    private void CollectGraphics()
+    {
+        if (initialized) return;
+        initialized = true;
+        graphicLayers = MotionRendererBinding.Collect(this, graphics);
+    }
+    /// <summary>이 층들에 놓인 그림을 하나라도 갖고 있는지.</summary>
+    internal bool HasGraphicsIn(int layers)
+    {
+        CollectGraphics();
+        return (graphicLayers & layers) != 0;
+    }
     internal void DrawGraphics()
     {
-        if (!initialized)
+        CollectGraphics();
+        // 회전과 크기가 그대로면(대부분의 적과 소품) 두 자세의 차이는 위치뿐이라 행렬 없이 옮긴다.
+        if (previousRotation.Equals(currentRotation) && previousScale.Equals(currentScale)
+            && transform.rotation.Equals(currentRotation) && transform.localScale.Equals(currentScale))
         {
-            initialized = true;
-            MotionRendererBinding.Collect(this, graphics);
+            var size = transform.lossyScale;
+            if (Mathf.Abs(size.x * size.y * size.z) < .0000001f) return;
+            var offset = PresentationPosition - transform.position;
+            foreach (var binding in graphics) binding.Shift(offset);
+            return;
         }
         var raw = Matrix4x4.TRS(transform.position, transform.rotation, transform.lossyScale);
         if (Mathf.Abs(raw.determinant) < .0000001f) return;

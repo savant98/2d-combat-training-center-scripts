@@ -16,6 +16,7 @@ public sealed class FixedMotionPresentation : MonoBehaviour
     private readonly List<(CinemachineCamera camera, CameraTarget target)> cameras = new();
     private bool drawing;
     private readonly List<Camera> drawingCameras = new();
+    private int screenUi;
     private sealed class PostFixedMotionSample { }
     [Serializable]
     private struct BrainSettings
@@ -47,6 +48,7 @@ public sealed class FixedMotionPresentation : MonoBehaviour
     private void OnEnable()
     {
         instance = this;
+        screenUi = LayerMask.GetMask("UI");
         RenderPipelineManager.beginCameraRendering += BeginCamera;
         RenderPipelineManager.endCameraRendering += EndCamera;
         SetSamplingLoop(true);
@@ -136,12 +138,19 @@ public sealed class FixedMotionPresentation : MonoBehaviour
     }
     private void BeginCamera(ScriptableRenderContext context, Camera camera)
     {
-        if (camera == null || camera.cameraType != CameraType.Game) return;
+        if (camera == null || camera.cameraType != CameraType.Game || DrawsOnlyScreenUi(camera)) return;
         drawingCameras.Add(camera);
         if (drawing) return;
         drawing = true;
         try { foreach (var body in bodies) if (body != null) body.DrawGraphics(); }
         catch { Restore(); throw; }
+    }
+    // 화면 UI 층만 그리는 카메라에는 보간할 그림이 없으므로, 모든 개체를 한 번 더 옮겼다 되돌리지 않는다.
+    private bool DrawsOnlyScreenUi(Camera camera)
+    {
+        if (camera.cullingMask != screenUi) return false;
+        foreach (var body in bodies) if (body != null && body.HasGraphicsIn(screenUi)) return false;
+        return true;
     }
     private void EndCamera(ScriptableRenderContext context, Camera camera)
     {

@@ -63,6 +63,7 @@ public class FloatingText : MonoBehaviour
         txt.fontSize = size;
         txt.text = message;
         txt.alpha = 1f;
+        group.alpha = 1f;
         txt.rectTransform.anchoredPosition = textOrigin;
         transform.localScale = Vector3.one;
 
@@ -76,7 +77,8 @@ public class FloatingText : MonoBehaviour
         seq = DOTween.Sequence();
         seq.Append(transform.DOPunchScale(punch * Vector3.one, punchDuration).SetEase(Ease.OutQuad));
         seq.Append(transform.DOMoveY(transform.position.y + moveUpDistance, lifeTime).SetEase(Ease.OutQuad));
-        seq.Join(txt.DOFade(0f, lifeTime));
+        // 글자색 대신 묶음의 투명도를 낮춘다. 글자색을 바꾸면 사라지는 동안 매 프레임 글자를 새로 만든다.
+        seq.Join(group.DOFade(0f, lifeTime));
         seq.OnComplete(returnToPool);
     }
 
