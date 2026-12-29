@@ -39,7 +39,9 @@ public sealed class DungeonServerCctv
     private Camera camera;
     private RenderTexture texture;
     private GameObject kitPrefab;
-    private RoomWallBackdrop kit;
+    private GameObject kit;
+    private RoomWallBackdrop wall;
+    private OpticalScenery monitor;
     private Rect kitFitted;
 
     public Texture Texture => texture;
@@ -94,7 +96,7 @@ public sealed class DungeonServerCctv
         var center = origin + (Vector3)view.center;
         camera.transform.position = new Vector3(center.x, center.y, -20f);
         camera.orthographicSize = view.height * .5f;
-        bool proxy = !playerInHall && PrepareKit(wallKit, terrainRoot, Cover(view));
+        bool proxy = !playerInHall && PrepareKit(wallKit, terrainRoot, space, Cover(view));
         try
         {
             var request = new RenderPipeline.StandardRequest { destination = texture };
@@ -111,7 +113,7 @@ public sealed class DungeonServerCctv
         finally
         {
             // 실시간 시야가 키트 사본을 켜 두고 있으면(원격 조종 중) 끄지 않고 실시간 화면에 다시 맞춘다.
-            if (proxy && kit != null && !liveKit) kit.gameObject.SetActive(false);
+            if (proxy && kit != null && !liveKit) kit.SetActive(false);
             else if (liveKit) RefitLiveKit();
         }
     }
@@ -129,27 +131,39 @@ public sealed class DungeonServerCctv
         => Rect.MinMaxRect(Mathf.Floor(view.xMin) - 1f, Mathf.Floor(view.yMin) - 1f, Mathf.Ceil(view.xMax) + 1f, Mathf.Ceil(view.yMax) + 1f);
 
     // CCTV 전용 홀 벽면 키트 사본(꺼 둔 채 보관 — 렌더 순간에만 켠다). area = 덮을 범위(화면 전체 + 1칸, 방 로컬).
-    private bool PrepareKit(GameObject prefab, Transform root, Rect area)
+    private bool PrepareKit(GameObject prefab, Transform root, Rect space, Rect area)
     {
         if (prefab == null || root == null) return false;
         if (kit == null || kitPrefab != prefab)
         {
-            if (kit != null) Object.Destroy(kit.gameObject);
-            var staging = new GameObject("CctvKitStaging");
-            staging.SetActive(false);
-            var copy = Object.Instantiate(prefab, staging.transform, false);
-            copy.name = "CctvHallWall";
-            copy.SetActive(false);
-            copy.transform.SetParent(root, false);
-            Object.Destroy(staging);
-            kit = copy.GetComponent<RoomWallBackdrop>();
+            if (kit != null) { kit.SetActive(false); Object.Destroy(kit); }
+            wall = null;
+            monitor = null;
             kitPrefab = prefab;
             kitFitted = default;
-            if (kit == null) { Object.Destroy(copy); return false; }
+            if (OpticalScenery.Monitor(prefab) != null)
+            {
+                // 서버 홀 위치에 고정한다. 전체 감시와 장비 조종의 시야가 바뀌어도 장비 위치가 같다.
+                monitor = OpticalScenery.Create(root);
+                kit = monitor.gameObject;
+            }
+            else
+            {
+                var staging = new GameObject("CctvKitStaging");
+                staging.SetActive(false);
+                kit = Object.Instantiate(prefab, staging.transform, false);
+                kit.SetActive(false);
+                kit.transform.SetParent(root, false);
+                Object.Destroy(staging);
+                wall = kit.GetComponent<RoomWallBackdrop>();
+                if (wall == null) { Object.Destroy(kit); kit = null; return false; }
+                kit.transform.localPosition = Vector3.zero;
+            }
+            kit.name = "CctvHallWall";
         }
-        kit.transform.localPosition = Vector3.zero;
-        if (kitFitted != area) { kit.Fit(area); kitFitted = area; }
-        kit.gameObject.SetActive(true);
+        if (monitor != null) return monitor.Show(OpticalScenery.Monitor(prefab), space, area);
+        if (kitFitted != area) { wall.Fit(area); kitFitted = area; }
+        kit.SetActive(true);
         return true;
     }
 
@@ -205,7 +219,7 @@ public sealed class DungeonServerCctv
         liveOrtho = ortho > .5f ? ortho : DefaultLiveOrtho;
         if (LiveSizeChanged()) RecreateLiveTexture();
         FitLive();
-        liveKit = !playerInHall && PrepareKit(wallKit, terrainRoot, Cover(liveView));
+        liveKit = !playerInHall && PrepareKit(wallKit, terrainRoot, space, Cover(liveView));
         live.enabled = true;
         return true;
     }
@@ -225,15 +239,16 @@ public sealed class DungeonServerCctv
     {
         if (!liveKit || kit == null) return;
         var area = Cover(liveView);
-        if (kitFitted != area) { kit.Fit(area); kitFitted = area; }
-        kit.gameObject.SetActive(true);
+        if (monitor != null) { monitor.FitMonitor(area); return; }
+        if (kitFitted != area) { wall.Fit(area); kitFitted = area; }
+        kit.SetActive(true);
     }
 
     /// <summary>실시간 시야를 끈다(키트 사본도 끔 — 카메라·텍스처는 다음 원격 조종을 위해 남긴다).</summary>
     public void EndLive()
     {
         if (live != null) live.enabled = false;
-        if (liveKit && kit != null) kit.gameObject.SetActive(false);
+        if (liveKit && kit != null) kit.SetActive(false);
         liveKit = false;
     }
 
@@ -348,7 +363,7 @@ public sealed class DungeonServerCctv
         liveKit = false;
         if (camera != null) { camera.targetTexture = null; Object.Destroy(camera.gameObject); camera = null; }
         if (texture != null) { texture.Release(); Object.Destroy(texture); texture = null; }
-        if (kit != null) { Object.Destroy(kit.gameObject); kit = null; }
+        if (kit != null) { Object.Destroy(kit); kit = null; }
         kitPrefab = null;
         LocalRect = default;
     }

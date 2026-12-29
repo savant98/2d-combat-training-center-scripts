@@ -34,9 +34,11 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     /// <summary>지금 방 덮어쓰기로 켠 벽면 키트(없으면 null).</summary>
     public RoomWallBackdrop RoomWall => roomWall;
     private CombatScenery scenery;
+    private OpticalScenery optical;
     private DungeonRun dungeon;
-    public bool HasRoomOverride => roomWall != null || (scenery != null && scenery.gameObject.activeSelf);
-    /// <summary>지금 켠 정적 벽면 키트의 Prefab(없으면 null). 화면 가독성 안개가 키트별 안개(backdropHazes)를 고르는 열쇠다(연구소 흰 벽면, 2026-11-30).</summary>
+    public bool HasRoomOverride => roomWall != null || (scenery != null && scenery.gameObject.activeSelf)
+        || (optical != null && optical.gameObject.activeSelf);
+    /// <summary>현재 배경에 적용할 안개의 기준 Prefab. 연구소 시차형은 연구동, 단일 면은 방별 벽면의 안개를 쓴다.</summary>
     public GameObject RoomWallPrefab { get; private set; }
     public GameObject SelectedPrefab => selectedPrefab;
     public bool FitsRoom => fitToRoom;
@@ -99,8 +101,8 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
         var floor = dungeon?.FloorFor(index);
         if (floor?.layout == null) return false;
         var start = floor.Room(floor.layout.startRoom);
-        var layout = CombatScenery.Find(start?.node?.template);
-        return layout != null && ShowScenery(layout, start.interior, start.ResolveWallKit(DungeonRulesSO.Default));
+        if (start == null) return false;
+        return ShowDedicated(start.node?.template, start.interior, start.ResolveWallKit(DungeonRulesSO.Default));
     }
 
     public void ApplyWave(int index)
@@ -150,17 +152,31 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
         }
     }
 
-    private bool ShowScenery(CombatScenery.Layout layout, Rect bounds, GameObject prefab)
+    private bool ShowDedicated(DungeonRoomTemplateSO template, Rect bounds, GameObject prefab)
     {
-        if (bounds.width <= 0 || bounds.height <= 0 || (layout.kit == "None") != (prefab == null)) return false;
-        if (scenery == null)
+        if (bounds.width <= 0 || bounds.height <= 0) return false;
+        var lab = OpticalScenery.Find(template, prefab);
+        if (lab != null)
         {
-            var root = new GameObject("CombatScenery");
-            root.SetActive(false);
-            root.transform.SetParent(transform, false);
-            scenery = root.AddComponent<CombatScenery>();
+            if (optical == null) optical = OpticalScenery.Create(transform);
+            if (!optical.Show(lab, bounds)) return false;
+            if (scenery != null) scenery.Hide();
+            if (prefab == null && data != null) prefab = data.roomBackdrop;
         }
-        if (!scenery.Show(layout, bounds)) return false;
+        else
+        {
+            var layout = CombatScenery.Find(template);
+            if (layout == null || (layout.kit == "None") != (prefab == null)) return false;
+            if (scenery == null)
+            {
+                var root = new GameObject("CombatScenery");
+                root.SetActive(false);
+                root.transform.SetParent(transform, false);
+                scenery = root.AddComponent<CombatScenery>();
+            }
+            if (!scenery.Show(layout, bounds)) return false;
+            if (optical != null) optical.Hide();
+        }
         if (roomWall != null) roomWall.gameObject.SetActive(false);
         roomWall = null;
         RoomWallPrefab = prefab;
@@ -172,12 +188,12 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     public void ApplyRoom(DungeonRoomBackdropRequest request)
     {
         var prefab = request.kitPrefab;
-        var layout = CombatScenery.Find(request.template);
-        if (layout != null && ShowScenery(layout, request.interior, prefab)) return;
+        if (ShowDedicated(request.template, request.interior, prefab)) return;
         if (prefab == null) { ClearRoom(); return; }
         var wall = RoomWallFor(prefab);
         if (wall == null) { ClearRoom(); return; }
         if (scenery != null) scenery.Hide();
+        if (optical != null) optical.Hide();
         if (roomWall != null && roomWall != wall) roomWall.gameObject.SetActive(false);
         roomWall = wall;
         RoomWallPrefab = prefab;
@@ -210,6 +226,7 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     {
         if (!HasRoomOverride) return;
         if (scenery != null) scenery.Hide();
+        if (optical != null) optical.Hide();
         if (roomWall != null) roomWall.gameObject.SetActive(false);
         roomWall = null;
         RoomWallPrefab = null;
@@ -222,7 +239,14 @@ public sealed class WaveRoomBackground : MonoBehaviour, IDungeonRoomBackdrop, ID
     /// <summary>입장 로딩에서 부를 수 있다: 키트 인스턴스를 만들어 꺼 둔 채 이 실내의 합친 Mesh를 미리 만든다(화면은 바꾸지 않는다).</summary>
     public void PrewarmRoom(DungeonRoomBackdropRequest request)
     {
-        if (request.kitPrefab == null || request.bounds.width <= 0 || request.bounds.height <= 0) return;
+        if (request.bounds.width <= 0 || request.bounds.height <= 0) return;
+        var lab = OpticalScenery.Find(request.template, request.kitPrefab);
+        if (lab != null)
+        {
+            OpticalScenery.Prewarm(lab);
+            return;
+        }
+        if (request.kitPrefab == null) return;
         var layout = CombatScenery.Find(request.template);
         if (layout != null)
         {
