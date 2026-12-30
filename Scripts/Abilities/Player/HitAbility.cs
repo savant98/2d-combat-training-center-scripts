@@ -31,7 +31,11 @@ public class HitAbility : PlayerAbility
     }
     public void Hit()
     {
+        InputManager.DiscardPendingActions();
         manager.InterruptAllAbilities();
+        manager.AttackAbility?.SuppressHeldAttackAfterHit();
+        manager.DashAbility?.ClearPendingInput();
+        manager.JumpAbility?.ClearPendingInput();
 
         isGettingHit = true;
         isInvincible = true;

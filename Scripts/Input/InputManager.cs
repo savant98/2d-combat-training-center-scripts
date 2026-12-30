@@ -294,6 +294,20 @@ public class InputManager : MonoBehaviour
         ClearButtonStates();
     }
 
+    // 물리 단계에서 먼저 맞은 경우, 아직 PlayerController로 전달되지 않은 버튼도 여기서 소비한다.
+    // 이동과 메뉴는 그대로 두고 버튼을 놓는 이벤트는 정상적으로 전달한다.
+    internal static void DiscardPendingActions()
+    {
+        Pressed(Button.Attack);
+        Pressed(Button.SecondaryWeapon);
+        Pressed(Button.Gear);
+        StoreSkillPressed();
+        Pressed(Button.Jump);
+        Pressed(Button.Dash);
+        Pressed(Button.Interact);
+        Pressed(Button.SwapWeapon);
+    }
+
     public void ClearButtonStates()
     {
         Move = Vector2.zero;

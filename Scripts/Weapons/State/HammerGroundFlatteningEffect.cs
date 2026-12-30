@@ -183,6 +183,8 @@ public sealed class HammerGroundFlatteningEffect : WorldEntityBase
     public Phase CurrentPhase => phase;
     public int ActiveGearStage => activeGearStage;
     public bool CastFromGearCharge => castFromGearCharge;
+    // 연계 공격이 이미 기어 3단계의 128° 자세까지 감아 올렸다. 저장 기술의 160° 준비 자세를 생략한다.
+    internal void ContinueFromChargedPose() => castFromGearCharge = true;
     public bool IsRunning => phase != Phase.None && !isReturning;
     public bool IsHammerRigActive => hammerRigRoot != null && hammerRigRoot.gameObject.activeInHierarchy;
     public bool IsChargeOrbVisible => chargeOrbRenderer != null && chargeOrbRenderer.enabled && chargeOrbRenderer.gameObject.activeInHierarchy;

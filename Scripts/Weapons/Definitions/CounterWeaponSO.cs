@@ -16,6 +16,7 @@ public class CounterWeaponSO : WeaponBaseSO
     // 반격 성공 순간부터의 무적 시간(초). 회수 동작(recoverTime)이 끝난 뒤에도 이어져 그 차이만큼 판정 밖으로 빠져나갈 수 있다.
     [SerializeField] private float successInvincibleTime = 1f;
     [SerializeField] private CounterShield shieldPrefab;
+    [SerializeField] private HammerFollowThroughSO followThrough;
 
     [Header("투사체 반사(Hammer Counter Reflect)")]
     [SerializeField] private CounterReflectShot reflectShotPrefab;
@@ -59,6 +60,7 @@ public class CounterWeaponSO : WeaponBaseSO
             yield break;
 
         CounterShield shield = SpawnShield(controller, counter);
+        if (followThrough != null && shield != null) followThrough.Watch(playerController, this, shield, shieldPrefab);
         capturedProjectiles.Clear();
         int spawnedReflectCount = 0;
 
@@ -141,7 +143,7 @@ public class CounterWeaponSO : WeaponBaseSO
             spawnedReflectCount,
             null);
 
-        SpawnCounterHitbox(controller);
+        SpawnCounterHitbox(controller, counterHitbox, controller.transform.position);
         if (shield != null) shield.Release();
 
         counter.EndCounter();
@@ -321,13 +323,9 @@ public class CounterWeaponSO : WeaponBaseSO
         return shield;
     }
 
-    private void SpawnCounterHitbox(CharacterController2D controller)
+    internal void SpawnCounterHitbox(CharacterController2D controller, MeleeHitbox prefab, Vector3 position)
     {
-        MeleeHitbox hitbox = WorldEntityPool.Instance.Spawn(
-            counterHitbox,
-            controller.transform.position,
-            Quaternion.identity);
-
+        MeleeHitbox hitbox = WorldEntityPool.Instance.Spawn(prefab, position, Quaternion.identity);
         hitbox.SetHitFeedback(counterHitFeedback);
         DamageInfo info = WithSource(counterDamageInfo, controller);
         info.canStagger = true;

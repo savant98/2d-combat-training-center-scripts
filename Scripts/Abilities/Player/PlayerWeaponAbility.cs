@@ -166,9 +166,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private float lastWeaponSwapTime = -999f;
     private bool comboQueuedThisStep;
     private bool comboQueuedByHold;
-    // 피격 경직과 겹친 기본 공격을 경직이 끝난 첫 행동 가능 프레임에 1타부터 내보내기 위한 표시(HoldAttackThroughHit).
-    // restartAfterHit: 판정이 켜지기 전에 끊긴 첫 타격(효과 없음)을 다시 시작할지. currentHitboxOpened: 이번 타격의 판정이 한 번이라도 켜졌는지.
-    private bool restartAfterHit;
+    // 판정이 이미 열린 공격은 취소되어도 사용 기록을 유지한다.
     private bool currentHitboxOpened;
     // 기본 공격 자리의 근접 무기(해머·칼)를 쓰는 중인지. 유지 입력 콤보·판정 정리처럼 두 무기가 함께 쓰는 처리에 쓴다.
     private bool IsNormalMelee => !isStoringSkill && selectedWeapon == normalWeapon && selectedWeapon is MeleeWeaponSO;
@@ -374,7 +372,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         activeAttackRunner?.Interrupt();
         activeAttackRunner = null;
         attackRunners.Clear();
-        restartAfterHit = false;
         normalWeaponBuffer.Reset();
         secondaryWeaponBuffer.Reset();
         gearStage1Buffer.Reset();
@@ -454,7 +451,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private void TryAttack(bool storePreparedGear)
     {
         if (!CanDo()) { HoldAttackThroughHit(); return; }
-        restartAfterHit = false;
         if (gearState == GearState.Charging)
         {
             bool wantsStore = storePreparedGear || normalWeaponBuffer.ConsumeIfValid();
@@ -509,23 +505,10 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 라이플·기관총은 세로 속도를 유지하므로 바로 잇는다. 새로 누른 공격은 예전처럼 바로 나간다(공중 공격).
     private bool WaitsForJumpRise => manager.JumpAbility != null && manager.JumpAbility.IsJumpRising
         && !(normalWeapon is MachineGunWeaponSO || IsRifle(normalWeapon));
-    // 피격 경직(0.3초) 동안은 행동할 수 없는데 입력 버퍼(0.15초)가 그보다 먼저 만료되어, 피격 직후에 누른 공격은 버려지고
-    // 경직 끝 무렵에 누른 공격만 나갔다. 같은 조작에도 1타가 나가거나 안 나가는 원인이었다. 경직 동안 입력을 붙잡아 두고,
-    // 판정 전에 피격으로 끊긴 첫 타격도 다시 맡겨, 경직이 끝난 첫 행동 가능 프레임에 1타부터 시작한다(피격이 공격을 끊는 규칙은 그대로).
+    // 피격 직전까지의 예약은 HitAbility가 중단 시 비운다. 경직 중 새로 누른 입력만 유지한다.
     private void HoldAttackThroughHit()
     {
-        if (manager.StateMachine.CurrentState != PlayerState.Hit)
-        {
-            restartAfterHit = false;
-            return;
-        }
-
-        if (restartAfterHit)
-        {
-            restartAfterHit = false;
-            primaryPressRawDown = false;    // 다시 맡긴 첫 타격은 아래 없이 누른 공격이다
-            normalWeaponBuffer.RegisterInput();
-        }
+        if (manager.StateMachine.CurrentState != PlayerState.Hit) return;
         normalWeaponBuffer.Hold();
         storedSkillBuffer.Hold();
         gearStage1Buffer.Hold();
@@ -1024,7 +1007,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (starAim != null) starAim.Restore();
         controller.PlayerCounterState.EndCounter();
         comboQueuedThisStep = comboQueuedByHold = false;
-        restartAfterHit = false;
         normalWeaponBuffer.Reset();
     }
 
@@ -1051,7 +1033,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (starAim != null) starAim.Restore();
         controller.PlayerCounterState.EndCounter();
         comboQueuedThisStep = comboQueuedByHold = false;
-        restartAfterHit = false;
         normalWeaponBuffer.Reset();
         if (!StartGearStage1Now())
         {
@@ -1084,6 +1065,22 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             controller.animator.Update(0f);
         }
         return abilityState != AbilityState.None;
+    }
+
+    internal bool HasBufferedPrimary => normalWeaponBuffer.IsValid;
+
+    /// <summary>같은 기어 발동 안에서 무기가 지정한 다음 동작으로 넘긴다. 추가 비용만 차감하고 독립 기술 사용 기록은 만들지 않는다.</summary>
+    internal bool TryContinueGearSkill(WeaponBaseSO current, WeaponBaseSO next, float extraCost)
+    {
+        if (!IsPerformingGearSkill || selectedWeapon != current || next == null || !controller.IsPerformingAttack
+            || extraCost < 0f || skillGauge < extraCost) return false;
+
+        normalWeaponBuffer.Reset();
+        if (extraCost > 0f) AddSkillGauge(-extraCost);
+        BindWeaponEvent(next);
+        selectedWeapon = next;
+        StartWindup();
+        return true;
     }
 
     private void TryChainStoredSkill()
@@ -1873,7 +1870,6 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         grabCleanup?.Invoke(); grabCleanup = null;
         StopAllCoroutines();
         normalWeaponBuffer.Reset(); secondaryWeaponBuffer.Reset();
-        restartAfterHit = false;
     }
     // 점프로 공격을 끊는다(JumpAbility.TryJump, CanJumpCancel일 때). 대시처럼 공격을 정리한 뒤 Animator를 대기 자세로 바로 돌려 놓는다.
     // 회수 → 대기 전이(0.1초)가 섞이는 동안에는 점프 Trigger 전이를 보지 않아 점프 자세가 늦게 나오기 때문이다(대시는 Any State 전이라 필요 없다).
@@ -1900,6 +1896,13 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     private bool HasBufferedInteractInput()
         => (manager != null && manager.InteractAbility != null && manager.InteractAbility.HasBufferedInput)
             || (FacilityZip.Runner != null && FacilityZip.Runner.HasBufferedInput);
+
+    internal void SuppressHeldAttackAfterHit()
+    {
+        // 키를 놓거나 새로 누를 때까지 이전 홀드가 첫 공격을 다시 만들지 못하게 한다.
+        suppressHeldPrimaryUntilRelease = true;
+    }
+
     public override void Interrupt()
     {
         HideContextTarget();
@@ -1908,10 +1911,14 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         SwordFinisherCinematic.End(controller);
         if (selectedWeapon is HammerGroundSlamWeaponSO groundSlam) groundSlam.Cancel(controller);
         FinishModelReturn();
+        primaryPressRawDown = false;
+        comboQueuedThisStep = comboQueuedByHold = false;
+        normalWeaponBuffer.Reset();
+        secondaryWeaponBuffer.Reset();
         storedSkillBuffer.Reset();
         gearStage1Buffer.Reset();
         gearChordPending = contextPressPending = false;
-        gearPressQueued = false;
+        gearKeyDown = gearPressQueued = false;
         gearTapPressPending = false;
         isGearSkillExecution = false;
         gearVisual?.SetGearSkillAura(false);
@@ -1921,12 +1928,9 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             return;
         }
 
-        // 판정 전에 끊긴 첫 타격인지 먼저 기록한다. 피격으로 끊긴 경우에만 경직 뒤 다시 시작한다(HoldAttackThroughHit).
+        // 판정이 나오기 전 중단된 첫 공격은 다시 눌러야 시작한다. 이전 쿨다운이 재입력을 막지 않게 한다.
         bool wasStoring = isStoringSkill;
-        restartAfterHit = !isStoringSkill && IsUnresolvedFirstStrike();
-        // 아직 효과가 없던 첫 타격을 경직 뒤 다시 시작한다면, 시작할 때 남긴 쿨다운 기록도 지운다(쿨다운이 있는 기본 무기 - 레일건 - 가 다시 시작을 막지 않게).
-        // 시작할 때 쿨다운을 통과했으므로 그 전 기록은 이미 지난 값이라 지워도 쿨다운 판정은 같다.
-        if (restartAfterHit) weaponLastUseTimes.Remove(selectedWeapon);
+        if (!isStoringSkill && IsUnresolvedFirstStrike()) weaponLastUseTimes.Remove(selectedWeapon);
         if (activeAttackRunner != null)
         {
             activeAttackRunner.Interrupt();
@@ -1937,11 +1941,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
         controller.PlayerCounterState.EndCounter();
 
-        comboQueuedThisStep = false;
-        meleeComboIndex = 0; // 혹은 유지 정책
-
-        normalWeaponBuffer.Reset();
-        secondaryWeaponBuffer.Reset();
+        meleeComboIndex = 0;
 
         CancelGear();
 

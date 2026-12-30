@@ -135,6 +135,8 @@ public class CounterShield : WorldEntityBase
     public bool IsAfterglow => phase == Phase.Afterglow;
     public float WorldRadius => radius * open;
     public float CurrentAlpha => alpha;
+    internal Transform HammerRig => hammerRigRoot;
+    internal SoundOptions ReleaseSound => releaseSlamSound;
 
     // 검증·진단용 읽기 전용 상태
     public bool IsHammerRigActive => hammerRigRoot != null && hammerRigRoot.gameObject.activeInHierarchy;
