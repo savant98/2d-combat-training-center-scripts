@@ -55,6 +55,13 @@ public class PlayerHealth : HealthBase
 
     // 공격자가 피격 유무를 기록할 때도 훈련·함정과 같은 실피해량을 사용한다.
     internal float TakeDamageAndGetLoss(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
+        => ReceiveHit(damageInfo, hitPosition, false);
+
+    // 연습용 방전도 반격·무적·해머 방어막과 피격 처리를 그대로 거친다.
+    internal void TakeTrainingShock(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
+        => ReceiveHit(damageInfo, hitPosition, true);
+
+    private float ReceiveHit(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition, bool training)
     {
         if (IsDead || IsReviving || Time.time < reviveProtectedUntil) return 0f;
         var owner = GetComponentInParent<PlayerController>();
@@ -65,7 +72,7 @@ public class PlayerHealth : HealthBase
         // 잡기 보호는 반격 판정보다 먼저 적용하고 전역 무적 상태와 분리한다.
         if (grab != null && grab.BlocksOtherDamage) return 0f;
         if (TryCounter(hitPosition) || IsInvincible || !hitAbility.CanTakeDamage()) return 0f;
-        return ApplyDamage(damageInfo, hitPosition, false);
+        return ApplyDamage(damageInfo, hitPosition, false, training);
     }
     public bool TakeGrabDamage(UnityEngine.Object attacker, uint session, WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition)
     {
@@ -73,12 +80,12 @@ public class PlayerHealth : HealthBase
         if (IsReviving || grab == null || !grab.IsOwnedBy(attacker, session) || currentHP <= 0 || Time.time < reviveProtectedUntil) return false;
         ApplyDamage(damageInfo, hitPosition, true); return true;
     }
-    private float ApplyDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition, bool grabbed)
+    private float ApplyDamage(WeaponBaseSO.DamageInfo damageInfo, Vector3 hitPosition, bool grabbed, bool training = false)
     {
         float before = currentHP;
         var traits = GetComponentInParent<PlayerController>()?.AbilityManager?.AttackAbility?.Traits;
         // 해머 방어막이 방어막 양만큼 먼저 막고 남은 피해만 체력에 들어간다(2026-11-21 4차 사용자 지시). 이 뒤의 damageInfo.damage = 체력 피해.
-        if (damageInfo.damage > 0f)
+        if (!training && damageInfo.damage > 0f)
             damageInfo.damage *= DifficultyRules.IncomingDamageMultiplier(DataManager.Difficulty);
         float incoming = damageInfo.damage;
         if (traits != null) damageInfo.damage = traits.Absorb(damageInfo.damage, hitPosition);
@@ -87,6 +94,8 @@ public class PlayerHealth : HealthBase
         bool shielded = absorbed > 0f && damageInfo.damage <= 0f;
         currentHP -= damageInfo.damage;
         float hpLoss = Mathf.Clamp(damageInfo.damage, 0f, Mathf.Max(0f, before));
+        // 더미의 마지막 한 타로 실제 사망이나 부활 소모가 일어나지 않도록 체력을 채운다.
+        if (training && currentHP <= 0f) currentHP = maxHP;
         float applied = absorbed + hpLoss;
         applyingDamage = true;
         try

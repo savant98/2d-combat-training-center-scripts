@@ -19,6 +19,10 @@ public class SelfTrainingController : MonoBehaviour
     [SerializeField] private int shieldCapacity = 100;
 
     private readonly List<TrainingDummyHealth> dummies = new List<TrainingDummyHealth>(3);
+    private readonly List<TrainingDummyShockAbility> shocks = new List<TrainingDummyShockAbility>(3);
+    private double nextAttackAt;
+    private int nextAttacker;
+    private bool attacksRunning;
     private double countdownEnd;
     private double measurementStart;
     private bool spawning;
@@ -28,6 +32,15 @@ public class SelfTrainingController : MonoBehaviour
     public int DummyCount => dummyCount;
     public bool UseShield => useShield;
     public int ShieldCapacity => shieldCapacity;
+    public bool DummyAttack { get; private set; }
+    public float ShockRadius { get; private set; } = 4f;
+    public float WarningSeconds { get; private set; } = 1.2f;
+    public float AttackPeriod { get; private set; } = 3.5f;
+    internal bool CanAttack => DummyAttack && isActiveAndEnabled && Phase != SelfTrainingPhase.Countdown
+        && TargetsReady && GameManager.Instance != null && GameManager.Instance.Player != null
+        && GameManager.Instance.Player.Health != null && !GameManager.Instance.Player.Health.IsDead
+        && RoomTransitionManager.Instance != null && !RoomTransitionManager.Instance.IsTransitioning
+        && UIManager.Instance != null && !UIManager.Instance.BlocksGameplayInput;
     public IReadOnlyList<TrainingDummyHealth> Dummies => dummies;
     public bool IsAnalysisRunning => Phase == SelfTrainingPhase.Countdown || Phase == SelfTrainingPhase.Measuring;
     public float CountdownRemaining => Phase == SelfTrainingPhase.Countdown ? Mathf.Max(0f, (float)(countdownEnd - Time.timeAsDouble)) : 0f;
@@ -63,6 +76,44 @@ public class SelfTrainingController : MonoBehaviour
     private void Update()
     {
         SynchronizeTime(Time.timeAsDouble);
+        if (!CanAttack)
+        {
+            if (attacksRunning) StopAttacks();
+            return;
+        }
+        double now = Time.timeAsDouble;
+        if (!attacksRunning)
+        {
+            attacksRunning = true;
+            nextAttackAt = now;
+            nextAttacker = 0;
+        }
+        if (now < nextAttackAt || shocks.Count == 0) return;
+        // 각 표적은 같은 주기로 한 번씩 방전한다. 경직·브레이크로 건너뛴 공격은 몰아서 쓰지 않는다.
+        var shock = shocks[nextAttacker];
+        if (shock != null) shock.Request(this);
+        nextAttacker = (nextAttacker + 1) % shocks.Count;
+        nextAttackAt += AttackPeriod / shocks.Count;
+    }
+
+    /// <summary>분석기에서 정한 공격 설정은 이 훈련장의 재배치·쉴드 교체에도 유지한다.</summary>
+    public bool ConfigureShock(bool enabled, float radius, float warning, float period)
+    {
+        if (IsAnalysisRunning || !float.IsFinite(radius) || !float.IsFinite(warning) || !float.IsFinite(period))
+            return false;
+        DummyAttack = enabled;
+        ShockRadius = Mathf.Clamp(Mathf.Round(radius * 2) * .5f, 2.5f, 5f);
+        WarningSeconds = Mathf.Clamp(Mathf.Round(warning * 10) * .1f, .5f, 2f);
+        AttackPeriod = Mathf.Clamp(Mathf.Round(period * 2) * .5f, 2.5f, 6f);
+        StopAttacks();
+        return true;
+    }
+
+    private void StopAttacks()
+    {
+        attacksRunning = false;
+        foreach (var shock in shocks)
+            if (shock != null) shock.Cancel();
     }
 
     public void SynchronizeTime(double now)
@@ -145,6 +196,7 @@ public class SelfTrainingController : MonoBehaviour
             health.Damaged += HandleDamage;
             enemy.CanTouchDamageActive(false);
             dummies.Add(health);
+            shocks.Add(enemy.GetComponent<TrainingDummyShockAbility>());
         }
     }
 
@@ -158,12 +210,15 @@ public class SelfTrainingController : MonoBehaviour
 
     private void ResetTargets()
     {
+        StopAttacks();
         foreach (var dummy in dummies)
             if (dummy != null) dummy.ResetPractice();
     }
 
     private void DespawnTargets()
     {
+        StopAttacks();
+        shocks.Clear();
         foreach (var dummy in dummies)
         {
             if (dummy == null) continue;

@@ -21,6 +21,12 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
     [SerializeField] private UnityEngine.UI.Image timeFill;
     [SerializeField] private UnityEngine.UI.Selectable[] choices = Array.Empty<UnityEngine.UI.Selectable>();
     [SerializeField] private UnityEngine.UI.Toggle shieldToggle;
+    [SerializeField] private UnityEngine.UI.Toggle attackToggle;
+    [SerializeField] private TextMeshProUGUI attackStateText;
+    [SerializeField] private UnityEngine.UI.Slider radiusSlider, warningSlider, periodSlider;
+    [SerializeField] private TextMeshProUGUI radiusText, warningText, periodText;
+    private const int AttackChoice = 11;
+    private const int FirstAdjustment = AttackChoice + 1;
     [SerializeField] private RectTransform sourceContent;
     [SerializeField] private SelfTrainingDamageRowUI sourceTemplate;
     [SerializeField] private UnityEngine.UI.ScrollRect sourceScroll;
@@ -54,6 +60,8 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
     private SelfTrainingPhase overlayPhase;
     private bool playerNearby;
     private Canvas promptCanvas;
+    private RectTransform boardCanvas;
+    private Vector3 boardOrigin, boardScale;
     private int scrollDirection;
     private float nextScrollAt;
     private PlayerController interactingPlayer;
@@ -71,6 +79,12 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
     private void Awake()
     {
         if (controller == null) controller = GetComponentInParent<SelfTrainingController>();
+        if (boardGroup != null)
+        {
+            boardCanvas = (RectTransform)boardGroup.transform;
+            boardOrigin = boardCanvas.localPosition;
+            boardScale = boardCanvas.localScale;
+        }
         for (int i = 0; i < choices.Length; i++)
         {
             int index = i;
@@ -79,6 +93,13 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
             if (choices[i] is UnityEngine.UI.Button button) button.onClick.AddListener(handler);
         }
         if (shieldToggle != null) shieldToggle.onValueChanged.AddListener(ChangeShield);
+        if (attackToggle != null)
+        {
+            attackToggle.onValueChanged.AddListener(ChangeAttack);
+            radiusSlider.onValueChanged.AddListener(ChangeTiming);
+            warningSlider.onValueChanged.AddListener(ChangeTiming);
+            periodSlider.onValueChanged.AddListener(ChangeTiming);
+        }
         listenersReady = true;
         if (sourceTemplate != null) sourceTemplate.gameObject.SetActive(false);
         if (hudSourceTemplate != null) hudSourceTemplate.gameObject.SetActive(false);
@@ -236,7 +257,49 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
             controller.Configure(controller.DummyCount, controller.UseShield, ShieldValues[index - 5]);
         else if (index == 9) controller.ResetPractice();
         else if (index == 10) CloseControls();
+        else if (index == AttackChoice) SetAttack(!controller.DummyAttack);
+        else if (index >= FirstAdjustment)
+        {
+            int step = index - FirstAdjustment;
+            var slider = step < 2 ? radiusSlider : step < 4 ? warningSlider : periodSlider;
+            slider.value += (step % 2 == 0 ? -1 : 1);
+        }
         Refresh();
+    }
+
+    private void ChangeAttack(bool value)
+    {
+        if (!CanNavigate || controller.IsAnalysisRunning) { Refresh(); return; }
+        selection = AttackChoice;
+        SetAttack(value);
+        Play(confirmFeedback);
+        Refresh();
+    }
+
+    // 슬라이더는 정수 눈금으로 움직인다. 마우스와 방향키로 같은 값을 고를 수 있다.
+    private void ChangeTiming(float value)
+    {
+        if (CanNavigate && !controller.IsAnalysisRunning) SetAttack(controller.DummyAttack);
+        Refresh();
+    }
+
+    private void SetAttack(bool enabled)
+        => controller.ConfigureShock(enabled, radiusSlider.value * .5f,
+            warningSlider.value * .1f, periodSlider.value * .5f);
+
+    private void RefreshAttack(bool busy)
+    {
+        if (attackToggle == null) return;
+        bool active = controller.DummyAttack;
+        attackToggle.SetIsOnWithoutNotify(active);
+        attackStateText.text = active ? "켜짐" : "꺼짐";
+        radiusSlider.SetValueWithoutNotify(controller.ShockRadius * 2f);
+        warningSlider.SetValueWithoutNotify(controller.WarningSeconds * 10f);
+        periodSlider.SetValueWithoutNotify(controller.AttackPeriod * 2f);
+        radiusSlider.interactable = warningSlider.interactable = periodSlider.interactable = active && !busy;
+        radiusText.SetText("반경 {0:1}칸", controller.ShockRadius);
+        warningText.SetText("예고 {0:1}초", controller.WarningSeconds);
+        periodText.SetText("주기 {0:1}초", controller.AttackPeriod);
     }
 
     private void ChangeShield(bool value)
@@ -272,12 +335,15 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
             if (shieldStateText != null) shieldStateText.text = controller.UseShield ? "켜짐" : "꺼짐";
             shieldToggle.interactable = !busy;
         }
+        RefreshAttack(busy);
         for (int i = 0; i < choices.Length; i++)
         {
             if (choices[i] == null) continue;
-            choices[i].interactable = i == 0 ? busy || controller.TargetsReady : i == 10 || !busy;
+            choices[i].interactable = i == 0 ? busy || controller.TargetsReady
+                : i == 10 || (!busy && (i < FirstAdjustment || controller.DummyAttack));
             bool configured = i >= 1 && i <= 3 && controller.DummyCount == i
                 || i == 4 && controller.UseShield
+                || i == AttackChoice && controller.DummyAttack
                 || i >= 5 && i <= 8 && controller.ShieldCapacity == ShieldValues[i - 5];
             if (choices[i].targetGraphic != null)
             {
@@ -424,6 +490,37 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
         hudSourceScroll.verticalNormalizedPosition = Mathf.Clamp01(hudSourceScroll.verticalNormalizedPosition + direction * 64f / distance);
     }
 
+    // 카메라의 실제 확대율에 맞춰 분석기 전체와 입력 영역을 함께 조정한다.
+    private void LateUpdate()
+    {
+        if (boardCanvas == null) return;
+        if (!controlsOpen && boardGroup.alpha <= 0f)
+        {
+            RestoreBoardTransform();
+            return;
+        }
+        var camera = Camera.main;
+        if (camera == null || !camera.orthographic) return;
+        var parent = boardCanvas.parent;
+        Vector2 size = Vector3.Scale(boardCanvas.rect.size, Vector3.Scale(parent.lossyScale, boardScale));
+        Vector2 view = new Vector2(camera.aspect, 1f) * (2f * camera.orthographicSize);
+        float factor = Mathf.Min(1f, Mathf.Min(view.x * .94f / size.x, view.y * .804f / size.y));
+        boardCanvas.localScale = boardScale * factor;
+        Vector2 limit = (view * .96f - size * factor) * .5f;
+        Vector3 anchor = parent.TransformPoint(boardOrigin);
+        Vector3 center = camera.transform.position;
+        anchor.x = Mathf.Clamp(anchor.x, center.x - limit.x, center.x + limit.x);
+        anchor.y = Mathf.Clamp(anchor.y, center.y - limit.y, center.y + limit.y);
+        boardCanvas.position = anchor;
+    }
+
+    private void RestoreBoardTransform()
+    {
+        if (boardCanvas == null || (boardCanvas.localScale == boardScale && boardCanvas.localPosition == boardOrigin)) return;
+        boardCanvas.localScale = boardScale;
+        boardCanvas.localPosition = boardOrigin;
+    }
+
     private void UpdateInteractionPrompt()
     {
         if (interactionPrompt == null) return;
@@ -487,6 +584,7 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
         scrollDirection = 0;
         CloseControls();
         SetBoardVisibility(false, true);
+        RestoreBoardTransform();
         SetOverlay(countdownGroup, false);
         SetOverlay(timerGroup, false);
         ResetAnnouncement();
@@ -497,5 +595,12 @@ public sealed class SelfTrainingAnalyzerUI : MonoBehaviour, IUIInputReceiver, II
         if (!listenersReady) return;
         for (int i = 0; i < choices.Length && i < handlers.Count; i++) if (choices[i] is UnityEngine.UI.Button button) button.onClick.RemoveListener(handlers[i]);
         if (shieldToggle != null) shieldToggle.onValueChanged.RemoveListener(ChangeShield);
+        if (attackToggle != null)
+        {
+            attackToggle.onValueChanged.RemoveListener(ChangeAttack);
+            radiusSlider.onValueChanged.RemoveListener(ChangeTiming);
+            warningSlider.onValueChanged.RemoveListener(ChangeTiming);
+            periodSlider.onValueChanged.RemoveListener(ChangeTiming);
+        }
     }
 }
