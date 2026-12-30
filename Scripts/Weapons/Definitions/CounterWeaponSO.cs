@@ -143,7 +143,7 @@ public class CounterWeaponSO : WeaponBaseSO
             spawnedReflectCount,
             null);
 
-        SpawnCounterHitbox(controller, counterHitbox, controller.transform.position);
+        SpawnCounterHitbox(controller, counterHitbox);
         if (shield != null) shield.Release();
 
         counter.EndCounter();
@@ -323,9 +323,9 @@ public class CounterWeaponSO : WeaponBaseSO
         return shield;
     }
 
-    internal void SpawnCounterHitbox(CharacterController2D controller, MeleeHitbox prefab, Vector3 position)
+    internal void SpawnCounterHitbox(CharacterController2D controller, MeleeHitbox prefab)
     {
-        MeleeHitbox hitbox = WorldEntityPool.Instance.Spawn(prefab, position, Quaternion.identity);
+        MeleeHitbox hitbox = WorldEntityPool.Instance.Spawn(prefab, controller.transform.position, Quaternion.identity);
         hitbox.SetHitFeedback(counterHitFeedback);
         DamageInfo info = WithSource(counterDamageInfo, controller);
         info.canStagger = true;

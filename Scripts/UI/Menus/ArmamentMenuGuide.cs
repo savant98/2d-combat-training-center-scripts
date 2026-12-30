@@ -30,9 +30,9 @@ public static class ArmamentMenuGuide
 
     public static (string summary, string synergy) Gear(WeaponBaseSO weapon) => weapon switch
     {
-        CounterWeaponSO => ("충격파로 반격합니다. 게이지가 2칸 더 남으면 공격을 눌러 전방 2연타와 지면 평탄화로 이어갑니다.",
+        CounterWeaponSO => ("반격 성공 후 공격을 누르면 게이지 2칸을 더 써서 같은 범위의 2연타와 지면 평탄화까지 무적으로 이어갑니다. 연계 시 반격 재사용 대기 10초.",
             "재생성 대기 중이 아닐 때 반격에 성공하면 해머 방어막이 100%로 채워집니다."),
-        HammerMobileStrikeWeaponSO => ("전방 6칸을 고속 태클로 돌파해 적을 끌어모은 뒤 관성 상향 쳐올리기와 바닥 착탄 응축 폭발로 연계합니다.",
+        HammerMobileStrikeWeaponSO => ("최대 12칸 돌진하며 적을 모아 올려친 뒤 내려찍습니다. 강적 앞에서 최대 3회 타격합니다. 브레이크 중에도 강적이 물러난 만큼만 전진합니다.",
             "추가 속성 엘리트 적도 경직·끌려나가며(본래 쉴드 적 제외), 타격 피해로 해머 방어막이 충전됩니다."),
         HammerGroundFlatteningWeaponSO => ("몸과 해머를 360° 회전시킨 뒤 도약해 바닥을 내려찍고, 착탄점에서 응축된 폭발을 한 번 일으킵니다.",
             "강경직으로 일반·비행·추가 속성 엘리트 적을 날려 보내며(본래 쉴드 적 제외), 적중 시 해머 방어막이 크게 충전됩니다."),

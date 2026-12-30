@@ -301,7 +301,7 @@ public class CounterShield : WorldEntityBase
 
         // 잡기 등으로 반격 코루틴이 멈춰도 상태를 보고 정리한다.
         if (IsGuarding && (counter == null || !counter.IsWaiting)) Enter(Phase.Expire);
-        else if ((phase == Phase.Parry || phase == Phase.Afterglow) && (counter == null || !counter.IsProtected)) Enter(Phase.Fade);
+        else if ((phase == Phase.Parry || phase == Phase.Afterglow) && (counter == null || counter.ProtectionRemaining <= 0f)) Enter(Phase.Fade);
 
         if (phase == Phase.Raise && phaseAge >= raiseTime) Enter(Phase.Guard);
 

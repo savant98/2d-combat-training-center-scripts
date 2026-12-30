@@ -48,6 +48,14 @@ public class PlayerCounterState : MonoBehaviour
     private System.Action<Vector3> onSuccess;
     private PlayerHealth protectedHealth;
     private bool savedInvulnerability;
+    private bool holdingFollowThrough;
+
+    // 성공 무적이 만료되는 물리 틱에도 연계 종료까지 같은 무적을 유지한다.
+    internal void HoldFollowThrough(bool hold)
+    {
+        holdingFollowThrough = hold;
+        if (!hold && Time.time >= protectionEndTime) EndInvulnerability();
+    }
     private float protectionEndTime;         // 무적이 끝나는 시각
     /// <summary>
     /// 반격 성공 무적을 지금부터 duration초 동안 켠다. 공격 상태와 무관하게 이어지므로 회수 동작이 끝나도(대시로 취소해도) 유지되어,
@@ -63,13 +71,14 @@ public class PlayerCounterState : MonoBehaviour
     }
     public void EndInvulnerability()
     {
+        holdingFollowThrough = false;
         if (protectedHealth == null) return;
         if (protectedHealth.currentHP > 0) protectedHealth.IsInvincible = savedInvulnerability;
         protectedHealth = null;
     }
     private void Update()
     {
-        if (protectedHealth != null && Time.time >= protectionEndTime) EndInvulnerability();
+        if (protectedHealth != null && !holdingFollowThrough && Time.time >= protectionEndTime) EndInvulnerability();
     }
     private void OnDisable() { EndCounter(); EndInvulnerability(); }
 

@@ -12,6 +12,14 @@ public sealed class HammerCounterCombo : MonoBehaviour
     HammerGroundFlatteningWeaponSO slam;
     HammerFollowMotion motion;
     bool queued;
+    bool linked;
+
+    // 공격을 이미 예약했거나 다른 반격의 잔광이 남아 있을 때는 추가 입력을 안내하지 않는다.
+    internal bool CanPrompt(CounterShield source) => isActiveAndEnabled && shield == source && !queued
+        && player.CanReceiveInput && player.IsPerformingAttack && attack.IsPerformingGearSkill
+        && attack.SelectedWeaponView == counter && attack.AttackPhase == AbilityState.Recover
+        && player.PlayerCounterState.IsProtected && (shield.IsParrying || shield.IsAfterglow)
+        && attack.SkillGaugeValue >= follow.skillGauge;
 
     internal float Elapsed { get; set; }
     internal bool IsSwinging => isActiveAndEnabled && attack.SelectedWeaponView == follow
@@ -43,6 +51,7 @@ public sealed class HammerCounterCombo : MonoBehaviour
             motion.Draw(Elapsed);
             return;
         }
+        if (linked && attack.SelectedWeaponView == slam) return;
         if (attack.SelectedWeaponView != counter || shield == null || !shield.IsRunning)
         {
             enabled = false;
@@ -56,6 +65,9 @@ public sealed class HammerCounterCombo : MonoBehaviour
             || !shield.IsAfterglow || shield.ReleaseAge < .145f) return;
         if (!attack.TryContinueGearSkill(counter, follow, follow.skillGauge)) return;
 
+        linked = true;
+        player.PlayerCounterState.HoldFollowThrough(true);
+        attack.StartLinkedCooldown(counter, follow.cooldown);
         motion ??= new HammerFollowMotion(Instantiate(prefab.HammerRig, transform, false), player);
         Elapsed = 0f;
         motion.Begin(shield);
@@ -65,21 +77,27 @@ public sealed class HammerCounterCombo : MonoBehaviour
     internal void Swing(MeleeHitbox hitbox)
     {
         if (SoundManager.Instance != null) SoundManager.Instance.PlaySFX(prefab.ReleaseSound, player.transform.position);
-        // 반격 본체의 반경 4 판정과 풀을 구분하고, 전방 판정의 뒤끝을 플레이어 중심에 맞춘다.
-        float reach = hitbox.GetComponent<CircleCollider2D>().radius;
-        counter.SpawnCounterHitbox(player, hitbox, player.transform.position + Vector3.right * (player.Facing * reach));
+        // 풀은 분리하되 최초 반격의 원형 판정과 현재 플레이어 중심을 그대로 쓴다.
+        counter.SpawnCounterHitbox(player, hitbox);
     }
 
     internal void Slam()
     {
-        enabled = false;
-        if (!attack.TryContinueGearSkill(follow, slam, 0f)) return;
+        motion.End();
+        if (!attack.TryContinueGearSkill(follow, slam, 0f))
+        {
+            enabled = false;
+            return;
+        }
         var fx = HammerGroundSlamWeaponSO.GetActiveEffect(player);
         if (fx != null) fx.ContinueFromChargedPose();
     }
 
     void OnDisable()
     {
+        if (linked && player != null && player.PlayerCounterState != null)
+            player.PlayerCounterState.HoldFollowThrough(false);
+        linked = false;
         queued = false;
         motion?.End();
         shield = null;

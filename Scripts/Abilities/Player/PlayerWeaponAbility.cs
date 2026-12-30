@@ -144,6 +144,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     // 공격마다 하나씩 늘리는 번호. 지난 공격의 코루틴이 다음 공격을 회수로 넘기지 못하게 한다(기술을 끝나는 프레임에 바로 이을 때).
     private int attackRun;
     private readonly Dictionary<WeaponBaseSO, float> weaponLastUseTimes = new();
+    private readonly Dictionary<WeaponBaseSO, float> linkedCooldowns = new();
 
     private PlayerWeaponDataSO weaponData;
     // Initialize가 만든 실행용 사본(에셋을 직접 고치지 않는다). OnDestroy에서 지운다.
@@ -365,6 +366,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         ResetSkillGauge();
         Traits?.Reset();
         weaponLastUseTimes.Clear();
+        linkedCooldowns.Clear();
         lastWeaponSwapTime = -999f;
         lastMeleeAttackTime = -999f;
         meleeComboIndex = 0;
@@ -1747,7 +1749,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             return 0f;
 
         // 실제 WeaponBase의 쿨타임 필드명이 다르면 여기만 바꾸면 됨.
-        return Mathf.Max(0f, weapon.cooldown);
+        return linkedCooldowns.TryGetValue(weapon, out float duration) ? duration : Mathf.Max(0f, weapon.cooldown);
     }
 
     private float GetWeaponLastUseTime(WeaponBaseSO weapon)
@@ -1787,7 +1789,16 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         if (weapon == null)
             return;
 
+        linkedCooldowns.Remove(weapon);
         weaponLastUseTimes[weapon] = Time.time;
+    }
+
+    /// <summary>연계가 성립한 시점부터 최초 기술에만 이번 연계의 대기 시간을 적용한다.</summary>
+    internal void StartLinkedCooldown(WeaponBaseSO origin, float duration)
+    {
+        if (origin == null || duration <= 0f) return;
+        weaponLastUseTimes[origin] = Time.time;
+        linkedCooldowns[origin] = duration;
     }
     private void UpdateWeaponCooldownUI()
     {
