@@ -11,8 +11,7 @@ using UnityEngine;
 ///   기어 2단 응축 유체 파동 대폭발(반경 5.20칸 · 경직: 강)로 마무리한다.
 /// - 모든 이동은 controller.Velocity → FixedUpdate → RaycastMotor2D.Move 단일 경로만 사용하며,
 ///   공격 범위 질의는 controller.Motor.OverlapAttackBox / OverlapAttackCircle만 사용한다.
-/// - 추가 속성 엘리트 적(EnemyHealth.IsElite && !HasInnateShield, 엘리트 쉴드 속성 포함)도 경직·동일하게 끌려나가며,
-///   본래 쉴드 적(BaseUsesShield)만 슈퍼아머를 유지해 제외한다.
+/// - 일반 적과 추가 속성 엘리트는 끌고 간다. 강적·보스·훈련 더미는 쉴드가 닿은 자리에서 최대 3회 타격한다.
 /// </summary>
 [CreateAssetMenu(menuName = "Weapon/HammerMobileStrike")]
 public class HammerMobileStrikeWeaponSO : WeaponBaseSO
@@ -30,6 +29,15 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
     [SerializeField] private Vector2 tackleHitboxSize = new Vector2(5.2f, 4.0f);
     [SerializeField] private float tackleHitboxForwardOffset = 1.70f;
     [SerializeField, Min(0f)] private float tackleDamage = 20f;
+
+    // HammerMobileStrikeWind의 쉴드 앞끝. 일반 적을 모으는 판정은 이보다 넓다.
+    private const float ShieldReach = 146f / 64f;
+    private const float ContactTolerance = 0.01f;
+    // 피격 포즈로 더미의 충돌체가 작아져도 이미 닿은 연타가 끊기지 않도록 한다.
+    private const float RepeatContactTolerance = 0.25f;
+    private const int MaxTackleHits = 3;
+    private const float TackleHitInterval = 0.10f;
+    private static readonly WaitForFixedUpdate NextPhysicsStep = new();
 
     [Header("2. Inertial Forward Rising Uppercut")]
     [SerializeField, Min(0.05f)] private float uppercutDuration = 0.23f;
@@ -143,17 +151,18 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
         float lastX = dashStart.x;
         float stuckElapsed = 0f;
         float tackleElapsed = 0f;
+        EnemyHealth contact = null;
+        Vector2 contactPoint = default;
 
         while (tackleElapsed < tackleMaxTime && (attack == null || attack.AttackPhase == AbilityState.Execute))
         {
-            float dt = Time.deltaTime;
+            float dt = Time.fixedDeltaTime;
             tackleElapsed += dt;
 
             float moved = (player.transform.position.x - dashStart.x) * facing;
             float remaining = dashDistance - moved;
-            if (remaining <= 0.04f) break;
 
-            // 벽 충돌로 3프레임 이상 막히면 즉시 태클 종료 후 상향 쳐올리기로 전환
+            // 벽에 막혀 더 전진할 수 없으면 태클을 끝낸다.
             if (Mathf.Abs(player.transform.position.x - lastX) < 0.002f && tackleElapsed > Time.fixedDeltaTime * 2f)
             {
                 stuckElapsed += dt;
@@ -165,29 +174,29 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
             }
             lastX = player.transform.position.x;
 
-            float spd = Mathf.Min(dashSpeed, remaining / Mathf.Max(Time.fixedDeltaTime, 0.004f));
-            player.Velocity = new Vector2(facing * spd, 0f);
-
-            // ★ 플레이어 코어 중심(player.transform.position) 기준 5.2×4.0칸 판정 (RaycastMotor2D 경유!)
-            Vector2 boxCenter = (Vector2)player.transform.position + new Vector2(facing * tackleHitboxForwardOffset, 0f);
-            int count = player.Motor.OverlapAttackBox(boxCenter, tackleHitboxSize, 0f, BoxOverlapBuffer, ResolveEnemyLayerMask());
+            // 질의 순서와 무관하게 가장 가까운 앞면까지 이번 물리 틱의 이동량을 제한한다.
+            float nearest = float.PositiveInfinity;
+            EnemyHealth blocker = null;
+            int count = QueryTackle(player, facing);
             for (int i = 0; i < count; i++)
             {
-                EnemyHealth eh = ResolveEnemyHealth(BoxOverlapBuffer[i]);
-                if (eh == null || !tackleHitSet.Add(eh)) continue;
-
-                DamageInfo info = BuildStageDamage(player, tackleDamage, 0.35f, player.transform.position, facing, StaggerStrength.Light);
-                Vector2 hitPt = BoxOverlapBuffer[i].bounds.center;
-                if (WeaponTraitEffects.ApplyEnemyHit(eh, info, hitPt))
+                Collider2D hit = BoxOverlapBuffer[i];
+                EnemyHealth eh = ResolveEnemyHealth(hit);
+                if (eh == null || tackleHitSet.Contains(eh)) continue;
+                EnemyController ec = eh.GetComponentInParent<EnemyController>();
+                if (StopsTackle(eh, ec))
                 {
-                    OnHitEnemy?.Invoke(player, hitPt);
-                    if (fx != null) fx.NotifyTackleGatherHit(hitPt);
-                    if (tackleHitFeedback != null && FeedbackPlayer.Instance != null)
-                        FeedbackPlayer.Instance.PlayExact(tackleHitFeedback, hitPt, Quaternion.identity, player);
+                    if (TryGetFrontDistance(player, facing, hit, eh, out float distance) && distance < nearest)
+                    {
+                        nearest = distance;
+                        blocker = eh;
+                        contactPoint = hit.bounds.center;
+                    }
+                    continue;
                 }
 
-                // 본래 쉴드 적(BaseUsesShield) 제외, 일반 적 + 추가 속성 엘리트 모두 경직·동일하게 끌려나감!
-                EnemyController ec = eh.GetComponentInParent<EnemyController>();
+                tackleHitSet.Add(eh);
+                ApplyTackleHit(player, facing, fx, eh, hit.bounds.center);
                 if (ec != null && ec.CanBeMobileStrikeCarried && !carried.Contains(ec))
                 {
                     Vector2 slot = ComputeTacklePocket(player.transform.position, facing, carried.Count);
@@ -199,8 +208,41 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
                 }
             }
 
+            float gap = nearest - ShieldReach;
+            if (blocker != null && gap <= ContactTolerance)
+            {
+                contact = blocker;
+                break;
+            }
+
+            if (remaining <= 0.04f) break;
+            float spd = Mathf.Min(dashSpeed, Mathf.Min(remaining, gap) / dt);
+            player.Velocity = new Vector2(facing * spd, 0f);
             UpdateCarriedTargets(carried, player.transform.position, facing, dashSpeed + 24f, false, isUppercut: false, isSlam: false);
-            yield return null;
+            yield return NextPhysicsStep;
+        }
+
+        // 충돌하면 이후의 수평 이동만 막고, 같은 대상과 접촉 중일 때만 연타한다.
+        int travel = facing;
+        if (contact != null)
+        {
+            travel = 0;
+            player.Velocity = Vector2.zero;
+            uint life = contact.LifeVersion;
+            for (int hit = 1; hit <= MaxTackleHits; hit++)
+            {
+                if (!ApplyTackleHit(player, facing, fx, contact, contactPoint) || hit == MaxTackleHits) break;
+                double next = Time.timeAsDouble + TackleHitInterval;
+                while (Time.timeAsDouble + 0.0001 < next)
+                {
+                    UpdateCarriedTargets(carried, player.transform.position, facing, 38f, false, isUppercut: false, isSlam: false);
+                    yield return NextPhysicsStep;
+                    if (attack != null && attack.AttackPhase != AbilityState.Execute) yield break;
+                    player.Velocity = Vector2.zero;
+                }
+                if (contact == null || contact.LifeVersion != life ||
+                    !TryGetRepeatContact(player, facing, contact, out contactPoint)) break;
+            }
         }
 
         // =====================================================================
@@ -214,7 +256,7 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
             {
                 brakeElapsed += Time.deltaTime;
                 float decel = Mathf.Clamp01(1f - brakeElapsed / 0.045f);
-                player.Velocity = new Vector2(facing * 7.5f * decel, 0f);
+                player.Velocity = new Vector2(travel * 7.5f * decel, 0f);
                 UpdateCarriedTargets(carried, player.transform.position, facing, 38f, false, isUppercut: false, isSlam: false);
                 yield return null;
             }
@@ -238,7 +280,7 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
             // 관성 전진(1 - (1-u)^1.95) + 상승 곡선(sin(u*PI/2)^0.64)
             float targetFwd = uppercutForwardDistance * (1f - Mathf.Pow(1f - u, 1.95f));
             float targetUp = uppercutJumpHeight * Mathf.Pow(Mathf.Sin(u * Mathf.PI * 0.5f), 0.64f);
-            float vx = facing * ((targetFwd - prevFwd) / dt);
+            float vx = travel * ((targetFwd - prevFwd) / dt);
             float vy = (targetUp - prevUp) / dt;
             prevFwd = targetFwd;
             prevUp = targetUp;
@@ -262,7 +304,7 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
                 }
 
                 EnemyController ec = eh.GetComponentInParent<EnemyController>();
-                if (ec != null && ec.CanBeMobileStrikeCarried && !carried.Contains(ec))
+                if (ec != null && ec.CanBeMobileStrikeCarried && !StopsTackle(eh, ec) && !carried.Contains(ec))
                 {
                     Vector2 slot = ComputeUppercutPocket(player.transform.position, facing, carried.Count);
                     if (ec.BeginMobileStrikeCarry(slot, 42f, false))
@@ -286,7 +328,7 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
         {
             apexElapsed += Time.deltaTime;
             float uApex = Mathf.Clamp01(apexElapsed / Mathf.Max(0.01f, apexDuration));
-            player.Velocity = new Vector2(facing * 1.4f * (1f - uApex), 0f);
+            player.Velocity = new Vector2(travel * 1.4f * (1f - uApex), 0f);
             UpdateCarriedTargets(carried, player.transform.position, facing, 30f, false, isUppercut: true, isSlam: false);
             yield return null;
         }
@@ -307,7 +349,7 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
 
             float accelU = Mathf.Clamp01(slamElapsed / 0.16f);
             float fallSpeed = Mathf.Lerp(slamStartFallSpeed, slamMaxFallSpeed, accelU);
-            player.Velocity = new Vector2(facing * slamForwardSpeed, -fallSpeed);
+            player.Velocity = new Vector2(travel * slamForwardSpeed, -fallSpeed);
 
             // 바닥에 근접하거나 강하 중반에 하강 해머 스윙음(Torch Swing 2.06x) 재생
             float floorDist = EstimateFloorDistance(player);
@@ -322,7 +364,7 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
                 EnemyHealth eh = ResolveEnemyHealth(OverlapBuffer[i]);
                 if (eh == null) continue;
                 EnemyController ec = eh.GetComponentInParent<EnemyController>();
-                if (ec != null && ec.CanBeMobileStrikeCarried && !carried.Contains(ec))
+                if (ec != null && ec.CanBeMobileStrikeCarried && !StopsTackle(eh, ec) && !carried.Contains(ec))
                 {
                     Vector2 slot = ComputeSlamPocket(player.transform.position, facing, carried.Count);
                     if (ec.BeginMobileStrikeCarry(slot, fallSpeed + 24f, true))
@@ -385,6 +427,58 @@ public class HammerMobileStrikeWeaponSO : WeaponBaseSO
         player.GravityOn = true;
         if (fx != null) fx.EnterRecover(recoverTime);
         forceRecover?.Invoke();
+    }
+
+    private static bool StopsTackle(EnemyHealth health, EnemyController enemy)
+    {
+        if (health.IsStrongEnemy || health.IsBossEnemy || EnemyEliteAffix.IsBossClass(enemy)) return true;
+        // 일반 훈련의 무쉴드 더미는 자율훈련 더미와 달리 기본 EnemyHealth를 사용한다.
+        if (enemy == null || enemy.CanReceiveWeaponKnockback) return false;
+        var prefab = enemy.Poolkey != null ? enemy.Poolkey : enemy;
+        return prefab.CodexId is "TrainingDummy" or "TrainingDummy(Clone)";
+    }
+
+    private int QueryTackle(PlayerController player, int facing)
+    {
+        Vector2 center = (Vector2)player.transform.position + Vector2.right * (facing * tackleHitboxForwardOffset);
+        return player.Motor.OverlapAttackBox(center, tackleHitboxSize, 0f, BoxOverlapBuffer, ResolveEnemyLayerMask());
+    }
+
+    private static bool TryGetFrontDistance(PlayerController player, int facing, Collider2D hit, EnemyHealth health, out float distance)
+    {
+        Bounds bounds = hit.bounds;
+        float center = (bounds.center.x - player.transform.position.x) * facing;
+        distance = center - bounds.extents.x;
+        // 플레이어와 일부 겹친 등 뒤의 적이 전방 대상보다 먼저 잡히지 않도록 한다.
+        if (center < 0f || !health.isActiveAndEnabled || health.currentHP <= 0f ||
+            health.IsDamageBlocked || (health.enemyShieldSystem != null && health.enemyShieldSystem.IsSpawnLocked)) return false;
+        return distance <= 0f || player.Motor.RaycastEnvironment(player.transform.position, Vector2.right * facing, distance).collider == null;
+    }
+
+    private bool TryGetRepeatContact(PlayerController player, int facing, EnemyHealth target, out Vector2 point)
+    {
+        int count = QueryTackle(player, facing);
+        for (int i = 0; i < count; i++)
+        {
+            Collider2D hit = BoxOverlapBuffer[i];
+            if (ResolveEnemyHealth(hit) != target || !TryGetFrontDistance(player, facing, hit, target, out float distance)
+                || distance > ShieldReach + RepeatContactTolerance) continue;
+            point = hit.bounds.center;
+            return true;
+        }
+        point = default;
+        return false;
+    }
+
+    private bool ApplyTackleHit(PlayerController player, int facing, HammerMobileStrikeEffect fx, EnemyHealth target, Vector2 point)
+    {
+        DamageInfo info = BuildStageDamage(player, tackleDamage, 0.35f, player.transform.position, facing, StaggerStrength.Light);
+        if (!WeaponTraitEffects.ApplyEnemyHit(target, info, point)) return false;
+        OnHitEnemy?.Invoke(player, point);
+        if (fx != null) fx.NotifyTackleGatherHit(point);
+        if (tackleHitFeedback != null && FeedbackPlayer.Instance != null)
+            FeedbackPlayer.Instance.PlayExact(tackleHitFeedback, point, Quaternion.identity, player);
+        return true;
     }
 
     private void ApplyBlastSweep(PlayerController player, Vector2 queryCenter, Vector2 knockOrigin, int facing, ContactFilter2D enemyFilter, HashSet<EnemyHealth> blastHitSet)
