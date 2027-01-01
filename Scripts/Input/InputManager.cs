@@ -18,7 +18,32 @@ public class InputManager : MonoBehaviour
     private readonly List<UnityEngine.InputSystem.InputActionMap> suspendedMaps = new();
     private bool rebindSuspended;
     private PlayerInputActions inputActions;
+#if CTC_LOCAL_TEST || UNITY_EDITOR
+    private bool mouseAim, simulated;
+    public bool MouseAim { get => mouseAim && !simulated; private set => mouseAim = value; }
+
+    // 창 전환 시 남아 있는 입력을 한 번 비우고 실제 버튼과 같은 눌림·유지·해제를 전달한다.
+    internal void SimulateLocalInput(bool enabled, float horizontal, bool jump, bool attack)
+    {
+        if (enabled != simulated) ClearButtonStates();
+        simulated = enabled;
+        if (!enabled) return;
+        Move = new Vector2(horizontal, 0);
+        SetButton(Button.Jump, jump);
+        SetButton(Button.Attack, attack);
+
+        void SetButton(Button key, bool down)
+        {
+            var data = buttonDatas[key];
+            bool wasDown = data.state is ButtonState.Held or ButtonState.Pressed;
+            data.pressedThisFrame = down && !wasDown;
+            data.state = down ? (wasDown ? ButtonState.Held : ButtonState.Pressed)
+                : (wasDown ? ButtonState.Released : ButtonState.None);
+        }
+    }
+#else
     public bool MouseAim { get; private set; }
+#endif
 
     private static readonly (string action, string binding, string path)[] MouseAimDefaults =
     {

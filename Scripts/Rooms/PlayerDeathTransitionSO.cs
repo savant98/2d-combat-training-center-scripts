@@ -18,6 +18,8 @@ public class PlayerDeathTransitionSO : RoomTransitionEffectSO
     internal PlayerRevivePresentation CreateRevival(PlayerController player)
         => PlayerRevivePresentation.Create(player, crossHairFeedback, windupStartFeedback, windupDeathTime);
 
+    internal FeedbackDataSO Burst => deathFeedback;
+
     public override IEnumerator Play(RoomTransitionContext context)
     {
         FeedbackPlayer.Instance.Play(crossHairFeedback, GameManager.Instance.Player.transform);

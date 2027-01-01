@@ -230,7 +230,7 @@ public class DungeonTeleporter : WorldEntityBase, IDungeonPassagePoint, IDungeon
         var host = DungeonFacilityHost.Current;
         if (host == null) return false;
         TeleportRequests++;
-        return host.TryBeginTeleport(this);
+        return player.IsRemote && host is DungeonManager dungeon ? dungeon.RequestPad(this,player) : host.TryBeginTeleport(this);
     }
 
     // ── 표시 ─────────────────────────────

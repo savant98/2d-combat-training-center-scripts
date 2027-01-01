@@ -72,6 +72,7 @@ public class GameTimeController : MonoBehaviour
         if (hitStopCoroutine != null)
             StopCoroutine(hitStopCoroutine);
 
+        CoopSession.Instance?.HitStop(scale, duration);
         hitStopCoroutine = StartCoroutine(HitStopRoutine(scale, duration));
     }
 

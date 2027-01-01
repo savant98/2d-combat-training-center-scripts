@@ -37,6 +37,7 @@ public class Room : MonoBehaviour
     public Vector3 SpawnPoint => currentSpawnPoint;
 
     private float waitForBossEntryTime = 3.5f;
+    internal bool CoopBossFocus => ownsBossWarning || phaseFocus != null || IsHoldingLandingFocus;
     private bool ownsBossWarning;
     private uint bossEntryVersion;
     private Coroutine bossPhaseRoutine;

@@ -498,10 +498,18 @@ public sealed partial class MineCartFleet : IMineSummonHost
         var placement = data != null && data.doors != null && port.Socket >= 0 && port.Socket < data.doors.Length ? data.doors[port.Socket] : null;
         var rider = record.Ride.Rider;
         if (placement == null || !placement.Connected || rider == null) return false;
-        pending = new PendingRide { Record = record, Port = port, ToSocket = placement.toSocket };
-        bool started = host.StartMinePassage(port, rider);
-        pending = null;
-        return started;
+        bool StartRide()
+        {
+            pending = new PendingRide { Record = record, Port = port, ToSocket = placement.toSocket };
+            try { return host.StartMinePassage(port, rider); }
+            finally { pending = null; }
+        }
+        if (CoopSession.Instance is { Hosting:true } team && team.Party.Living > 1)
+            return team.RequestTravel(rider, record, $"광차   ·   {placement.toRoom+1}번 방",
+                () => record.Alive && record.Ride != null && record.Ride.IsRiding && record.Ride.Rider == rider
+                    && host.MinePassageOpen && port.Door != null && port.PortalOpen && host.MineRoom == port.RoomId,
+                () => StartRide());
+        return StartRide();
     }
 
     // ── 광차 방 넘기기(MineCartPassageEffectSO.Play가 부른다) ─────────────────────────────

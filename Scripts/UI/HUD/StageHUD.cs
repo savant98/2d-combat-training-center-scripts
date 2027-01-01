@@ -234,6 +234,12 @@ public class StageHUD : MonoBehaviour
         hpGroup.DOFade(1f, 0.5f).SetUpdate(true);
     }
 
+    internal void SetRemoteBossLabel(string label, bool shield)
+    {
+        if (bossNameText != null) bossNameText.text = label;
+        if (shieldRowGroup != null) shieldRowGroup.alpha = shield ? 1f : 0f;
+    }
+
     public void HideBossHP()
     {
         hpGroup.DOKill();

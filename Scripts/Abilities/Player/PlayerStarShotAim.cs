@@ -168,7 +168,7 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         if (blocked || ability == null || !IsModelVisible || muzzle == null)
         {
             // 컷씬 중 MoveInput에는 마지막 값이 남는다. 잠금이 풀릴 때 누르고 있던 방향은 놓은 뒤부터 다시 받는다.
-            if (blocked) rifle.Block(PlayerSectorAim.AimInput(InputManager.Instance != null ? InputManager.Instance.Move.y : 0f));
+            if (blocked) rifle.Block(PlayerSectorAim.AimInput(owner != null && owner.IsRemote ? owner.MoveInput.y : InputManager.Instance != null ? InputManager.Instance.Move.y : 0f));
             ResetRifleAim();
             HideSight();
             Restore();
@@ -179,7 +179,7 @@ public sealed class PlayerStarShotAim : MonoBehaviour
         Vector3 origin = bullet != null ? owner.transform.position : gun.position;
         // 작열탄은 매 발 준비를 다시 시작해 회수 후 한 프레임 쉰다. 누르고 있을 때만 그 사이의 표적 고정을 잇는다.
         bool betweenShots = incendiaryFiring && !ability.IsActive && equipped is IncendiaryRifleWeaponSO
-            && ability.Traits.IncendiaryAmmo > 0 && InputManager.Held(Button.Attack);
+            && ability.Traits.IncendiaryAmmo > 0 && owner.Held(Button.Attack);
         bool hasFireAim = ResolveFireAim(equipped, bullet, origin, activeWeapon != null || betweenShots,
             out var fireAim, out var target);
         incendiaryFiring = activeWeapon is IncendiaryRifleWeaponSO;

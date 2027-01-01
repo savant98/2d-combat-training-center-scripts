@@ -18,7 +18,7 @@ public class RadialAngleShotAbility : AiAbility
     protected override void OnWindupStart()
     {
         teleporter = GetComponent<EnemyTeleporter>();
-        playerTr = GameManager.Instance.Player.transform;
+        playerTr = EnemyTargeting.PlayerTarget(controller);
         if (nightmareCore == null) nightmareCore = GetComponentInChildren<NightmareCore>(true);
 
         teleportTriggered = false;

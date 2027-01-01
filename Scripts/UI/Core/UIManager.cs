@@ -93,6 +93,16 @@ public class UIManager : MonoBehaviour
     private bool HandleEscapeInput()
     {
         var current = GetCurrentEntry();
+        if (current == null && CoopSession.Instance is { Voting:true } vote && InputManager.Pressed(Button.Escape))
+        {
+            vote.VoteLocal(false);
+            return true;
+        }
+        if (current == null && CoopSession.Instance != null && CoopSession.Instance.Guest)
+        {
+            if (InputManager.Pressed(Button.Escape)) CoopSession.Instance.Open();
+            return true;
+        }
         if (current == null && (PauseInputBlocked || pauseMenuController == null)) return false;
         // Esc는 메뉴 취소(UI.Cancel)에도 고정 키로 묶여 있다(2026-12-04). InputManager가 Escape와 그 메뉴 취소를 한 입력으로 함께 소비하므로
         // 여기서 받은 Esc는 잠금 중에 삼켜도, 잠금이 풀린 뒤에도 HandleUIInput에서 OnCancel로 다시 처리되지 않는다.
@@ -370,10 +380,14 @@ public class UIManager : MonoBehaviour
     {
         hud.SwapWeaponSetImage(weaponSet, value, animate);
     }
+    internal EnemyController DisplayedBoss { get; private set; }
+    internal void SetRemoteBossLabel(string label, bool shield) => stageHud.SetRemoteBossLabel(label,shield);
+
     public void ShowBossHP(bool value) => ShowBossHP(value, null);
     // boss를 넘기면 보스 체력바가 그 보스의 표준 이름과 쉴드 상태(브레이크 가능·브레이크)를 함께 보여 준다.
     public void ShowBossHP(bool value, EnemyController boss)
     {
+        DisplayedBoss = value ? boss : null;
         if (value)
         {
             stageHud.ShowBossHP(boss);

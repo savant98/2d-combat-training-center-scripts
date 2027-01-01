@@ -294,6 +294,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
             // ---- 3. 탑승: 구속 영역을 케이지 가운데 바닥으로 옮긴다(걸어 들어가지 않는다) ----
             motor.ConfineAroundBody(sideMargin, topMargin);
             confined = true;
+            CoopSession.Instance?.BoardLift(player, sideMargin, topMargin);
             ResetSamples(motor.Confinement);
             playerAboveFloor = player.transform.position.y - currentArea.yMin;
             Vector2 carFloor = car.transform.position;
@@ -467,6 +468,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
         Vector3 delta = (Vector3)(FieldOrigin - new Vector2(currentArea.center.x, currentArea.yMin));
         rig.transform.position += delta;
         player.ResetPlayerPosition(playerBefore + delta);
+        CoopSession.Instance?.MoveLift(delta, true);
         ResetSamples(motor.Confinement);
         LastRelocation = delta;
         PlaceCar(new Vector2(currentArea.center.x, currentArea.yMin));
@@ -526,6 +528,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
     private void Release()
     {
         CurrentPhase = Phase.Releasing;
+        CoopSession.Instance?.ReleaseLift();
         RetireSurround();
         if (confined && player != null)
         {
@@ -619,6 +622,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
     private void Cleanup(bool interrupted, bool hierarchy = true)
     {
         if (!IsRiding) return;
+        CoopSession.Instance?.ReleaseLift();
         try
         {
             staging?.Dispose();
@@ -722,6 +726,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
             float step = from + distance(progress) - currentArea.yMin;
             CarSpeed = step / Time.fixedDeltaTime;
             motor.ShiftConfinement(Vector2.up * step);
+            CoopSession.Instance?.MoveLift(Vector2.up * step);
             present?.Invoke(progress);
             Moved(step);
             yield return tick;
@@ -751,6 +756,7 @@ public sealed class FieldElevatorRide : MonoBehaviour
             if (t >= 1f && delta.sqrMagnitude < 1e-8f) { CarSpeed = 0f; break; }
             CarSpeed = delta.magnitude / Time.fixedDeltaTime;
             motor.ShiftConfinement(delta);
+            CoopSession.Instance?.MoveLift(delta);
             Moved(delta.y);
         }
     }

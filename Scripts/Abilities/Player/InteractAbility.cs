@@ -142,6 +142,8 @@ public class InteractAbility : PlayerAbility
             return true;
         }
 
+        // 원격 참가자는 훈련 시설만 작동시키며 호스트의 메뉴와 훈련 선택은 열지 않는다.
+        if (controller.IsRemote && GameManager.Instance.Player != controller) return false;
         Vector2 pos = controller.transform.position;
         int count = RaycastMotor2D.CollectInteractables(pos, interactRange, interactLayer, hits);
         float bestZ = float.PositiveInfinity;

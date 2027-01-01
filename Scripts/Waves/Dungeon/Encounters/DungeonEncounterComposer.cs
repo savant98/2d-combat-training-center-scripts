@@ -13,6 +13,7 @@ public sealed class DungeonEncounterRequest
     /// <summary>클리어한 방 재입장(순찰 구성 — 수 × patrolRatio, 최소 patrolMin, Bulwark 없음, 한 번에 생성).</summary>
     public bool patrol;
     /// <summary>방의 빈 칸 수 A(실내 − 고체 지형 − 고체 Prop). 0 이하이면 map.EmptyCells를 쓴다.</summary>
+    public int partySize = 1;
     public int emptyCells;
     /// <summary>실내 높이(칸) — Bulwark 조건. 0 이하이면 map.InteriorHeight를 쓴다.</summary>
     public int interiorHeight;
@@ -106,7 +107,7 @@ public static class DungeonEncounterComposer
         bool patrol = request.patrol;
         int empty = request.emptyCells > 0 ? request.emptyCells : map != null ? map.EmptyCells : 0;
         int height = request.interiorHeight > 0 ? request.interiorHeight : map != null ? map.InteriorHeight : 0;
-        int target = rules.TargetUnits(level, empty, patrol);
+        int target = CoopBalance.Units(rules.TargetUnits(level, empty, patrol), request.partySize);
         notes?.Add($"단계 {DungeonThreatText.Label(level)}({DungeonThreatText.Short(level)}) · 빈 칸 {empty} · 실내 높이 {height} · 방향 {request.orientation}{(patrol ? " · 재입장 순찰" : "")}"
             + $" → 목표 {target}단위(D0 {rules.baseDensity:0.##} × 배율 {rules.Multiplier(level):0.##} × 면적 항 {rules.AreaFactor(empty):0.##}(빈 칸 {empty}·α {rules.areaExponent:0.##}), 최소 {rules.MinCount(level)}·최대 {rules.maxCount}"
             + (patrol ? $", 순찰 × {rules.patrolRatio:0.##} 최소 {rules.patrolMin}" : "") + ")");
@@ -120,7 +121,7 @@ public static class DungeonEncounterComposer
         if (request.oneShot)
         {
             // 입장 1회 생성(D21): 동시 생존 상한까지만 한 번에 낸다(남은 단위는 버린다 — 보충 없음).
-            int oneShotCap = rules.ConcurrentCap(level);
+            int oneShotCap = CoopBalance.Units(rules.ConcurrentCap(level), request.partySize);
             notes?.Add($"입장 1회 생성: min(목표 {target}, 동시 생존 상한 {oneShotCap}) = {Mathf.Min(target, oneShotCap)}단위 · 파도 1개 · 보충 없음");
             target = Mathf.Min(target, oneShotCap);
             if (target <= 0) return result;
@@ -160,7 +161,7 @@ public static class DungeonEncounterComposer
         notes?.Add("Bulwark: " + BulwarkReason(bulwark, patrol, level, height, empty, bulwarkMax, bulwarkPlanned, target));
 
         // 파도 크기(Bulwark를 뺀 나머지 단위)
-        int cap = rules.ConcurrentCap(level);
+        int cap = CoopBalance.Units(rules.ConcurrentCap(level), request.partySize);
         int others = target - bulwarkPlanned * bulwarkUnits;
         var sizes = new List<int>();
         if (request.oneShot)

@@ -47,7 +47,7 @@ public class ZigzagAttackAbility : AiAbility, IEnemyThrusterFlight
 
     protected override void OnWindupStart()
     {
-        playerTr = GameManager.Instance.Player.transform;
+        playerTr = EnemyTargeting.PlayerTarget(controller);
         controller.Velocity = Vector2.zero;
         ReturnPreview();
 

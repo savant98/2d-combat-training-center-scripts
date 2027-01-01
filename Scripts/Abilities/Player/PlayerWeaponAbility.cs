@@ -236,6 +236,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     public event System.Action<int> GearStage4Activated;
     /// <summary>현재 스킬 게이지.</summary>
     public float SkillGaugeValue => skillGauge;
+    internal float SkillGaugeMax => maxSkillGauge;
     internal float SkillGaugeCapacity => maxSkillGauge;
 
     internal TrainingChecklistAttackKind ClassifyChecklistAttack(WeaponBaseSO weapon)
@@ -324,7 +325,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         // Player 주변 스킬 배터리 아이콘은 개편으로 삭제(코너 HUD 게이지만 유지).
 
         // HUD의 기어 슬롯·눈금은 머리 위 GearUI의 단계 색을 그대로 쓴다.
-        if (gearUI != null)
+        if (gearUI != null && !controller.IsRemote)
             UIManager.Instance.SetGearStageColors(gearUI.GetStageColor(1), gearUI.GetStageColor(2), gearUI.GetStageColor(3));
 
         if (weaponData.skillMemoryVisual != null)
@@ -344,11 +345,32 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         hammerAttackBlade = attackBlade != null ? attackBlade.GetComponent<SpriteRenderer>() : null;
         // 시작 능력 제한(2026-11-20 훈련 개편): 해금하지 않은 무장·Gear 기술·보조 무기는 실행용 사본에서 비운다(ArmamentUnlocks).
         CaptureDefaultSecondaries();
-        LoadEquippedArmaments();
-        ResolveSecondaryWeapons();
-        ArmamentUnlocks.Changed -= RefreshUnlocks;
-        ArmamentUnlocks.Changed += RefreshUnlocks;
-        ApplyWeaponSet(0, true);
+        if (controller.Remote?.Equipment is CoopLoadout equipment)
+        {
+            equippedArmaments = equipment.Arms;
+            for (int i = 0; i < WeaponSetCount; i++)
+            {
+                var set = GetWeaponSet(i);
+                if (equippedArmaments[i] != null) WriteArmament(set, equippedArmaments[i]);
+                for (int stage = 1; stage <= MaxGearStage; stage++)
+                {
+                    bool locked = set.GetGearWeapon(stage) != null && (equipment.Gear[i] & (1 << stage)) == 0;
+                    if (locked) set.SetGearWeapon(stage, null);
+                    set.SetSlotLocked(stage, locked);
+                }
+                set.secondary = equipment.Secondary[i];
+                set.SetSlotLocked(WeaponSet.SecondarySlot, set.secondary == null);
+            }
+            ApplyWeaponSet(equipment.Selected, true);
+        }
+        else
+        {
+            LoadEquippedArmaments();
+            ResolveSecondaryWeapons();
+            ArmamentUnlocks.Changed -= RefreshUnlocks;
+            ArmamentUnlocks.Changed += RefreshUnlocks;
+            ApplyWeaponSet(0, true);
+        }
 
         selectedWeapon = normalWeapon;
         skillGauge = 0;
@@ -414,12 +436,12 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
 
     private void PublishSkillGauge(bool silent = false)
     {
-        UIManager.Instance.UpdateSkillGauge(skillGauge, maxSkillGauge, weaponData.weaponSets[currentSetIndex]);
+        if (!controller.IsRemote) UIManager.Instance.UpdateSkillGauge(skillGauge, maxSkillGauge, weaponData.weaponSets[currentSetIndex]);
     }
     // 이동 입력에 아래가 들어 있는지(대각선 아래, 다른 방향을 함께 누른 것 포함)
-    private bool IsDownHeld() => InputManager.Instance != null ? InputManager.Instance.MoveDownHeld : InputManager.IsDownward(controller.MoveInput);
+    private bool IsDownHeld() => !controller.IsRemote && InputManager.Instance != null ? InputManager.Instance.MoveDownHeld : InputManager.IsDownward(controller.MoveInput);
 
-    private bool UseStorageChord => InputManager.Instance == null || !InputManager.Instance.HasStoreSkillBinding;
+    private bool UseStorageChord => controller.IsRemote ? !controller.Remote.Dedicated : InputManager.Instance == null || !InputManager.Instance.HasStoreSkillBinding;
 
     private void RegisterNormalAttack()
     {
@@ -442,12 +464,12 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
     }
     // 작열탄도 누르고 있으면 반복한다(2026-11-21 사용자 지시: 레일건과 같은 조작, 매번 준비 단계부터).
     private bool CanRepeatPrimary => !suppressHeldPrimaryUntilRelease && gearState == GearState.Inactive && controller.CanReceiveInput
-        && InputManager.Held(Button.Attack) && (!IsActive || selectedWeapon == normalWeapon);
+        && controller.Held(Button.Attack) && (!IsActive || selectedWeapon == normalWeapon);
     private void RepeatPrimaryInput()
     {
         // 유지 입력은 실제 선입력 버퍼에 남기지 않아 키를 놓으면 다음 자동 타격이 취소된다.
-        if (!InputManager.Held(Button.Attack)) suppressHeldPrimaryUntilRelease = false;
-        if (comboQueuedByHold && !InputManager.Held(Button.Attack))
+        if (!controller.Held(Button.Attack)) suppressHeldPrimaryUntilRelease = false;
+        if (comboQueuedByHold && !controller.Held(Button.Attack))
         { comboQueuedThisStep = comboQueuedByHold = false; }
     }
     private void TryAttack(bool storePreparedGear)
@@ -771,7 +793,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         Traits.Tick();
         TickPrimaryOverride();
         TryBufferStoredGearChord();
-        bool storageRequested = controller.CanReceiveInput && InputManager.StoreSkillPressed();
+        bool storageRequested = controller.CanReceiveInput && (controller.Remote?.StorePressed() ?? InputManager.StoreSkillPressed());
         if (isStoringSkill)
         {
             if (storageRequested) RejectAttack(RejectionReason.Busy);
@@ -817,7 +839,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
             bool mountEnded = IsNormalAttackRunning
                 && (selectedWeapon is IncendiaryRifleWeaponSO || selectedWeapon is MachineGunWeaponSO)
                 && ResolveNormalWeapon(currentSetIndex) != selectedWeapon;
-            if (mountEnded || (IsMachineGunAttacking && InputManager.Released(Button.Attack)))
+            if (mountEnded || (IsMachineGunAttacking && controller.Released(Button.Attack)))
             {
                 StopAllCoroutines();
                 starAim?.EndBurst();
@@ -1183,7 +1205,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         skillModelShown = false;
         ShowModel(GetSetModel(currentSetIndex));
 
-        UIManager.Instance.StartWeaponSwap(set, skillGauge, !firstInit);
+        if (!controller.IsRemote) UIManager.Instance.StartWeaponSwap(set, skillGauge, !firstInit);
 
         if (!firstInit)
         {
@@ -1813,7 +1835,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
         WeaponBaseSO gear3 = set.gearStage3;
         WeaponBaseSO secondary = set.secondary;
 
-        UIManager.Instance.UpdateWeaponCooldowns(
+        if (!controller.IsRemote) UIManager.Instance.UpdateWeaponCooldowns(
             GetWeaponCooldownRemaining(normal),
             GetWeaponCooldown(normal),
 
@@ -2808,7 +2830,7 @@ public class PlayerWeaponAbility : PlayerAbility, IWeaponAttackHost
                 var ctx = BuildCommandContext(false, false);
                 activeAttackRunner.TryQueueHoldRepeat(ctx);
             }
-            else if (!InputManager.Held(Button.Attack) && activeAttackRunner is WeaponComboAttackRunner comboRunner)
+            else if (!controller.Held(Button.Attack) && activeAttackRunner is WeaponComboAttackRunner comboRunner)
             {
                 comboRunner.CancelHoldQueueIfReleased();
             }

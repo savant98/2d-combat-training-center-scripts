@@ -33,7 +33,7 @@ public class CentralAreaAttackAbility : AiAbility
     protected override void OnWindupStart()
     {
         teleporter = GetComponent<EnemyTeleporter>();
-        playerTr = GameManager.Instance.Player.transform;
+        playerTr = EnemyTargeting.PlayerTarget(controller);
 
         windupPhase = WindupPhase.WaitingForTeleport;
         teleportTarget = controller.transform.position;

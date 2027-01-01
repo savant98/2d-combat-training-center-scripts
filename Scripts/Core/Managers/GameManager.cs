@@ -20,7 +20,9 @@ public class GameManager : MonoBehaviour
     public bool IsRetrying => isRetrying;
     // Lobby(시작 방)와 그 등장 위치. Nightmare 도입부가 끝난 뒤 돌아올 곳과 Lobby 안내가 쓴다.
     public Room LobbyRoom => StartRoom;
+    internal FeedbackDataSO Destruction => (deathTransitionEffect as PlayerDeathTransitionSO)?.Burst;
     public Transform LobbySpawnPoint => spawnPoint != null ? spawnPoint.transform : null;
+    internal GameObject PlayerPrefab => playerObject;
     private void OnDrawGizmos()
     {
         if (spawnPoint == null)
@@ -44,6 +46,7 @@ public class GameManager : MonoBehaviour
             return;
 
         Player = Instantiate(playerObject, spawnPoint.transform.position, Quaternion.identity).GetComponent<PlayerController>();
+        gameObject.AddComponent<CoopSession>();
     }
     private void OnDestroy()
     {

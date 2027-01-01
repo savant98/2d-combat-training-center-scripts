@@ -17,6 +17,7 @@ public sealed class DungeonPassageOverlay : MonoBehaviour
     [SerializeField, Tooltip("통로 속을 그리는 그래픽(관 속·폐광 갱도 등 — DungeonTunnelGraphic).")] private DungeonTunnelGraphic tunnel;
     [SerializeField, Min(.1f), Tooltip("연출이 이 시간(실제 초) 넘게 덮는 정도를 넘기지 않으면 스스로 끈다.")] private float idleTimeout = .75f;
 
+    internal static DungeonPassageOverlay Current { get; private set; }
     private float lastDriven;
     private int lastDrivenFrame;
 
@@ -60,6 +61,7 @@ public sealed class DungeonPassageOverlay : MonoBehaviour
     /// <summary>head: 진행 방향 쪽에서 밀려와 덮은 정도(0~1), tail: 같은 방향으로 걷힌 정도(0~1). 꺼져 있으면 다시 켠다.</summary>
     public void SetCoverage(float head, float tail)
     {
+        if (CoopSession.Instance is { Hosting:true }) Current = this;
         lastDriven = Time.unscaledTime;
         lastDrivenFrame = Time.frameCount;
         if (!gameObject.activeSelf) gameObject.SetActive(true);
@@ -68,6 +70,7 @@ public sealed class DungeonPassageOverlay : MonoBehaviour
 
     public void Hide()
     {
+        if (Current == this) Current = null;
         if (gameObject.activeSelf) gameObject.SetActive(false);
     }
 

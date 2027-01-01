@@ -48,7 +48,7 @@ public class TeleportSweepLaserAbility : AiAbility
     protected override void OnWindupStart()
     {
         teleporter = GetComponent<EnemyTeleporter>();
-        playerTr = GameManager.Instance.Player.transform;
+        playerTr = EnemyTargeting.PlayerTarget(controller);
 
         teleportTriggered = false;
         teleportFinished = false;

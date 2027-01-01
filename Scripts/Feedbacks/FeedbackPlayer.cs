@@ -234,9 +234,17 @@ public class FeedbackPlayer : MonoBehaviour
                 cinematic.PromoteFeedback(effect);
     }
 
-    private void PlayInternal(FeedbackDataSO data, Vector3 pos, Quaternion rot, CharacterController2D owner,
-        SoundOptions soundOverride = null)
+    internal void PlayNetwork(FeedbackDataSO data, Vector3 point, Quaternion rotation, bool personal, bool burst)
     {
+        if (data == null) return;
+        PlayInternal(data, point, rotation, null, null, replica: !personal && !burst, personal: personal, burst: burst);
+    }
+
+    private void PlayInternal(FeedbackDataSO data, Vector3 pos, Quaternion rot, CharacterController2D owner,
+        SoundOptions soundOverride = null, bool replica = false, bool personal = false, bool burst = false)
+    {
+        if (!replica && !personal && !burst)
+            CoopSession.Instance?.WorldEffect(data, pos, rot);
         // Particle
         foreach (var prefab in data.particlePrefabs)
         {
@@ -257,8 +265,10 @@ public class FeedbackPlayer : MonoBehaviour
 
         // Sound
         var sound = soundOverride ?? data.sound;
-        if (!worldMuted && sound != null && sound.clip != null)
+        if (!replica && !worldMuted && sound != null && sound.clip != null)
             SoundManager.Instance?.PlaySound(sound, pos);
+
+        if (burst) return;
 
         // Shake
         if (!worldMuted && data.shakeIntensity > 0f)
@@ -267,7 +277,7 @@ public class FeedbackPlayer : MonoBehaviour
         }
 
         // Time
-        if (!worldMuted && data.useHitStop)
+        if (!replica && !personal && !worldMuted && data.useHitStop)
         {
             if (GameTimeController.Instance != null)
                 GameTimeController.Instance.PlayHitStop(data.hitStopScale, data.hitStopDuration);

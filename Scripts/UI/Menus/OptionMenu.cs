@@ -67,7 +67,7 @@ public class OptionMenu : SelectableMenuUI
     private NavigationStage navigationStage;
     private static readonly int[][] PageRows =
     {
-        new[] { 20, DifficultyRow, 21, 0, 1, 22, 2, 3, 4, 5 },
+        new[] { 20, DifficultyRow, 21, 0, 1, 22, 2, 3, 4, 5, 30 },
         new[] { 6, 7, 8 },
         new[] { 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, StoreSkillRow, AutoAimToggleRow }
     };
@@ -649,12 +649,12 @@ public class OptionMenu : SelectableMenuUI
         Changed();
     }
 
-    private float GetSlider(int index) => index switch { 4 => draft.bloom, 5 => draft.flash, 6 => draft.masterVolume, 7 => draft.bgmVolume, _ => draft.sfxVolume };
+    private float GetSlider(int index) => index switch { 4 => draft.bloom, 5 => draft.flash, 30 => draft.allyOpacity, 6 => draft.masterVolume, 7 => draft.bgmVolume, _ => draft.sfxVolume };
     private void ChangeSlider(int index, float value)
     {
         if (!CanUsePointer() || draft == null) return;
         SelectPointerRow(index);
-        switch (index) { case 4: draft.bloom = value; break; case 5: draft.flash = value; break; case 6: draft.masterVolume = value; break; case 7: draft.bgmVolume = value; break; case 8: draft.sfxVolume = value; break; default: return; }
+        switch (index) { case 4: draft.bloom = value; break; case 30: draft.allyOpacity = value; break; case 5: draft.flash = value; break; case 6: draft.masterVolume = value; break; case 7: draft.bgmVolume = value; break; case 8: draft.sfxVolume = value; break; default: return; }
         Changed();
     }
 
@@ -686,6 +686,8 @@ public class OptionMenu : SelectableMenuUI
             optionRows[i].slider.SetValueWithoutNotify(GetSlider(i));
             optionRows[i].value.text = Mathf.RoundToInt(GetSlider(i) * 100f) + "%";
         }
+        optionRows[30].slider.SetValueWithoutNotify(draft.allyOpacity);
+        optionRows[30].value.text = Mathf.RoundToInt(draft.allyOpacity * 100f) + "%";
         optionRows[20].value.text = draft.language == "en" ? "English" : "한국어";
         RefreshDifficultyRow(difficultySlot >= 0 && TrainingRunTracker.IsTrainingInProgress);
         optionRows[ControlModeRow].value.text = ModeLabel;

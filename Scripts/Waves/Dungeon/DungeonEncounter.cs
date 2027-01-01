@@ -301,6 +301,12 @@ public sealed class DungeonEncounter
                 if (isRequired) { NotifyChanged(); TryClear(); }
                 return;
             }
+            if (CoopBalance.Players > 1 && enemy.Health != null)
+            {
+                var hp = enemy.Health;
+                hp.maxHP *= CoopBalance.Health(CoopBalance.Players, info.isBossEnemy);
+                hp.currentHP = hp.maxHP;
+            }
             enemies.Add(enemy);
             if (pacing?.soloPrefab != null && info.prefab == pacing.soloPrefab) { spawnedFrom.Add((enemy, info.prefab)); lastSoloSpawnTime = Time.time; }
             if (isRequired)

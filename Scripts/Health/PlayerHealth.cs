@@ -109,7 +109,7 @@ public class PlayerHealth : HealthBase
         bool forced = deathRequested;
         deathRequested = false;
         if (forced) currentHP = 0;
-        if (UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
+        if (!GetComponentInParent<PlayerController>().IsRemote && UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
         if (FloatingTextManager.Instance != null)
         {
             if (absorbed > 0f) ShowAbsorbed(damageInfo, absorbed, shielded);
@@ -176,7 +176,7 @@ public class PlayerHealth : HealthBase
         checklistMaxHealthBonus = bonus;
         maxHP += change;
         currentHP = Mathf.Clamp(currentHP + Mathf.Max(0f, change), 0f, maxHP);
-        if (UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
+        if (!GetComponentInParent<PlayerController>().IsRemote && UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
     }
 
     // 방어막이 막은 양을 방어막 색 숫자로 띄운다. 체력 피해와 함께 나면(방어막이 부서진 피격) 왼쪽 위로 비켜 빨간 체력 피해 숫자와 겹치지 않게 한다.
@@ -243,7 +243,7 @@ public class PlayerHealth : HealthBase
         reviveProtectedUntil = 0f;
         base.ResetHealth();
         GetComponentInParent<PlayerController>()?.AbilityManager?.AttackAbility?.Traits?.Reset(preserveAttackGeneration);
-        UIManager.Instance.UpdateHP(maxHP, maxHP);
+        if (!GetComponentInParent<PlayerController>().IsRemote) UIManager.Instance.UpdateHP(maxHP, maxHP);
         IsInvincible = false;
         IsDead = false;
         hitMaterial.SetColor("_EmissionColor", initialColor);
@@ -267,7 +267,7 @@ public class PlayerHealth : HealthBase
         }
         EndRevivePresentation();
         currentHP = 0;
-        if (UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
+        if (!GetComponentInParent<PlayerController>().IsRemote && UIManager.Instance != null) UIManager.Instance.UpdateHP(currentHP, maxHP);
         hitAbility.CancelForGrab();     // 피격 경직 중이면 Hit 자세를 끈다
         CompleteDeath();
         return true;
@@ -275,6 +275,7 @@ public class PlayerHealth : HealthBase
     private void CompleteDeath()
     {
         if (IsDead) return;
+        if (CoopSession.Instance != null && CoopSession.Instance.OnLethal(GetComponentInParent<PlayerController>())) return;
         IsDead = true;
         IsInvincible = true;
         if (coroutine != null) StopCoroutine(coroutine);

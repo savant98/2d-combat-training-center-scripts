@@ -524,6 +524,25 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (player == null || !player.isActiveAndEnabled || player.Health == null || player.Health.IsDead) return;
         // 크레인·다른 연출이 Player를 붙잡고 있는 동안에는 들어가지 않는다.
         if (player.Motor != null && player.Motor.IsConfined) return;
+        var team = CoopSession.Instance;
+        if (team != null && team.Hosting && team.Party.Training && team.Party.Living > 1)
+        {
+            if (team.Voting) return;
+            foreach (var member in team.bodies)
+            {
+                if (member == null || !member.isActiveAndEnabled || member.Health.IsDead || member.Motor.IsConfined) continue;
+                var door = EnteredDoor(member);
+                if (door != null) BeginPassage(door, member);
+                if (team.Voting) break;
+            }
+            return;
+        }
+        var entered = EnteredDoor(player);
+        if (entered != null) BeginPassage(entered, player);
+    }
+
+    DungeonDoor EnteredDoor(PlayerController player)
+    {
         Vector2 body = BodyCenter(player);
         DungeonDoor entered = null;
         foreach (var door in ActiveStage.Doors)
@@ -533,7 +552,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             break;
         }
         // 목록을 다 읽은 뒤에 시작한다(연출이 첫 프레임에 방을 바꾸면 출입구 목록이 바뀐다).
-        if (entered != null) BeginPassage(entered, player);
+        return entered;
     }
 
     // 걸어서 출입구로 나갈 수 있는 방인지(출입구마다 열려 있는지는 Update가 door.State == Open으로 따로 본다). 잠긴 방은 늘 막는다.
@@ -547,7 +566,21 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         if (room == null || door.Socket < 0 || door.Socket >= room.doors.Length) return;
         var placement = room.doors[door.Socket];
         if (!placement.Connected || floor.Room(placement.toRoom) == null) return;
-        StartPassage(new PassageRequest { from = door, fromDoor = door, target = placement.toRoom, teleport = false, arrival = placement.toSocket, effect = floor.passage }, player);
+        var request = new PassageRequest { from = door, fromDoor = door, target = placement.toRoom, teleport = false, arrival = placement.toSocket, effect = floor.passage };
+        if (CoopSession.Instance is not { Hosting:true } team || team.Party.Living < 2)
+        { StartPassage(request, player); return; }
+        int serial = floorSerial, source = currentRoom;
+        bool Valid() => floor != null && serial == floorSerial && source == currentRoom && FacilitiesOpen
+            && door != null && door.State == DungeonDoor.DoorState.Open && CanWalkOut(RoomState(source))
+            && player != null && player.isActiveAndEnabled && !player.Motor.IsConfined;
+        var start = player.transform.position;
+        if (team.RequestTravel(player, door, $"출입구   ·   {placement.toRoom+1}번 방", Valid, () =>
+        {
+            var lead = GameManager.Instance.Player;
+            WavePlayerStart.Relocate(lead, start, false);
+            StartPassage(request, lead);
+        }))
+            team.HoldDoorUntilExit(() => Valid() && door.MouthRect.Contains(BodyCenter(player)));
     }
 
     private void StartPassage(PassageRequest request, PlayerController player)
@@ -1072,15 +1105,37 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         return true;
     }
 
-    public bool TryBeginTeleport(DungeonTeleporter from)
+    public bool TryBeginTeleport(DungeonTeleporter from) =>
+        RequestPad(from, GameManager.Instance != null ? GameManager.Instance.Player : null);
+
+    internal bool RequestPad(DungeonTeleporter from, PlayerController player)
     {
         if (from == null || !CanUseFacilities || floorCleared || !from.IsLinked) return false;
         if (from.RoomId != currentRoom || !ActiveStage.Owns(from)) return false;
         var target = floor.Room(from.LinkedRoom);
         if (target == null || target.Id == currentRoom || Pad(target, from.LinkedPad) == null) return false;
-        var player = GameManager.Instance != null ? GameManager.Instance.Player : null;
         if (player == null || !player.isActiveAndEnabled || player.Health == null || player.Health.IsDead) return false;
         if (player.Motor != null && player.Motor.IsConfined) return false;
+        if (CoopSession.Instance is { Hosting:true } team && team.Party.Living > 1)
+        {
+            int serial = floorSerial;
+            var start = player.transform.position;
+            return team.RequestTravel(player, from, $"텔레포트   ·   {target.Id+1}번 방",
+                () => serial == floorSerial && from != null && from.IsLinked && from.RoomId == currentRoom
+                    && CanUseFacilities && ActiveStage.Owns(from) && !player.Motor.IsConfined,
+                () =>
+                {
+                    var lead = GameManager.Instance.Player;
+                    WavePlayerStart.Relocate(lead, start, false);
+                    ExecuteTeleport(from, lead, target);
+                });
+        }
+        ExecuteTeleport(from, player, target);
+        return true;
+    }
+
+    void ExecuteTeleport(DungeonTeleporter from, PlayerController player, DungeonRoomData target)
+    {
         var state = RoomState(currentRoom);
         if (state != null) state.teleportUses++;
         var rules = Rules;
@@ -1094,7 +1149,6 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
             // 텔레포트 연출은 던전 공통 규칙의 것만 쓴다(관 통과 연출은 출입구용). 없으면 즉시 교체·순간이동.
             effect = rules != null ? rules.teleportPassage : null,
         }, player);
-        return true;
     }
 
     public void SetFacilityBusy(object owner, bool busy)
@@ -2004,6 +2058,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
                 loop != null && loop.railSupport, out int empty);
             map = DungeonSpawnPointMap.Build(input);
             var request = loop ?? new DungeonEncounterRequest();
+            request.partySize = CoopBalance.Players;
             request.rules = rules;
             request.map = map;
             request.level = overrideLevel ?? threat.ThreatLevel;
@@ -2038,7 +2093,7 @@ public sealed partial class DungeonManager : MonoBehaviour, IDungeonMapSource, I
         var spots = focusRequest && loop.Weights != null && loop.Weights.Placement == DungeonSpawnPlacement.Focus ? loop.Weights : null;
         pacing = new DungeonEncounterPacing
         {
-            concurrentCap = rules.ConcurrentCap(overrideLevel ?? threat.ThreatLevel),
+            concurrentCap = CoopBalance.Units(rules.ConcurrentCap(overrideLevel ?? threat.ThreatLevel), CoopBalance.Players),
             tooClose = clearance > 0f ? (Func<Vector3, bool>)(position => PlayerNear(position, clearance)) : null,
             closeWaitLimit = SpawnCloseWaitLimit,
             relocate = relocateMap != null

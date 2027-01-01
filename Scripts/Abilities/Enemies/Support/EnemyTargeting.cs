@@ -7,6 +7,14 @@ using UnityEngine;
 /// </summary>
 public static class EnemyTargeting
 {
+    /// <summary>특수 목표를 쓰지 않는 패턴이 준비를 시작할 때의 생존자.</summary>
+    public static Transform PlayerTarget(EnemyController enemy)
+    {
+        var player = enemy != null && CoopSession.Instance != null && CoopSession.Instance.Hosting
+            ? CoopSession.Instance.Nearest(enemy.transform.position) : Player;
+        return player != null ? player.transform : null;
+    }
+
     /// <summary>지금 Player(없으면 null).</summary>
     public static PlayerController Player => GameManager.Instance != null ? GameManager.Instance.Player : null;
 
@@ -15,8 +23,7 @@ public static class EnemyTargeting
     {
         var overridden = enemy != null ? enemy.TargetOverride : null;
         if (overridden != null && overridden.gameObject.activeInHierarchy) return overridden;
-        var player = Player;
-        return player != null ? player.transform : null;
+        return PlayerTarget(enemy);
     }
 
     /// <summary>대상이 재정의돼 있는지(서버 방어 습격 적 등).</summary>

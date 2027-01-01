@@ -116,7 +116,7 @@ public sealed class PlayerRailgunAim : MonoBehaviour
         if (rail != null && free && owner != null && owner.isActiveAndEnabled && owner.CanReceiveInput)
         {
             // 누르고 있으면 발 사이(쿨다운)에도 사격으로 보아 표적 고정과 조준경을 잇는다. 과열 잠금 중에는 쏘지 못하므로 잇지 않는다.
-            bool between = sectorFiring && !primary && InputManager.Held(Button.Attack)
+            bool between = sectorFiring && !primary && owner.Held(Button.Attack)
                 && (attack.Traits == null || attack.Traits.OverheatRemaining <= 0f);
             bool firing = primary || between;
             sectorAim = sector.Resolve(owner, owner.transform, rail.AimSettings, owner.transform.position, firing, false,
@@ -127,7 +127,7 @@ public sealed class PlayerRailgunAim : MonoBehaviour
         {
             // 컷씬 중 MoveInput에는 마지막 값이 남는다. 잠금이 풀릴 때 누르고 있던 방향은 놓은 뒤부터 다시 받는다.
             if (rail != null && free)
-                sector.Block(PlayerSectorAim.AimInput(InputManager.Instance != null ? InputManager.Instance.Move.y : 0f));
+                sector.Block(PlayerSectorAim.AimInput(owner != null && owner.IsRemote ? owner.MoveInput.y : InputManager.Instance != null ? InputManager.Instance.Move.y : 0f));
             ClearSector();
         }
 

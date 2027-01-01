@@ -706,8 +706,17 @@ public sealed partial class DungeonManager : ICombatSecretClueSource
         float depth = (body.x - face.x) * direction;
         if (depth >= .55f && depth < 2.1f && body.y >= face.y && body.y < face.y + DungeonDoor.Height)
         {
-            secretPassage = true;
-            StartCoroutine(TraverseSecret(secret, returning, player, floorSerial));
+            void Traverse()
+            {
+                secretPassage = true;
+                StartCoroutine(TraverseSecret(secret, returning, player, floorSerial));
+            }
+            int serial = floorSerial;
+            if (CoopSession.Instance is { Hosting:true } team)
+                team.RequestTravel(player, secret, returning ? "비밀 통로 복귀" : "비밀 통로 진입",
+                    () => serial == floorSerial && !secretPassage && !passing && !WaveHalted()
+                        && (insideSecret != null) == returning && !player.Motor.IsConfined, Traverse);
+            else Traverse();
             return true;
         }
         return returning;

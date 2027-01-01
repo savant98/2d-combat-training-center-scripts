@@ -88,7 +88,7 @@ public class JumpAbility : PlayerAbility
             attack.CancelForJump();
         }
 
-        if (controller.IsGrounded && InputManager.Instance != null && InputManager.Instance.Move.y < -.5f
+        if (controller.IsGrounded && (controller.IsRemote ? controller.MoveInput.y : InputManager.Instance != null ? InputManager.Instance.Move.y : 0f) < -.5f
             && controller.Motor.TryDropThroughOneWay())
         {
             controller.Velocity.y = -4f;
@@ -107,7 +107,7 @@ public class JumpAbility : PlayerAbility
         TryJump();
 
         // 롱점프 판정
-        bool jumpHeld = InputManager.Held(Button.Jump);
+        bool jumpHeld = controller.Held(Button.Jump);
 
         bool canUseLowGravity = !releasedThisJump && jumpHeld && controller.Velocity.y > 0;
 
@@ -123,7 +123,7 @@ public class JumpAbility : PlayerAbility
         currentJumpCount--;
 
         //릴리즈 이력이 있으면 롱점프 불가능한 상태로 점프
-        releasedThisJump = !InputManager.Held(Button.Jump);
+        releasedThisJump = !controller.Held(Button.Jump);
 
         controller.Velocity.y = jumpForce;
         jumpRising = true;

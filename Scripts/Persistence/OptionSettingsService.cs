@@ -9,8 +9,10 @@ public class OptionSettingsService : MonoBehaviour
     public OptionSettings Current { get; private set; }
     /// <summary>전환 키로 자동 조준을 바꿨을 때 알린다(켜짐 여부, settings.json 저장 성공 여부). 화면 알림은 UI가 구독한다.</summary>
     public event System.Action<bool, bool> RangedAutoAimToggled;
+#if !CTC_LOCAL_TEST
     private OptionSettings pendingDisplay;
     private Coroutine displayRoutine;
+#endif
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Initialize()
@@ -76,20 +78,28 @@ public class OptionSettingsService : MonoBehaviour
 
     public static void ApplyTiming(OptionSettings settings)
     {
+#if CTC_LOCAL_TEST
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = 60;
+#else
         QualitySettings.vSyncCount = settings.vSync ? 1 : 0;
         Application.targetFrameRate = settings.vSync ? -1 : settings.frameRate;
+#endif
     }
 
     public static void ApplyDisplay(OptionSettings settings)
     {
         ApplyTiming(settings);
+#if !CTC_LOCAL_TEST
         // Editor GameView 크기와 사용자의 Editor 설정은 바꾸지 않는다.
         if (Application.isEditor || Instance == null) return;
         Instance.pendingDisplay = settings.Copy();
         DisplayOptions.NormalizeMonitor(Instance.pendingDisplay);
         if (Instance.displayRoutine == null) Instance.displayRoutine = Instance.StartCoroutine(Instance.ApplyDisplayRoutine());
+#endif
     }
 
+#if !CTC_LOCAL_TEST
     private IEnumerator ApplyDisplayRoutine()
     {
         // 이동 작업은 취소할 수 없으므로 직렬화한다. 확인 시간 초과 복구가 가장 마지막에 적용된다.
@@ -133,6 +143,7 @@ public class OptionSettingsService : MonoBehaviour
         }
         finally { displayRoutine = null; }
     }
+#endif
 
     private void OnDestroy()
     {

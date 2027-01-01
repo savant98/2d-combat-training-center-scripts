@@ -21,7 +21,7 @@ public class BackJumpAttackAbility : AiAbility
 
     protected override void OnWindupStart()
     {
-        playerTr = GameManager.Instance.Player.transform;
+        playerTr = EnemyTargeting.PlayerTarget(controller);
 
         shotFired = false;
         currentAirVelocity = Vector2.zero;

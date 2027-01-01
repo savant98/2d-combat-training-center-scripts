@@ -14,6 +14,11 @@ public class PlayerController : CharacterController2D
     [Header("Health")]
     [SerializeField] private PlayerHealth health;
     [SerializeField] private PlayerCounterState playerCounterState;
+    internal CoopInput Remote;
+    public bool IsRemote => Remote != null;
+    internal bool Held(Button key) => Remote?.Held(key) ?? InputManager.Held(key);
+    internal bool Released(Button key) => Remote?.Released(key) ?? InputManager.Released(key);
+    private bool Pressed(Button key) => Remote?.Pressed(key) ?? InputManager.Pressed(key);
     public bool CanReceiveInput
     {
         get
@@ -134,10 +139,15 @@ public class PlayerController : CharacterController2D
     private Texture2D aimCursor;
     private bool aimCursorActive;
 
-    public bool UsesMouseAim => InputManager.Instance != null && InputManager.Instance.MouseAim;
+    public bool UsesMouseAim => Remote?.Mouse ?? (InputManager.Instance != null && InputManager.Instance.MouseAim);
 
     private bool TryGetMousePoint(out Vector2 point)
     {
+        if (Remote != null)
+        {
+            point = (Vector2)transform.position + Remote.Aim * 20f;
+            return Remote.Mouse && CanReceiveInput;
+        }
         point = default;
         if (!UsesMouseAim || !CanReceiveInput || UnityEngine.InputSystem.Mouse.current == null) return false;
         var camera = Camera.main;
@@ -219,7 +229,7 @@ public class PlayerController : CharacterController2D
 
     private void Update()
     {
-        SetAimCursor(UsesMouseAim && CanReceiveInput && Application.isFocused && !Application.isBatchMode
+        if (!IsRemote) SetAimCursor(UsesMouseAim && CanReceiveInput && Application.isFocused && !Application.isBatchMode
             && UnityEngine.InputSystem.Mouse.current != null);
         if (UsesMouseAim && !LockFacing)
         {
@@ -252,40 +262,42 @@ public class PlayerController : CharacterController2D
             return;
         }
 
-        MoveInput = InputManager.Instance.Move;
+        MoveInput = Remote?.Move ?? InputManager.Instance.Move;
         OnMoveInput?.Invoke(MoveInput.x);
 
-        if (InputManager.Pressed(Button.Jump))
+        if (Pressed(Button.Jump))
             OnJumpInput?.Invoke();
 
-        if (InputManager.Released(Button.Jump))
+        if (Released(Button.Jump))
             OnJumpRelease?.Invoke();
 
-        if (InputManager.Pressed(Button.Attack))
+        if (Pressed(Button.Attack))
             OnNormalWeapon?.Invoke();
 
-        if (InputManager.Pressed(Button.Gear))
+        if (Pressed(Button.Gear))
             OnGearPressed?.Invoke();
 
-        if (InputManager.Released(Button.Gear))
+        if (Released(Button.Gear))
             OnGearReleased?.Invoke();
 
-        if (InputManager.Pressed(Button.SecondaryWeapon))
+        if (Pressed(Button.SecondaryWeapon))
             OnSecondaryWeapon?.Invoke();
 
-        if (InputManager.Pressed(Button.Dash))
+        if (Pressed(Button.Dash))
             OnDashInput?.Invoke();
 
-        if (InputManager.Pressed(Button.Interact))
+        if ((!IsRemote || GameManager.Instance.Player == this ||
+            (CoopSession.Instance is { Hosting:true, Party:{ Training:true } } && FacilityInteractArbiter.Preferred(this) != null))
+            && Pressed(Button.Interact))
             OnInteractInput?.Invoke();
 
-        if (InputManager.Pressed(Button.SwapWeapon))
+        if (Pressed(Button.SwapWeapon))
             OnSwapWeaponSet?.Invoke();
 
         // 자동 조준 전환 키(2026-11-26): 설정 창의 자동 조준 행과 같은 값을 뒤집어 바로 적용하고 settings.json에 저장한다.
         // 화면 알림은 UI가 OptionSettingsService.RangedAutoAimToggled를 구독한다. 입력을 받을 수 있을 때만 읽는다(메뉴·잡힘 중에는 위에서 돌아간다).
         // 이 버튼이 InputManager에 등록되지 않았으면 Pressed가 false를 돌려준다(예외 없음).
-        if (InputManager.Pressed(Button.ToggleAutoAim))
+        if (!IsRemote && Pressed(Button.ToggleAutoAim))
             OptionSettingsService.Instance?.ToggleRangedAutoAim();
     }
     protected override Vector2 CalculateVelocity()

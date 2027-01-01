@@ -207,6 +207,7 @@ public sealed class TrainingRoomHost : MonoBehaviour, ILoadingSource
         report?.Invoke(1f);
     }
 
+    internal int ReplicaSeed { get; set; }
     public void Load(WaveDataSO data)
     {
         foreach (var _ in LoadContent(data, true)) { }
@@ -256,7 +257,7 @@ public sealed class TrainingRoomHost : MonoBehaviour, ILoadingSource
         {
             if (dungeon)
             {
-                foreach (var step in DungeonRunBuilder.BuildInSteps(data, 0, ready => run = ready))
+                foreach (var step in DungeonRunBuilder.BuildInSteps(data, ReplicaSeed, ready => run = ready))
                     if (spreadOverFrames) yield return step;
             }
 

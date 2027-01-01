@@ -551,6 +551,7 @@ public class SoundManager : MonoBehaviour
 
         if (activeCount >= sound.maxSimultaneous)
             return;
+        if (sound.bus == SoundBus.SFX) CoopSession.Instance?.WorldSound(sound, position);
 
         AudioSource source = GetSfxSource();
         if (source == null)

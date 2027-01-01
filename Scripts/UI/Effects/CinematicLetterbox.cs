@@ -14,6 +14,7 @@ public sealed class CinematicLetterbox : MonoBehaviour
     private readonly List<int> expired = new List<int>();
     private int nextId;
     private float amount, from, target, changedAt, activeBlendTime = -.1f;
+    internal static bool Requested => instance != null && instance.owners.Count > 0;
     public static float VisibleHeightRatio => 1 - 2 * (instance != null ? instance.heightRatio : .115f);
     public float Amount => amount;
     public int RequestCount => owners.Count;

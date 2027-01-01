@@ -21,6 +21,7 @@ public class OptionSettings
     public float bgmVolume = 0.17782794f; // 기존 -15 dB 유지
     public float sfxVolume = 1f;
     public float bloom = 0.6f;
+    public float allyOpacity = .65f;
     public float flash = 0.5f;
     public string language = "ko";
     public string bindingOverrides = "";
@@ -58,6 +59,7 @@ public class OptionSettings
         bgmVolume = Finite01(bgmVolume, 0.17782794f);
         sfxVolume = Finite01(sfxVolume, 1f);
         bloom = Finite01(bloom, 0.6f);
+        allyOpacity = Finite01(allyOpacity, .65f);
         flash = Finite01(flash, 0.5f);
         if (language != "ko" && language != "en") language = "ko";
         bindingOverrides ??= "";

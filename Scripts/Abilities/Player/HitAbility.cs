@@ -31,7 +31,7 @@ public class HitAbility : PlayerAbility
     }
     public void Hit()
     {
-        InputManager.DiscardPendingActions();
+        if (controller.IsRemote) controller.Remote.Clear(); else InputManager.DiscardPendingActions();
         manager.InterruptAllAbilities();
         manager.AttackAbility?.SuppressHeldAttackAfterHit();
         manager.DashAbility?.ClearPendingInput();
@@ -47,7 +47,9 @@ public class HitAbility : PlayerAbility
         Vector2 force = controller.knockbackForce;
         force.x *= controller.Facing < 0 ? -1f : 1f;
         controller.AddKnockback(force);
-        feedbackPlayer.Play(feedbackData, transform);
+        if (CoopSession.Instance is { Hosting:true } session && session.Party.Count > 1)
+            session.Impact(controller, feedbackData, transform);
+        else feedbackPlayer.Play(feedbackData, transform);
 
         StartCoroutine(HitRoutine());
     }
